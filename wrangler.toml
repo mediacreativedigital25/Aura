@@ -1,0 +1,12 @@
+# Konfigurasi Cloudflare Pages untuk Aura Atelier MUA
+name = "aura-atelier-mua"
+compatibility_date = "2026-06-01"
+pages_build_output_dir = "dist"
+
+# Opsional: Aktifkan binding R2 langsung di Cloudflare Pages agar upload media
+# tidak memerlukan R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY tambahan.
+# Sesuaikan bucket_name dengan nama bucket R2 Anda di Dashboard Cloudflare.
+#
+# [[r2_buckets]]
+# binding = "R2_BUCKET"
+# bucket_name = "aura-atelier-media"

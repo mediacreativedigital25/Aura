@@ -1,0 +1,6 @@
+{
+  "name": "Aura Atelier MUA - Studio Rias & Booking Privat",
+  "description": "Platform booking privat Makeup Artist profesional dengan daftar harga transparan, galeri portofolio interaktif, integrasi WhatsApp Fonnte otomatis, dan notifikasi pengingat Hari-H.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

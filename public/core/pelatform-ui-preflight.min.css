@@ -1,0 +1,8 @@
+/* Pelatform UI Preflight CSS Foundation */
+*, ::before, ::after {
+  box-sizing: border-box;
+}
+[data-plf-root] {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}

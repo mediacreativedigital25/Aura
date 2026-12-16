@@ -1,0 +1,173 @@
+import { Booking } from '../types/mua';
+
+export type DocumentPrefix = 'CL' | 'SO' | 'BL' | 'IN';
+
+const SHORT_CLIENT_CODE_REGEX = /^[1-9][A-Z]\d{3}$/;
+
+export function isShortClientCode(code?: string): boolean {
+  return Boolean(code && SHORT_CLIENT_CODE_REGEX.test(code.trim().toUpperCase()));
+}
+
+function getClientInitialLetter(clientName?: string): string {
+  const normalized = (clientName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+  const match = normalized.match(/[A-Z]/);
+  return match ? match[0] : 'A';
+}
+
+export function generateNextClientCode(
+  bookings: Booking[],
+  clientName?: string
+): string {
+  const letter = getClientInitialLetter(clientName);
+  const pattern = new RegExp(`^([1-9])${letter}(\\d{3})$`);
+
+  let maxIndex = -1;
+  for (const b of bookings) {
+    const code = b.clientCode?.trim().toUpperCase();
+    if (!code) continue;
+    const match = code.match(pattern);
+    if (match) {
+      const tier = parseInt(match[1], 10);
+      const seq = parseInt(match[2], 10);
+      if (!Number.isNaN(tier) && !Number.isNaN(seq) && seq >= 1) {
+        const index = (tier - 1) * 999 + (seq - 1);
+        if (index > maxIndex) {
+          maxIndex = index;
+        }
+      }
+    }
+  }
+
+  const nextIndex = maxIndex + 1;
+  const nextTier = Math.min(9, Math.floor(nextIndex / 999) + 1);
+  const nextSeq = (nextIndex % 999) + 1;
+
+  return `${nextTier}${letter}${String(nextSeq).padStart(3, '0')}`;
+}
+
+function getYearMonthSegment(dateInput?: string): string {
+  const date = dateInput ? new Date(dateInput) : new Date();
+  const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
+  const year = safeDate.getFullYear();
+  const month = String(safeDate.getMonth() + 1).padStart(2, '0');
+  return `${year}${month}`;
+}
+
+function getFieldForPrefix(booking: Booking, prefix: DocumentPrefix): string | undefined {
+  switch (prefix) {
+    case 'CL':
+      return booking.clientCode;
+    case 'SO':
+      return booking.soCode;
+    case 'BL':
+      return booking.blCode;
+    case 'IN':
+      return booking.inCode;
+  }
+}
+
+export function generateNextDocumentCode(
+  prefix: DocumentPrefix,
+  bookings: Booking[],
+  dateInput?: string,
+  clientName?: string
+): string {
+  if (prefix === 'CL') {
+    return generateNextClientCode(bookings, clientName);
+  }
+
+  const ym = getYearMonthSegment(dateInput);
+  const pattern = new RegExp(`^${prefix}${ym}(\\d{4,})$`);
+
+  let maxSeq = 0;
+  for (const b of bookings) {
+    const code = getFieldForPrefix(b, prefix);
+    if (!code) continue;
+    const match = code.trim().match(pattern);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (!Number.isNaN(num) && num > maxSeq) {
+        maxSeq = num;
+      }
+    }
+  }
+
+  return `${prefix}${ym}${String(maxSeq + 1).padStart(4, '0')}`;
+}
+
+export function resolveClientCode(
+  bookings: Booking[],
+  clientPhone: string,
+  clientEmail?: string,
+  _dateInput?: string,
+  clientName?: string
+): string {
+  const cleanPhone = clientPhone.replace(/[^0-9]/g, '');
+  const cleanEmail = clientEmail?.trim().toLowerCase();
+
+  const existing = bookings.find((b) => {
+    if (!isShortClientCode(b.clientCode)) return false;
+    const bPhone = b.clientPhone.replace(/[^0-9]/g, '');
+    const phoneMatch = cleanPhone && bPhone && bPhone === cleanPhone;
+    const emailMatch =
+      cleanEmail && b.clientEmail && b.clientEmail.trim().toLowerCase() === cleanEmail;
+    return Boolean(phoneMatch || emailMatch);
+  });
+
+  if (existing?.clientCode && isShortClientCode(existing.clientCode)) {
+    return existing.clientCode.trim().toUpperCase();
+  }
+
+  return generateNextClientCode(bookings, clientName);
+}
+
+export function normalizeBookingsWithDocumentCodes(bookings: Booking[]): Booking[] {
+  const result: Booking[] = [];
+  // Process oldest to newest so sequence numbers stay consistent
+  const ordered = [...bookings].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+
+  const normalizedMap = new Map<string, Booking>();
+
+  for (const b of ordered) {
+    const updated = { ...b };
+    const refDate = updated.createdAt;
+
+    if (!isShortClientCode(updated.clientCode)) {
+      updated.clientCode = resolveClientCode(
+        result,
+        updated.clientPhone,
+        updated.clientEmail,
+        refDate,
+        updated.clientName
+      );
+    } else if (updated.clientCode) {
+      updated.clientCode = updated.clientCode.trim().toUpperCase();
+    }
+
+    if (!updated.soCode) {
+      updated.soCode = generateNextDocumentCode('SO', result, refDate);
+    }
+
+    const isConfirmedToBooking =
+      updated.status === 'confirmed' ||
+      updated.status === 'reminder_sent' ||
+      updated.status === 'completed';
+
+    if (isConfirmedToBooking && !updated.blCode) {
+      updated.blCode = generateNextDocumentCode('BL', result, refDate);
+      updated.blConfirmedAt = updated.blConfirmedAt || updated.createdAt;
+    }
+
+    result.push(updated);
+    normalizedMap.set(updated.id, updated);
+  }
+
+  // Return in original array order
+  return bookings.map((b) => normalizedMap.get(b.id) || b);
+}
