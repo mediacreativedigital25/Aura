@@ -1,16 +1,10 @@
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
 import {
   DEFAULT_MESSAGE_TEMPLATES,
   MESSAGE_TEMPLATE_DEFINITIONS,
 } from './src/lib/messageTemplates.ts';
-import type { MessageTemplateKey, MessageTemplatesMap } from './src/types/mua.ts';
-
-export const DATA_DIR = path.resolve(process.cwd(), '.data');
-export const DB_FILE = path.join(DATA_DIR, 'atelier_db.json');
-export const INTEGRATIONS_FILE = path.join(DATA_DIR, 'integrations.json');
-export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+import { sanitizeChangelogEntries } from './src/data/changelogData.ts';
+import type { ChangelogEntry, MessageTemplateKey, MessageTemplatesMap } from './src/types/mua.ts';
 
 export interface IntegrationRuntimeConfig {
   supabaseUrl: string;
@@ -23,7 +17,11 @@ export interface IntegrationRuntimeConfig {
   autoSendReminderH3: boolean;
   autoSendReminderH1: boolean;
   messageTemplates: MessageTemplatesMap;
+  changelogs: ChangelogEntry[];
 }
+
+// Runtime memory cache for integration UI settings only when env vars are not yet connected to Supabase
+let runtimeIntegrationOverlay: Partial<IntegrationRuntimeConfig> = {};
 
 function sanitizeMessageTemplatesMap(
   raw: unknown,
@@ -50,11 +48,11 @@ function sanitizeMessageTemplatesMap(
 
     const rawContent = typeof itemObj.content === 'string' ? itemObj.content : '';
     result[key] = {
-      enabled:
-        itemObj.enabled !== undefined ? Boolean(itemObj.enabled) : defaultEnabled,
-      content: rawContent.trim().length > 0
-        ? rawContent.slice(0, 4000)
-        : DEFAULT_MESSAGE_TEMPLATES[key].content,
+      enabled: itemObj.enabled !== undefined ? Boolean(itemObj.enabled) : defaultEnabled,
+      content:
+        rawContent.trim().length > 0
+          ? rawContent.slice(0, 4000)
+          : DEFAULT_MESSAGE_TEMPLATES[key].content,
     };
   }
   return result;
@@ -73,6 +71,7 @@ export interface AtelierDbPayload {
   promotions?: unknown[];
   serviceCategories?: unknown[];
   eventTypes?: unknown[];
+  expenses?: unknown[];
   updatedAt?: string;
 }
 
@@ -83,63 +82,49 @@ const ALLOWED_MEDIA_FOLDERS = new Set([
   'hero',
   'blog',
   'receipts',
+  'checkout',
   'misc',
 ]);
 
-const ALLOWED_MIME_EXT: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/jpg': 'jpg',
-  'image/png': 'png',
+const ALLOWED_PUBLIC_MIME_EXT: Record<string, string> = {
   'image/webp': 'webp',
-  'image/gif': 'gif',
-  'image/svg+xml': 'svg',
 };
 
-export function ensureStorageDirs(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(UPLOADS_DIR)) {
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-  }
+const ALLOWED_MIME_EXT: Record<string, string> = {
+  'image/webp': 'webp',
+};
+
+export function getSupabaseCreds(): { url: string; serviceKey: string } | null {
+  const rawUrl = String(
+    process.env.SUPABASE_URL || runtimeIntegrationOverlay.supabaseUrl || ''
+  ).trim();
+  const safeUrl = validateSafeHttpsUrl(rawUrl);
+  const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!safeUrl || !serviceKey) return null;
+  return { url: safeUrl, serviceKey };
 }
 
-export function readAtelierDb(): AtelierDbPayload {
-  ensureStorageDirs();
-  if (!fs.existsSync(DB_FILE)) return {};
-  try {
-    const raw = fs.readFileSync(DB_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as AtelierDbPayload) : {};
-  } catch {
-    return {};
-  }
-}
+export async function readIntegrationConfig(): Promise<IntegrationRuntimeConfig> {
+  let saved: Partial<IntegrationRuntimeConfig> = { ...runtimeIntegrationOverlay };
+  const creds = getSupabaseCreds();
 
-export function writeAtelierDb(patch: Partial<AtelierDbPayload>): AtelierDbPayload {
-  ensureStorageDirs();
-  const current = readAtelierDb();
-  const next: AtelierDbPayload = {
-    ...current,
-    ...patch,
-    updatedAt: new Date().toISOString(),
-  };
-  fs.writeFileSync(DB_FILE, JSON.stringify(next, null, 2), 'utf8');
-  return next;
-}
-
-export function readIntegrationConfig(): IntegrationRuntimeConfig {
-  ensureStorageDirs();
-  let saved: Partial<IntegrationRuntimeConfig> = {};
-  if (fs.existsSync(INTEGRATIONS_FILE)) {
+  if (creds) {
     try {
-      const raw = fs.readFileSync(INTEGRATIONS_FILE, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        saved = parsed as Partial<IntegrationRuntimeConfig>;
+      const rows = await selectSupabaseTable(
+        creds.url,
+        creds.serviceKey,
+        'mua_atelier_config',
+        'id=eq.default&select=*'
+      );
+      const rawCfg = rows[0]?.integration_config;
+      if (rawCfg && typeof rawCfg === 'object') {
+        saved = {
+          ...saved,
+          ...(rawCfg as Partial<IntegrationRuntimeConfig>),
+        };
       }
     } catch {
-      saved = {};
+      // Keep env + runtime overlay if table not yet created
     }
   }
 
@@ -152,7 +137,8 @@ export function readIntegrationConfig(): IntegrationRuntimeConfig {
   return {
     supabaseUrl: String(process.env.SUPABASE_URL || saved.supabaseUrl || '').trim(),
     supabaseAnonKey: String(process.env.SUPABASE_ANON_KEY || saved.supabaseAnonKey || '').trim(),
-    supabaseSyncEnabled: Boolean(saved.supabaseSyncEnabled),
+    supabaseSyncEnabled:
+      saved.supabaseSyncEnabled !== undefined ? Boolean(saved.supabaseSyncEnabled) : Boolean(creds),
     r2AccountId: String(process.env.R2_ACCOUNT_ID || saved.r2AccountId || '').trim(),
     r2BucketName: String(process.env.R2_BUCKET_NAME || saved.r2BucketName || '').trim(),
     r2PublicDomain: String(process.env.R2_PUBLIC_DOMAIN || saved.r2PublicDomain || '').trim(),
@@ -160,36 +146,30 @@ export function readIntegrationConfig(): IntegrationRuntimeConfig {
     autoSendReminderH3: saved.autoSendReminderH3 ?? templates.reminder_h3.enabled,
     autoSendReminderH1: saved.autoSendReminderH1 ?? templates.reminder_h1.enabled,
     messageTemplates: templates,
+    changelogs: sanitizeChangelogEntries(saved.changelogs),
   };
 }
 
-export function writeIntegrationConfig(
-  patch: Partial<Omit<IntegrationRuntimeConfig, 'messageTemplates'>> & {
+export async function writeIntegrationConfig(
+  patch: Partial<Omit<IntegrationRuntimeConfig, 'messageTemplates' | 'changelogs'>> & {
     messageTemplates?: Partial<MessageTemplatesMap>;
+    changelogs?: ChangelogEntry[];
   }
-): IntegrationRuntimeConfig {
-  ensureStorageDirs();
-  let current: Partial<IntegrationRuntimeConfig> = {};
-  if (fs.existsSync(INTEGRATIONS_FILE)) {
-    try {
-      current = JSON.parse(fs.readFileSync(INTEGRATIONS_FILE, 'utf8')) || {};
-    } catch {
-      current = {};
-    }
-  }
+): Promise<IntegrationRuntimeConfig> {
+  const current = await readIntegrationConfig();
 
   const nextAutoConfirm =
     patch.autoSendConfirmation !== undefined
       ? Boolean(patch.autoSendConfirmation)
-      : (current.autoSendConfirmation ?? true);
+      : current.autoSendConfirmation;
   const nextAutoH3 =
     patch.autoSendReminderH3 !== undefined
       ? Boolean(patch.autoSendReminderH3)
-      : (current.autoSendReminderH3 ?? true);
+      : current.autoSendReminderH3;
   const nextAutoH1 =
     patch.autoSendReminderH1 !== undefined
       ? Boolean(patch.autoSendReminderH1)
-      : (current.autoSendReminderH1 ?? true);
+      : current.autoSendReminderH1;
 
   const mergedTemplates = sanitizeMessageTemplatesMap(
     patch.messageTemplates !== undefined
@@ -205,7 +185,6 @@ export function writeIntegrationConfig(
     }
   );
 
-  // Sync top-level flags if patch updated messageTemplates directly
   const finalAutoConfirm =
     patch.messageTemplates?.order_created !== undefined && patch.autoSendConfirmation === undefined
       ? mergedTemplates.order_created.enabled
@@ -220,38 +199,58 @@ export function writeIntegrationConfig(
       : nextAutoH1;
 
   const next: IntegrationRuntimeConfig = {
-    supabaseUrl:
-      patch.supabaseUrl !== undefined
-        ? patch.supabaseUrl.trim()
-        : String(current.supabaseUrl || ''),
+    supabaseUrl: patch.supabaseUrl !== undefined ? patch.supabaseUrl.trim() : current.supabaseUrl,
     supabaseAnonKey:
-      patch.supabaseAnonKey !== undefined
-        ? patch.supabaseAnonKey.trim()
-        : String(current.supabaseAnonKey || ''),
+      patch.supabaseAnonKey !== undefined ? patch.supabaseAnonKey.trim() : current.supabaseAnonKey,
     supabaseSyncEnabled:
       patch.supabaseSyncEnabled !== undefined
         ? Boolean(patch.supabaseSyncEnabled)
-        : Boolean(current.supabaseSyncEnabled),
-    r2AccountId:
-      patch.r2AccountId !== undefined
-        ? patch.r2AccountId.trim()
-        : String(current.r2AccountId || ''),
-    r2BucketName:
-      patch.r2BucketName !== undefined
-        ? patch.r2BucketName.trim()
-        : String(current.r2BucketName || ''),
+        : current.supabaseSyncEnabled,
+    r2AccountId: patch.r2AccountId !== undefined ? patch.r2AccountId.trim() : current.r2AccountId,
+    r2BucketName: patch.r2BucketName !== undefined ? patch.r2BucketName.trim() : current.r2BucketName,
     r2PublicDomain:
-      patch.r2PublicDomain !== undefined
-        ? patch.r2PublicDomain.trim()
-        : String(current.r2PublicDomain || ''),
+      patch.r2PublicDomain !== undefined ? patch.r2PublicDomain.trim() : current.r2PublicDomain,
     autoSendConfirmation: finalAutoConfirm,
     autoSendReminderH3: finalAutoH3,
     autoSendReminderH1: finalAutoH1,
     messageTemplates: mergedTemplates,
+    changelogs:
+      patch.changelogs !== undefined
+        ? sanitizeChangelogEntries(patch.changelogs)
+        : sanitizeChangelogEntries(current.changelogs),
   };
 
-  // Never persist private secrets to integrations.json
-  fs.writeFileSync(INTEGRATIONS_FILE, JSON.stringify(next, null, 2), 'utf8');
+  runtimeIntegrationOverlay = next;
+
+  const creds = getSupabaseCreds();
+  if (creds) {
+    const existingRows = await selectSupabaseTable(
+      creds.url,
+      creds.serviceKey,
+      'mua_atelier_config',
+      'id=eq.default&select=*'
+    ).catch(() => []);
+    const row = existingRows[0] || {};
+    const existingIntegrationCfg =
+      row.integration_config && typeof row.integration_config === 'object'
+        ? (row.integration_config as Record<string, unknown>)
+        : {};
+
+    await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_atelier_config', [
+      {
+        id: 'default',
+        profile: row.profile && typeof row.profile === 'object' ? row.profile : {},
+        homepage_config:
+          row.homepage_config && typeof row.homepage_config === 'object' ? row.homepage_config : {},
+        integration_config: {
+          ...existingIntegrationCfg,
+          ...next,
+        },
+        updated_at: new Date().toISOString(),
+      },
+    ]);
+  }
+
   return readIntegrationConfig();
 }
 
@@ -285,7 +284,6 @@ function isBlockedPrivateHostname(hostname: string): boolean {
     return true;
   }
 
-  // IPv4 literal check
   const ipv4Match = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4Match) {
     const a = Number(ipv4Match[1]);
@@ -318,6 +316,34 @@ export function validateSafeHttpsUrl(rawUrl: string): string | null {
   }
 }
 
+export function sanitizeSafeDisplayUrl(
+  rawUrl: unknown,
+  options?: { allowPdfDataUrl?: boolean }
+): string | undefined {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return undefined;
+  if (/^\/api\/media\/r2\/[a-z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(trimmed) && !trimmed.includes('..')) {
+    return trimmed;
+  }
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (
+    options?.allowPdfDataUrl &&
+    /^data:application\/pdf;base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+    if (parsed.username || parsed.password) return undefined;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
 export function validateR2AccountId(raw: string): string | null {
   const trimmed = raw.trim();
   if (!/^[a-zA-Z0-9_-]{8,64}$/.test(trimmed)) return null;
@@ -335,21 +361,29 @@ export function sanitizeFolder(folder: unknown): string {
   return ALLOWED_MEDIA_FOLDERS.has(f) ? f : 'misc';
 }
 
-export function resolveSafeUploadPath(folder: string, filename: string): string | null {
-  if (!ALLOWED_MEDIA_FOLDERS.has(folder)) return null;
-  if (!/^[a-zA-Z0-9._-]{4,120}$/.test(filename) || filename.includes('..')) {
-    return null;
-  }
-  const resolved = path.resolve(UPLOADS_DIR, folder, filename);
-  if (!resolved.startsWith(UPLOADS_DIR + path.sep)) {
-    return null;
-  }
-  return resolved;
-}
-
 export function getAllowedMimeExtension(contentType: string): string | null {
   const clean = contentType.split(';')[0].trim().toLowerCase();
   return ALLOWED_MIME_EXT[clean] || null;
+}
+
+export function getAllowedPublicMimeExtension(contentType: string): string | null {
+  const clean = contentType.split(';')[0].trim().toLowerCase();
+  return ALLOWED_PUBLIC_MIME_EXT[clean] || null;
+}
+
+export function isValidWebpBinary(bytes: Uint8Array): boolean {
+  if (!bytes || bytes.length < 12) return false;
+  // RIFF (bytes 0..3) + WEBP (bytes 8..11)
+  return (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  );
 }
 
 // --- CLOUDFLARE R2 AWS SIGV4 CLIENT ---
@@ -496,6 +530,7 @@ export const SUPABASE_REQUIRED_TABLES = [
   'mua_cash_accounts',
   'mua_payment_transactions',
   'mua_atelier_config',
+  'mua_users',
 ];
 
 function getSupabaseHeaders(apiKey: string, prefer?: string): Record<string, string> {
@@ -508,6 +543,66 @@ function getSupabaseHeaders(apiKey: string, prefer?: string): Record<string, str
     headers.Prefer = prefer;
   }
   return headers;
+}
+
+export async function selectSupabaseTable(
+  safeUrl: string,
+  apiKey: string,
+  table: string,
+  query = 'select=*'
+): Promise<Array<Record<string, unknown>>> {
+  const res = await fetch(`${safeUrl}/rest/v1/${table}?${query}`, {
+    method: 'GET',
+    headers: getSupabaseHeaders(apiKey),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gagal baca ${table} (HTTP ${res.status}): ${errText.slice(0, 180)}`);
+  }
+  const json = await res.json();
+  return Array.isArray(json) ? (json as Array<Record<string, unknown>>) : [];
+}
+
+export async function upsertSupabaseRows(
+  safeUrl: string,
+  apiKey: string,
+  table: string,
+  rows: Array<Record<string, unknown>>,
+  conflictCol = 'id'
+): Promise<void> {
+  if (rows.length === 0) return;
+  const res = await fetch(
+    `${safeUrl}/rest/v1/${table}?on_conflict=${encodeURIComponent(conflictCol)}`,
+    {
+      method: 'POST',
+      headers: getSupabaseHeaders(apiKey, 'resolution=merge-duplicates'),
+      body: JSON.stringify(rows),
+    }
+  );
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gagal upsert ${table} (HTTP ${res.status}): ${errText.slice(0, 180)}`);
+  }
+}
+
+export async function deleteSupabaseByCol(
+  safeUrl: string,
+  apiKey: string,
+  table: string,
+  col: string,
+  val: string
+): Promise<void> {
+  const res = await fetch(
+    `${safeUrl}/rest/v1/${table}?${encodeURIComponent(col)}=eq.${encodeURIComponent(val)}`,
+    {
+      method: 'DELETE',
+      headers: getSupabaseHeaders(apiKey),
+    }
+  );
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gagal hapus ${table} (HTTP ${res.status}): ${errText.slice(0, 180)}`);
+  }
 }
 
 export async function testSupabaseTables(
@@ -597,7 +692,41 @@ function mapRowToPackage(row: Record<string, unknown>) {
   };
 }
 
-function mapBookingToRow(b: Record<string, unknown>) {
+const BOOKING_META_KEYS = [
+  'cartItems',
+  'promoCode',
+  'promoId',
+  'paymentPlan',
+  'paymentMethod',
+  'selectedBankAccountId',
+  'selectedBankName',
+  'paymentSenderName',
+  'eventLocationMapsUrl',
+  'decorColorTheme',
+  'decorLoadingTime',
+  'decorMoodboardUrl',
+  'readyTime',
+  'hairOrHijabStyle',
+  'lookReferenceUrl',
+] as const;
+
+export function mapBookingToRow(b: Record<string, unknown>) {
+  const baseStatus =
+    b.reminderStatus && typeof b.reminderStatus === 'object'
+      ? { ...(b.reminderStatus as Record<string, unknown>) }
+      : {};
+  delete baseStatus._meta;
+
+  const meta: Record<string, unknown> = {};
+  for (const key of BOOKING_META_KEYS) {
+    if (b[key] !== undefined && b[key] !== null) {
+      meta[key] = b[key];
+    }
+  }
+
+  const reminderStatusPayload =
+    Object.keys(meta).length > 0 ? { ...baseStatus, _meta: meta } : baseStatus;
+
   return {
     id: b.id,
     booking_code: b.bookingCode,
@@ -651,13 +780,31 @@ function mapBookingToRow(b: Record<string, unknown>) {
     skin_notes: b.skinNotes || null,
     status: b.status || 'pending',
     created_at: b.createdAt || new Date().toISOString(),
-    reminder_status: b.reminderStatus || {},
+    reminder_status: reminderStatusPayload,
     reminder_logs: Array.isArray(b.reminderLogs) ? b.reminderLogs : [],
   };
 }
 
-function mapRowToBooking(row: Record<string, unknown>) {
+export function mapRowToBooking(row: Record<string, unknown>) {
+  const rawReminder =
+    row.reminder_status && typeof row.reminder_status === 'object'
+      ? { ...(row.reminder_status as Record<string, unknown>) }
+      : {};
+  const meta =
+    rawReminder._meta && typeof rawReminder._meta === 'object'
+      ? (rawReminder._meta as Record<string, unknown>)
+      : {};
+  delete rawReminder._meta;
+
+  const extraFields: Record<string, unknown> = {};
+  for (const key of BOOKING_META_KEYS) {
+    if (meta[key] !== undefined && meta[key] !== null) {
+      extraFields[key] = meta[key];
+    }
+  }
+
   return {
+    ...extraFields,
     id: row.id,
     bookingCode: row.booking_code,
     clientCode: row.client_code || undefined,
@@ -702,8 +849,12 @@ function mapRowToBooking(row: Record<string, unknown>) {
     eventLocation: row.event_location,
     guestCount: Number(row.guest_count || 1),
     notes: row.notes || undefined,
-    subtotalPrice: row.subtotal_price !== null && row.subtotal_price !== undefined ? Number(row.subtotal_price) : undefined,
-    discount: row.discount !== null && row.discount !== undefined ? Number(row.discount) : undefined,
+    subtotalPrice:
+      row.subtotal_price !== null && row.subtotal_price !== undefined
+        ? Number(row.subtotal_price)
+        : undefined,
+    discount:
+      row.discount !== null && row.discount !== undefined ? Number(row.discount) : undefined,
     totalPrice: Number(row.total_price || 0),
     dpPaid: Number(row.dp_paid || 0),
     paymentStatus: row.payment_status || 'unpaid',
@@ -715,7 +866,7 @@ function mapRowToBooking(row: Record<string, unknown>) {
     skinNotes: row.skin_notes || undefined,
     status: row.status || 'pending',
     createdAt: row.created_at || new Date().toISOString(),
-    reminderStatus: row.reminder_status || {},
+    reminderStatus: rawReminder,
     reminderLogs: Array.isArray(row.reminder_logs) ? row.reminder_logs : [],
   };
 }
@@ -754,7 +905,7 @@ function mapRowToPortfolio(row: Record<string, unknown>) {
   };
 }
 
-function mapReviewToRow(rev: Record<string, unknown>) {
+export function mapReviewToRow(rev: Record<string, unknown>) {
   return {
     id: rev.id,
     client_name: rev.clientName,
@@ -770,7 +921,7 @@ function mapReviewToRow(rev: Record<string, unknown>) {
   };
 }
 
-function mapRowToReview(row: Record<string, unknown>) {
+export function mapRowToReview(row: Record<string, unknown>) {
   return {
     id: row.id,
     clientName: row.client_name,
@@ -814,7 +965,7 @@ function mapCashAccountToRow(acc: Record<string, unknown>) {
   };
 }
 
-function mapRowToCashAccount(row: Record<string, unknown>) {
+export function mapRowToCashAccount(row: Record<string, unknown>) {
   return {
     id: row.id,
     name: row.name,
@@ -866,7 +1017,7 @@ function mapRowToTx(row: Record<string, unknown>) {
   };
 }
 
-async function syncSupabaseTable(
+export async function syncSupabaseTable(
   safeUrl: string,
   apiKey: string,
   table: string,
@@ -874,31 +1025,28 @@ async function syncSupabaseTable(
   conflictCol = 'id'
 ): Promise<void> {
   if (rows.length > 0) {
-    const res = await fetch(
-      `${safeUrl}/rest/v1/${table}?on_conflict=${encodeURIComponent(conflictCol)}`,
-      {
-        method: 'POST',
-        headers: getSupabaseHeaders(apiKey, 'resolution=merge-duplicates'),
-        body: JSON.stringify(rows),
-      }
-    );
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Gagal upsert ${table} (HTTP ${res.status}): ${errText.slice(0, 180)}`);
-    }
+    await upsertSupabaseRows(safeUrl, apiKey, table, rows, conflictCol);
   }
 
   // Reconcile deletions: remove rows from Supabase that no longer exist in payload
-  const existingRows = await selectSupabaseTable(safeUrl, apiKey, table);
+  const existingRows = await selectSupabaseTable(
+    safeUrl,
+    apiKey,
+    table,
+    `select=${encodeURIComponent(conflictCol)}`
+  );
   const keepKeys = new Set(rows.map((r) => String(r[conflictCol] ?? '')));
   const staleKeys = existingRows
     .map((r) => String(r[conflictCol] ?? ''))
     .filter((k) => k && !keepKeys.has(k));
 
-  if (staleKeys.length > 0) {
-    const quoted = staleKeys.map((k) => `"${k.replace(/"/g, '\\"')}"`).join(',');
+  for (let i = 0; i < staleKeys.length; i += 50) {
+    const chunk = staleKeys.slice(i, i + 50);
+    const inList = chunk
+      .map((k) => encodeURIComponent(`"${k.replace(/"/g, '\\"')}"`))
+      .join(',');
     const delRes = await fetch(
-      `${safeUrl}/rest/v1/${table}?${encodeURIComponent(conflictCol)}=in.(${encodeURIComponent(quoted)})`,
+      `${safeUrl}/rest/v1/${table}?${encodeURIComponent(conflictCol)}=in.(${inList})`,
       {
         method: 'DELETE',
         headers: getSupabaseHeaders(apiKey),
@@ -906,33 +1054,17 @@ async function syncSupabaseTable(
     );
     if (!delRes.ok) {
       const errText = await delRes.text();
-      throw new Error(`Gagal sinkronisasi hapus ${table} (HTTP ${delRes.status}): ${errText.slice(0, 180)}`);
+      throw new Error(
+        `Gagal sinkronisasi hapus ${table} (HTTP ${delRes.status}): ${errText.slice(0, 180)}`
+      );
     }
   }
-}
-
-async function selectSupabaseTable(
-  safeUrl: string,
-  apiKey: string,
-  table: string
-): Promise<Array<Record<string, unknown>>> {
-  const res = await fetch(`${safeUrl}/rest/v1/${table}?select=*`, {
-    method: 'GET',
-    headers: getSupabaseHeaders(apiKey),
-  });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gagal baca ${table} (HTTP ${res.status}): ${errText.slice(0, 180)}`);
-  }
-  const json = await res.json();
-  return Array.isArray(json) ? (json as Array<Record<string, unknown>>) : [];
 }
 
 export async function pushStoreToSupabase(
   safeUrl: string,
   apiKey: string,
-  payload: AtelierDbPayload,
-  fullDbFallback?: AtelierDbPayload
+  payload: AtelierDbPayload
 ): Promise<{ counts: Record<string, number> }> {
   const counts: Record<string, number> = {};
 
@@ -977,45 +1109,63 @@ export async function pushStoreToSupabase(
       payload.homepageConfig ||
       Array.isArray(payload.promotions) ||
       Array.isArray(payload.serviceCategories) ||
-      Array.isArray(payload.eventTypes)
+      Array.isArray(payload.eventTypes) ||
+      Array.isArray(payload.expenses)
   );
 
   if (shouldSyncConfig) {
-    const mergedDb = fullDbFallback || payload;
-    const effectiveProfile = payload.profile || mergedDb.profile || {};
-    const effectiveHomepage = payload.homepageConfig || mergedDb.homepageConfig || {};
-    const catalogMeta = {
-      promotions: Array.isArray(payload.promotions)
-        ? payload.promotions
-        : mergedDb.promotions,
-      serviceCategories: Array.isArray(payload.serviceCategories)
-        ? payload.serviceCategories
-        : mergedDb.serviceCategories,
-      eventTypes: Array.isArray(payload.eventTypes)
-        ? payload.eventTypes
-        : mergedDb.eventTypes,
-    };
+    const existingRows = await selectSupabaseTable(
+      safeUrl,
+      apiKey,
+      'mua_atelier_config',
+      'id=eq.default&select=*'
+    ).catch(() => []);
+    const row = existingRows[0] || {};
+    const existingIntegrationCfg =
+      row.integration_config && typeof row.integration_config === 'object'
+        ? (row.integration_config as Record<string, unknown>)
+        : {};
+    const existingMeta =
+      existingIntegrationCfg.catalogMeta && typeof existingIntegrationCfg.catalogMeta === 'object'
+        ? (existingIntegrationCfg.catalogMeta as Record<string, unknown>)
+        : {};
 
-    const res = await fetch(
-      `${safeUrl}/rest/v1/mua_atelier_config?on_conflict=id`,
-      {
-        method: 'POST',
-        headers: getSupabaseHeaders(apiKey, 'resolution=merge-duplicates'),
-        body: JSON.stringify([
-          {
-            id: 'default',
-            profile: effectiveProfile,
-            homepage_config: effectiveHomepage,
-            integration_config: { catalogMeta },
-            updated_at: new Date().toISOString(),
-          },
-        ]),
-      }
-    );
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Gagal upsert mua_atelier_config (HTTP ${res.status}): ${errText.slice(0, 180)}`);
+    const effectiveProfile =
+      payload.profile ||
+      (row.profile && typeof row.profile === 'object' ? row.profile : {});
+    const effectiveHomepage =
+      payload.homepageConfig ||
+      (row.homepage_config && typeof row.homepage_config === 'object'
+        ? row.homepage_config
+        : {});
+
+    const nextCatalogMeta: Record<string, unknown> = { ...existingMeta };
+    if (Array.isArray(payload.promotions)) {
+      nextCatalogMeta.promotions = payload.promotions;
     }
+    if (Array.isArray(payload.serviceCategories)) {
+      nextCatalogMeta.serviceCategories = payload.serviceCategories;
+    }
+    if (Array.isArray(payload.eventTypes)) {
+      nextCatalogMeta.eventTypes = payload.eventTypes;
+    }
+    if (Array.isArray(payload.expenses)) {
+      nextCatalogMeta.expenses = payload.expenses;
+      counts.expenses = payload.expenses.length;
+    }
+
+    await upsertSupabaseRows(safeUrl, apiKey, 'mua_atelier_config', [
+      {
+        id: 'default',
+        profile: effectiveProfile,
+        homepage_config: effectiveHomepage,
+        integration_config: {
+          ...existingIntegrationCfg,
+          catalogMeta: nextCatalogMeta,
+        },
+        updated_at: new Date().toISOString(),
+      },
+    ]);
     counts.config = 1;
   }
 
@@ -1065,18 +1215,27 @@ export async function pullStoreFromSupabase(
     cashAccounts: cashRows.map(mapRowToCashAccount),
     paymentTransactions: txRows.map(mapRowToTx),
     profile:
-      configRow?.profile && typeof configRow.profile === 'object'
+      configRow?.profile &&
+      typeof configRow.profile === 'object' &&
+      Object.keys(configRow.profile as Record<string, unknown>).length > 0
         ? (configRow.profile as Record<string, unknown>)
         : undefined,
     homepageConfig:
-      configRow?.homepage_config && typeof configRow.homepage_config === 'object'
+      configRow?.homepage_config &&
+      typeof configRow.homepage_config === 'object' &&
+      Object.keys(configRow.homepage_config as Record<string, unknown>).length > 0
         ? (configRow.homepage_config as Record<string, unknown>)
         : undefined,
-    promotions: Array.isArray(catalogMeta?.promotions) ? catalogMeta.promotions : undefined,
+    promotions: Array.isArray(catalogMeta?.promotions) ? catalogMeta.promotions : [],
     serviceCategories: Array.isArray(catalogMeta?.serviceCategories)
       ? catalogMeta.serviceCategories
-      : undefined,
-    eventTypes: Array.isArray(catalogMeta?.eventTypes) ? catalogMeta.eventTypes : undefined,
+      : [],
+    eventTypes: Array.isArray(catalogMeta?.eventTypes) ? catalogMeta.eventTypes : [],
+    expenses: Array.isArray(catalogMeta?.expenses) ? catalogMeta.expenses : [],
+    updatedAt:
+      typeof configRow?.updated_at === 'string'
+        ? configRow.updated_at
+        : new Date().toISOString(),
   };
 }
 
