@@ -1,4 +1,11 @@
-import { Booking, BookingCategory, CartItem, PackageAddon, ServicePackage } from '../types/mua';
+import {
+  Booking,
+  BookingCategory,
+  CartItem,
+  PackageAddon,
+  ServiceCategoryItem,
+  ServicePackage,
+} from '../types/mua';
 
 export const EXTRA_MAKEUP_FEE_PER_PERSON = 400000;
 
@@ -109,6 +116,86 @@ export function getBookingCategoryLabel(category: BookingCategory): string {
     case 'both':
       return 'Decor & Makeup';
   }
+}
+
+export function getDynamicCategoryOptions(
+  serviceCategories?: ServiceCategoryItem[]
+): Array<{ id: string; label: string }> {
+  const active = (serviceCategories || []).filter((c) => c.isActive);
+  if (active.length === 0) return [];
+  const decorCat = active.find((c) => c.id === 'decor');
+  const makeupCat = active.find((c) => c.id === 'makeup');
+  return [
+    { id: 'all', label: 'Semua Kategori' },
+    ...active.map((c) => ({ id: c.id, label: c.name })),
+    ...(decorCat && makeupCat
+      ? [{ id: 'both', label: `${decorCat.name} & ${makeupCat.name}` }]
+      : []),
+  ];
+}
+
+export function resolveDynamicBookingCategoryLabel(
+  booking: Booking,
+  serviceCategories?: ServiceCategoryItem[]
+): string {
+  if (serviceCategories === undefined) {
+    return getBookingCategoryLabel(resolveBookingCategory(booking));
+  }
+  const active = serviceCategories.filter((c) => c.isActive);
+  if (active.length === 0) return '';
+
+  const decorCat = active.find((c) => c.id === 'decor');
+  const makeupCat = active.find((c) => c.id === 'makeup');
+  const rawCat = resolveBookingCategory(booking);
+
+  if (rawCat === 'both' && decorCat && makeupCat) {
+    return `${decorCat.name} & ${makeupCat.name}`;
+  }
+  const exactMatch = active.find(
+    (c) =>
+      c.id === booking.bookingCategory ||
+      (booking.cartItems || []).some(
+        (item) =>
+          item.division === c.id ||
+          item.name.toLowerCase().includes(c.name.toLowerCase())
+      )
+  );
+  if (exactMatch) return exactMatch.name;
+  if (rawCat === 'decor' && decorCat) return decorCat.name;
+  if (rawCat === 'makeup' && makeupCat) return makeupCat.name;
+  return '-';
+}
+
+export function matchesDynamicCategoryFilter(
+  booking: Booking,
+  filterId: string,
+  serviceCategories?: ServiceCategoryItem[]
+): boolean {
+  if (!filterId || filterId === 'all') return true;
+  if (serviceCategories !== undefined) {
+    const active = serviceCategories.filter((c) => c.isActive);
+    if (active.length === 0) return true;
+  }
+  const rawCat = resolveBookingCategory(booking);
+  return (
+    rawCat === filterId ||
+    booking.bookingCategory === filterId ||
+    (booking.cartItems || []).some((item) => item.division === filterId)
+  );
+}
+
+export function getPackageDivisionLabel(
+  pkg: ServicePackage,
+  serviceCategories?: ServiceCategoryItem[]
+): string {
+  const divId = pkg.serviceDivision || getPackageDivision(pkg);
+  if (serviceCategories === undefined) {
+    return divId === 'decor' ? 'Decor' : 'Makeup';
+  }
+  const active = serviceCategories.filter((c) => c.isActive);
+  if (active.length === 0) return '';
+  const match = active.find((c) => c.id === divId);
+  return match ? match.name.split(' ')[0] : '';
 }
 
 export function getBookingCategoryBreakdown(booking: Booking): {

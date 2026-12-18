@@ -1,6 +1,6 @@
-import { Booking } from '../types/mua';
+import { Booking, ExpenseItem } from '../types/mua';
 
-export type DocumentPrefix = 'CL' | 'SO' | 'BL' | 'IN';
+export type DocumentPrefix = 'CL' | 'SO' | 'BL' | 'IN' | 'CE';
 
 const SHORT_CLIENT_CODE_REGEX = /^[1-9][A-Z]\d{3}$/;
 
@@ -171,3 +171,27 @@ export function normalizeBookingsWithDocumentCodes(bookings: Booking[]): Booking
   // Return in original array order
   return bookings.map((b) => normalizedMap.get(b.id) || b);
 }
+
+export function generateNextExpenseCode(
+  expenses: ExpenseItem[],
+  dateInput?: string
+): string {
+  const ym = getYearMonthSegment(dateInput);
+  const pattern = new RegExp(`^CE${ym}(\\d{4,})$`);
+
+  let maxSeq = 0;
+  for (const exp of expenses) {
+    const code = exp.expenseCode;
+    if (!code) continue;
+    const match = code.trim().match(pattern);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (!Number.isNaN(num) && num > maxSeq) {
+        maxSeq = num;
+      }
+    }
+  }
+
+  return `CE${ym}${String(maxSeq + 1).padStart(4, '0')}`;
+}
+

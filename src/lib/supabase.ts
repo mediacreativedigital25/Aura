@@ -192,9 +192,14 @@ CREATE TABLE IF NOT EXISTS mua_users (
   email TEXT UNIQUE NOT NULL,
   name TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('Super Admin', 'Owner', 'Admin', 'Client')),
+  avatar TEXT,
+  whatsapp TEXT,
   password_hash TEXT NOT NULL,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE mua_users ADD COLUMN IF NOT EXISTS avatar TEXT;
+ALTER TABLE mua_users ADD COLUMN IF NOT EXISTS whatsapp TEXT;
 
 -- Aktifkan Row Level Security (RLS) secara ketat
 ALTER TABLE mua_packages ENABLE ROW LEVEL SECURITY;
@@ -258,8 +263,10 @@ export async function testSupabaseConnection(
     try {
       const res = await fetch('/api/supabase/test', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({ supabaseUrl: url, supabaseAnonKey: anonKey }),

@@ -1,9 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { ServiceCategoryItem, EventTypeItem, ServicePackage } from '../../types/mua';
 import { getPackageDivision } from '../../lib/bookingCategories';
 import {
-  FolderKanban,
-  CalendarHeart,
+  AdminFilterToolbar,
+  AdminPaginationFooter,
+  ADMIN_SELECT_CLS,
+  paginateList,
+  PageSizeOption,
+} from './AdminFilterToolbar';
+import {
   Plus,
   Edit,
   Trash2,
@@ -49,6 +54,36 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
   const [formDesc, setFormDesc] = useState('');
   const [formActive, setFormActive] = useState(true);
   const [errorBanner, setErrorBanner] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(10);
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    setPage(1);
+    setSearchQuery('');
+    setStatusFilter('all');
+  }, [mode]);
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((it) => {
+      if (statusFilter === 'active' && !it.isActive) return false;
+      if (statusFilter === 'inactive' && it.isActive) return false;
+      if (q) {
+        const matchName = it.name.toLowerCase().includes(q);
+        const matchId = it.id.toLowerCase().includes(q);
+        const matchDesc = (it.description || '').toLowerCase().includes(q);
+        if (!matchName && !matchId && !matchDesc) return false;
+      }
+      return true;
+    });
+  }, [items, searchQuery, statusFilter]);
+
+  const paginated = useMemo(
+    () => paginateList(filteredItems, pageSize, page),
+    [filteredItems, pageSize, page]
+  );
 
   const getUsageCount = (id: string): number => {
     if (isCategoryMode) {
@@ -142,42 +177,61 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
 
   const activeCount = items.filter((i) => i.isActive).length;
 
-  return (
-    <div className="space-y-6">
-      {/* Header Bar */}
-      <div className="bg-white p-5 rounded-xl border border-stone-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-stone-900 text-amber-200 flex items-center justify-center shrink-0">
-            {isCategoryMode ? (
-              <FolderKanban className="w-5 h-5" />
-            ) : (
-              <CalendarHeart className="w-5 h-5" />
-            )}
-          </div>
-          <div>
-            <h3 className="font-serif text-xl font-normal text-stone-950">
-              {isCategoryMode ? 'Kategori Layanan Paket' : 'Jenis Acara Layanan'}
-            </h3>
-            <p className="text-xs text-stone-600 mt-0.5">
-              {isCategoryMode
-                ? 'Kelola divisi atau kategori utama paket layanan (misalnya Makeup dan Decor) yang digunakan pada katalog Daftar Harga.'
-                : 'Kelola daftar jenis acara (seperti Wedding, Lamaran, Wisuda, Prewedding) untuk pengelompokan paket.'}
-            </p>
-          </div>
-        </div>
+  const hasFilters = Boolean(searchQuery.trim() || statusFilter !== 'all');
 
-        <button
-          type="button"
-          onClick={openAddModal}
-          className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{isCategoryMode ? 'Tambah Kategori' : 'Tambah Jenis Acara'}</span>
-        </button>
-      </div>
+  return (
+    <div className="space-y-4">
+      <AdminFilterToolbar
+        searchValue={searchQuery}
+        onSearchChange={(val) => {
+          setSearchQuery(val);
+          setPage(1);
+        }}
+        searchPlaceholder={
+          isCategoryMode
+            ? 'Cari nama kategori, kode, atau deskripsi...'
+            : 'Cari nama jenis acara, kode, atau deskripsi...'
+        }
+        filters={
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as 'all' | 'active' | 'inactive');
+              setPage(1);
+            }}
+            className={ADMIN_SELECT_CLS}
+            aria-label="Filter Status"
+          >
+            <option value="all">Semua Status</option>
+            <option value="active">Aktif</option>
+            <option value="inactive">Nonaktif</option>
+          </select>
+        }
+        pageSize={pageSize}
+        onPageSizeChange={(size) => {
+          setPageSize(size);
+          setPage(1);
+        }}
+        hasActiveFilters={hasFilters}
+        onReset={() => {
+          setSearchQuery('');
+          setStatusFilter('all');
+          setPage(1);
+        }}
+        actions={
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5 shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{isCategoryMode ? 'Tambah Kategori' : 'Tambah Jenis Acara'}</span>
+          </button>
+        }
+      />
 
       {errorBanner && (
-        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-3">
+        <div className="p-3.5 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-xs text-[#CF1322] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{errorBanner}</span>
@@ -185,7 +239,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
           <button
             type="button"
             onClick={() => setErrorBanner('')}
-            className="text-rose-500 hover:text-rose-800"
+            className="text-[#FF4D4F] hover:text-rose-800"
           >
             <X className="w-4 h-4" />
           </button>
@@ -193,34 +247,34 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
       )}
 
       {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white p-4 rounded-xl border border-stone-200/90 shadow-xs">
-          <span className="text-xs text-stone-700 font-semibold">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
             {isCategoryMode ? 'Total Kategori' : 'Total Jenis Acara'}
           </span>
-          <p className="font-serif text-2xl font-bold text-stone-950 mt-1 tabular-nums">
+          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
             {items.length}
           </p>
         </div>
-        <div className="bg-white p-4 rounded-xl border border-stone-200/90 shadow-xs">
-          <span className="text-xs text-stone-700 font-semibold">Status Aktif</span>
-          <p className="font-serif text-2xl font-bold text-emerald-700 mt-1 tabular-nums">
+        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Status Aktif</span>
+          <p className="financial-amount text-lg sm:text-xl font-bold text-[#389E0D] mt-1 tabular-nums">
             {activeCount}
           </p>
         </div>
-        <div className="bg-white p-4 rounded-xl border border-stone-200/90 shadow-xs">
-          <span className="text-xs text-stone-700 font-semibold">Total Paket Terdaftar</span>
-          <p className="font-serif text-2xl font-bold text-stone-950 mt-1 tabular-nums">
+        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Total Paket Terdaftar</span>
+          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
             {packages.length}
           </p>
         </div>
       </div>
 
       {/* Data Table */}
-      <div className="bg-white rounded-xl border border-stone-200/90 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px] text-stone-800">
-            <thead className="bg-stone-100/90 border-b border-stone-200 text-stone-700 font-bold uppercase tracking-wider text-[11px]">
+          <table className="w-full text-left text-[13px] text-slate-800">
+            <thead className="bg-[#FAFAFA] border-b border-[#E6EBF1] text-[#595959] font-bold uppercase tracking-wider text-[11px]">
               <tr>
                 <th className="p-3.5">{isCategoryMode ? 'Nama Kategori' : 'Nama Jenis Acara'}</th>
                 <th className="p-3.5">Kode</th>
@@ -230,25 +284,25 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
                 <th className="p-3.5 text-right">Aksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-stone-200/80">
-              {items.map((item) => {
+            <tbody className="divide-y divide-[#F0F0F0]">
+              {paginated.pagedItems.map((item) => {
                 const count = getUsageCount(item.id);
                 return (
-                  <tr key={item.id} className="hover:bg-stone-50/70 transition-colors">
-                    <td className="p-3.5 font-semibold text-stone-900">{item.name}</td>
-                    <td className="p-3.5 font-mono text-[11px] text-stone-500">{item.id}</td>
-                    <td className="p-3.5 text-stone-600 max-w-xs">
+                  <tr key={item.id} className="hover:bg-[#FAFAFA] transition-colors">
+                    <td className="p-3.5 font-semibold text-[#262626]">{item.name}</td>
+                    <td className="p-3.5 font-mono text-[11px] text-[#8C8C8C]">{item.id}</td>
+                    <td className="p-3.5 text-slate-600 max-w-xs">
                       {item.description || '-'}
                     </td>
                     <td className="p-3.5 text-center">
                       <button
                         type="button"
                         onClick={() => onNavigateToPackages(item.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-stone-100 hover:bg-stone-200 text-stone-800 font-medium transition-colors tabular-nums"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 font-medium transition-colors tabular-nums"
                         title="Lihat paket di Daftar Harga"
                       >
                         <span>{count} Paket</span>
-                        <ArrowRight className="w-3 h-3 text-stone-500" />
+                        <ArrowRight className="w-3 h-3 text-[#8C8C8C]" />
                       </button>
                     </td>
                     <td className="p-3.5 text-center">
@@ -257,8 +311,8 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
                         onClick={() => handleToggleActive(item)}
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
                           item.isActive
-                            ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                            : 'bg-stone-100 text-stone-500 hover:bg-stone-200'
+                            ? 'bg-[#F6FFED] text-[#389E0D] hover:bg-[#D9F7BE]'
+                            : 'bg-[#F5F5F5] text-[#8C8C8C] hover:bg-[#E6EBF1]'
                         }`}
                       >
                         <CheckCircle2 className="w-3 h-3" />
@@ -270,7 +324,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
                         <button
                           type="button"
                           onClick={() => openEditModal(item)}
-                          className="p-1.5 text-stone-600 hover:text-stone-900 hover:bg-stone-100 rounded-md transition-colors"
+                          className="p-1.5 text-slate-600 hover:text-[#1677FF] hover:bg-[#F5F5F5] rounded-md transition-colors"
                           title="Ubah"
                         >
                           <Edit className="w-4 h-4" />
@@ -278,7 +332,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
                         <button
                           type="button"
                           onClick={() => handleDelete(item)}
-                          className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors"
+                          className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0] rounded-md transition-colors"
                           title="Hapus"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -288,24 +342,34 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
                   </tr>
                 );
               })}
-              {items.length === 0 && (
+              {filteredItems.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-stone-400">
-                    Belum ada data {isCategoryMode ? 'kategori' : 'jenis acara'}.
+                  <td colSpan={6} className="p-8 text-center text-[#8C8C8C]">
+                    {hasFilters
+                      ? `Tidak ada ${isCategoryMode ? 'kategori' : 'jenis acara'} yang cocok dengan filter.`
+                      : `Belum ada data ${isCategoryMode ? 'kategori' : 'jenis acara'}.`}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
+        <AdminPaginationFooter
+          totalItems={filteredItems.length}
+          startIdx={paginated.startIdx}
+          endIdx={paginated.endIdx}
+          currentPage={paginated.currentPage}
+          totalPages={paginated.totalPages}
+          onPageChange={setPage}
+        />
       </div>
 
       {/* Add / Edit Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-60 bg-stone-950/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-stone-200 space-y-4 text-xs">
-            <div className="flex items-center justify-between pb-3 border-b border-stone-100">
-              <h4 className="font-serif text-lg font-normal text-stone-950">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl max-w-md w-full shadow-2xl border border-[#E6EBF1] overflow-hidden text-xs my-auto">
+            <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3">
+              <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
                 {editingItem
                   ? isCategoryMode
                     ? 'Edit Kategori'
@@ -317,15 +381,16 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                aria-label="Tutup modal kategori"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-3.5">
+            <form onSubmit={handleSave} className="p-6 space-y-3.5">
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   {isCategoryMode ? 'Nama Kategori *' : 'Nama Jenis Acara *'}
                 </label>
                 <input
@@ -344,12 +409,12 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
                       // auto slug preview via placeholder
                     }
                   }}
-                  className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-400"
+                  className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Kode Referensi (Slug)
                 </label>
                 <input
@@ -358,22 +423,22 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
                   placeholder={slugifyId(formName) || 'otomatis-dari-nama'}
                   value={formSlug}
                   onChange={(e) => setFormSlug(slugifyId(e.target.value))}
-                  className={`w-full px-3.5 py-2.5 border border-stone-200 rounded-xl font-mono focus:outline-none ${
+                  className={`w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl font-mono focus:outline-none ${
                     editingItem
-                      ? 'bg-stone-100 text-stone-500 cursor-not-allowed'
-                      : 'text-stone-900'
+                      ? 'bg-[#F5F5F5] text-[#8C8C8C] cursor-not-allowed'
+                      : 'text-[#262626]'
                   }`}
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">Deskripsi</label>
+                <label className="block font-semibold text-[#595959] mb-1">Deskripsi</label>
                 <textarea
                   rows={2}
                   placeholder="Keterangan singkat..."
                   value={formDesc}
                   onChange={(e) => setFormDesc(e.target.value)}
-                  className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-400"
+                  className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                 />
               </div>
 
@@ -382,24 +447,24 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
                   type="checkbox"
                   checked={formActive}
                   onChange={(e) => setFormActive(e.target.checked)}
-                  className="rounded border-stone-300 text-stone-900 focus:ring-stone-500"
+                  className="rounded border-[#D9D9D9] text-[#1677FF] focus:ring-[#1677FF]/25"
                 />
-                <span className="font-medium text-stone-700">
+                <span className="font-medium text-[#595959]">
                   Aktifkan agar tampil di pilihan form paket
                 </span>
               </label>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-stone-100">
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#F0F0F0]">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 text-stone-600 hover:text-stone-900 bg-stone-100 hover:bg-stone-200 rounded-lg font-medium transition-colors"
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg font-medium transition-colors"
+                  className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors"
                 >
                   Simpan
                 </button>

@@ -267,6 +267,7 @@ export interface IntegrationSettings {
   r2AccountId: string;
   r2BucketName: string;
   r2PublicDomain: string;
+  changelogs?: ChangelogEntry[];
 }
 
 export interface HeroProofItem {
@@ -509,3 +510,43 @@ export interface Promotion {
   description?: string;
   createdAt: string;
 }
+
+export type ChangelogCategory = 'fitur' | 'peningkatan' | 'perbaikan' | 'tampilan';
+export type ChangelogItemType = 'added' | 'improved' | 'fixed';
+
+export interface ChangelogChangeItem {
+  type: ChangelogItemType;
+  text: string;
+}
+
+export interface ChangelogEntry {
+  id: string;
+  version: string; // Format: V1.0.1, V1.0.2, ...
+  releaseDate: string; // YYYY-MM-DD
+  title: string;
+  summary: string;
+  category: ChangelogCategory;
+  author?: string;
+  items: ChangelogChangeItem[];
+}
+
+export interface ExpenseItem {
+  id: string;
+  expenseCode: string; // CE2026120001
+  date: string; // YYYY-MM-DD
+  expenseType: string; // Operasional Studio, Transportasi & Kurir, Pembelian Kosmetik/Bahan, Honor/Gaji Tim, Maintenance, Lainnya
+  title: string;
+  description?: string;
+  amount: number;
+  cashAccountId?: string;
+  accountName?: string;
+  status: 'pending' | 'approved' | 'rejected' | 'paid';
+  receiptUrl?: string; // upload bukti pengeluaran
+  submittedBy?: string;
+  submittedByRole?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  createdAt: string;
+}
+
+

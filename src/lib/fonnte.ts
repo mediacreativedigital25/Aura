@@ -188,8 +188,10 @@ export async function sendFonnteMessage(
   try {
     const res = await fetch('/api/fonnte/send', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
         Authorization: `Bearer ${authToken}`,
       },
       body: JSON.stringify({
@@ -230,8 +232,10 @@ export async function testFonnteConnection(
   try {
     const res = await fetch('/api/fonnte/test', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
         Authorization: `Bearer ${authToken}`,
       },
     });

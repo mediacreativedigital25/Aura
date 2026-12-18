@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Booking,
   BookingCategory,
@@ -19,26 +19,42 @@ import {
   ServiceCategoryItem,
   EventTypeItem,
   MessageTemplateKey,
+  ExpenseItem,
 } from '../../types/mua';
-import {
-  INITIAL_HOMEPAGE_CONFIG,
-  INITIAL_CASH_ACCOUNTS,
-  INITIAL_SERVICE_CATEGORIES,
-  INITIAL_EVENT_TYPES,
-} from '../../data/initialData';
+import { INITIAL_HOMEPAGE_CONFIG } from '../../data/initialData';
+import { DEFAULT_CHANGELOG_ENTRIES } from '../../data/changelogData';
 import { HomepageSettingsEditor } from './HomepageSettingsEditor';
 import { StudioProfileEditor } from './StudioProfileEditor';
 import { UserManagementPanel } from './UserManagementPanel';
 import { PaymentPanel } from './PaymentPanel';
+import { ExpensesPanel } from './ExpensesPanel';
 import { PromotionsPanel } from './PromotionsPanel';
 import { PackageCatalogMetaPanel } from './PackageCatalogMetaPanel';
 import { ServiceCheckoutCatalogPanel } from './ServiceCheckoutCatalogPanel';
 import { MessageTemplatesPanel } from './MessageTemplatesPanel';
+import { ChangelogPanel } from './ChangelogPanel';
+import {
+  AdminFilterToolbar,
+  AdminPaginationFooter,
+  ADMIN_SELECT_CLS,
+  matchesDateRange,
+  paginateList,
+  PageSizeOption,
+} from './AdminFilterToolbar';
 import { BookingModal } from '../BookingModal';
 import { InvoiceModal } from '../InvoiceModal';
 import { RundownModal } from '../RundownModal';
-import { uploadMediaAsset } from '../../lib/imageUpload';
+import { uploadMediaAsset, deleteR2MediaAsset } from '../../lib/imageUpload';
 import { store } from '../../lib/store';
+import {
+  getAuthToken,
+  getAuthUser,
+  setAuthSession,
+  clearAuthSession,
+  restoreAuthSession,
+  subscribeAuthSession,
+  buildAuthHeaders,
+} from '../../lib/authSession';
 import {
   formatRupiah,
   formatIndonesianDate,
@@ -56,9 +72,12 @@ import {
 import {
   EXTRA_MAKEUP_FEE_PER_PERSON,
   getBookingCategoryBreakdown,
-  getBookingCategoryLabel,
+  getDynamicCategoryOptions,
   getPackageDivision,
+  getPackageDivisionLabel,
+  matchesDynamicCategoryFilter,
   resolveBookingCategory,
+  resolveDynamicBookingCategoryLabel,
 } from '../../lib/bookingCategories';
 import { generateNextDocumentCode } from '../../lib/documentCodes';
 import { SUPABASE_SQL_MIGRATION, testSupabaseConnection, type SupabaseTableStatus } from '../../lib/supabase';
@@ -113,6 +132,15 @@ import {
   CalendarHeart,
   RefreshCw,
   Building2,
+  AlertTriangle,
+  ArrowUpRight,
+  TrendingUp,
+  TrendingDown,
+  Activity,
+  ShoppingBag,
+  Sparkles,
+  Filter,
+  History,
 } from 'lucide-react';
 
 interface AdminDashboardProps {
@@ -145,7 +173,7 @@ interface AdminDashboardProps {
   onUpdateHomepageConfig?: (config: HomepageConfig) => void;
   onResetHomepageConfig?: () => void;
   onSubmitReview?: (rev: Omit<ClientReview, 'id' | 'createdAt' | 'isPublished'>) => void;
-  onBookingCreated?: (booking: Booking) => void;
+  onBookingCreated?: (booking: Booking) => void | boolean | Promise<boolean>;
   onUpdateBooking?: (booking: Booking) => void;
   cashAccounts?: CashBankAccount[];
   paymentTransactions?: PaymentTransaction[];
@@ -159,6 +187,10 @@ interface AdminDashboardProps {
   eventTypes?: EventTypeItem[];
   onSaveServiceCategories?: (categories: ServiceCategoryItem[]) => void;
   onSaveEventTypes?: (eventTypes: EventTypeItem[]) => void;
+  expenses?: ExpenseItem[];
+  onAddExpense?: (exp: ExpenseItem) => void;
+  onUpdateExpense?: (exp: ExpenseItem) => void;
+  onDeleteExpense?: (id: string) => void;
 }
 
 type TabType =
@@ -171,6 +203,7 @@ type TabType =
   | 'payment-receive'
   | 'payment-cashbank'
   | 'payment-reports'
+  | 'payment-expenses'
   | 'schedule'
   | 'packages'
   | 'package-categories'
@@ -182,6 +215,7 @@ type TabType =
   | 'settings-homepage'
   | 'settings-users'
   | 'settings-templates'
+  | 'settings-changelog'
   | 'settings'
   | 'account-security'
   | 'client-bookings'
@@ -194,19 +228,21 @@ function mapUrlToTab(slug: string): TabType | null {
   if (s === 'bookings' || s === 'pesanan') return 'bookings';
   if (s === 'invoices' || s === 'faktur') return 'invoices';
   if (s === 'promotions' || s === 'promo') return 'promotions';
+  if (s === 'pengeluaran' || s === 'expense' || s === 'expenses' || s === 'payment-expenses') return 'payment-expenses';
   if (s === 'keuangan' || s === 'finance' || s === 'payment' || s === 'payment-reports') return 'payment-reports';
   if (s === 'jadwal' || s === 'schedule') return 'schedule';
   if (s === 'paket' || s === 'packages') return 'packages';
   if (s === 'portofolio' || s === 'portfolio') return 'portfolio';
   if (s === 'ulasan' || s === 'reviews') return 'reviews';
+  if (s === 'changelog' || s === 'catatan-rilis' || s === 'settings-changelog') return 'settings-changelog';
   if (s === 'pengaturan' || s === 'settings' || s === 'settings-profile') return 'settings-profile';
   
   const validTabs: TabType[] = [
     'overview', 'sales-new', 'bookings', 'invoices', 'promotions',
-    'payment-bills', 'payment-receive', 'payment-cashbank', 'payment-reports',
+    'payment-bills', 'payment-receive', 'payment-cashbank', 'payment-reports', 'payment-expenses',
     'schedule', 'packages', 'package-categories', 'package-event-types',
     'services', 'portfolio', 'reviews', 'settings-profile', 'settings-homepage',
-    'settings-users', 'settings-templates', 'settings', 'account-security',
+    'settings-users', 'settings-templates', 'settings-changelog', 'settings', 'account-security',
     'client-bookings', 'client-reviews', 'client-services'
   ];
   if (validTabs.includes(s as TabType)) {
@@ -220,10 +256,12 @@ function mapTabToUrl(tab: TabType): string {
   if (tab === 'bookings') return 'pesanan';
   if (tab === 'invoices') return 'faktur';
   if (tab === 'payment-reports') return 'keuangan';
+  if (tab === 'payment-expenses') return 'pengeluaran';
   if (tab === 'schedule') return 'jadwal';
   if (tab === 'packages') return 'paket';
   if (tab === 'portfolio') return 'portofolio';
   if (tab === 'reviews') return 'ulasan';
+  if (tab === 'settings-changelog') return 'changelog';
   if (tab === 'settings-profile') return 'pengaturan';
   return tab;
 }
@@ -242,30 +280,7 @@ function getDashboardSubTab(): string {
   return 'overview';
 }
 
-const AUTH_TOKEN_KEY = 'aura_auth_token';
-const AUTH_USER_KEY = 'aura_auth_user';
-
-function getStoredToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const token = localStorage.getItem(AUTH_TOKEN_KEY);
-    return token && token.trim() ? token : null;
-  } catch {
-    return null;
-  }
-}
-
-function getStoredUser(): AuthUser | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const token = localStorage.getItem(AUTH_TOKEN_KEY);
-    if (!token) return null;
-    const raw = localStorage.getItem(AUTH_USER_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
+// Auth state now lives strictly in runtime memory + HttpOnly server cookie (zero localStorage/sessionStorage)
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   isOpen = true,
@@ -299,7 +314,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onSubmitReview,
   onBookingCreated,
   onUpdateBooking,
-  cashAccounts = INITIAL_CASH_ACCOUNTS,
+  cashAccounts = [],
   paymentTransactions = [],
   onAddCashAccount,
   onDeleteCashAccount,
@@ -307,14 +322,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onDeletePaymentTransaction,
   promotions = [],
   onSavePromotions,
-  serviceCategories = INITIAL_SERVICE_CATEGORIES,
-  eventTypes = INITIAL_EVENT_TYPES,
+  serviceCategories = [],
+  eventTypes = [],
   onSaveServiceCategories,
   onSaveEventTypes,
+  expenses = [],
+  onAddExpense,
+  onUpdateExpense,
+  onDeleteExpense,
 }) => {
-  // Authentication State persisted in browser localStorage with silent server verification
-  const [authToken, setAuthToken] = useState<string | null>(() => getStoredToken());
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getStoredUser());
+  // Authentication State in memory + restored from HttpOnly server cookie via /api/auth/me
+  const [authToken, setAuthToken] = useState<string | null>(() => getAuthToken());
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getAuthUser());
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [loginIdentifier, setLoginIdentifier] = useState<string>('');
   const [loginPassword, setLoginPassword] = useState<string>('');
@@ -326,6 +345,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [authError, setAuthError] = useState<string>('');
   const [isAuthSubmitting, setIsAuthSubmitting] = useState<boolean>(false);
   const [isSyncingDb, setIsSyncingDb] = useState<boolean>(false);
+  const [dbSyncStatus, setDbSyncStatus] = useState(() => store.getSyncStatus());
 
   // Invoicing, Rundown, Detail & Receipt States
   const [selectedInvoiceBooking, setSelectedInvoiceBooking] = useState<Booking | null>(null);
@@ -413,78 +433,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  // Background token verification & cross-tab sync
+  // Restore session from server HttpOnly cookie on mount & subscribe to in-memory auth updates
   useEffect(() => {
-    if (!authToken) return;
     let isCancelled = false;
 
-    fetch('/api/auth/me', {
-      headers: {
-        Authorization: `Bearer ${authToken}`,
-      },
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error('Sesi kedaluwarsa atau tidak valid');
-        }
-        return res.json();
-      })
-      .then((data) => {
-        if (!isCancelled && data?.user) {
-          setCurrentUser(data.user);
-          store.hydrateFromServer(authToken);
-          try {
-            localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
-          } catch {
-            // ignore localStorage quota
-          }
-        }
-      })
-      .catch(() => {
-        if (!isCancelled) {
-          setAuthToken(null);
-          setCurrentUser(null);
-          try {
-            localStorage.removeItem(AUTH_TOKEN_KEY);
-            localStorage.removeItem(AUTH_USER_KEY);
-          } catch {
-            // ignore
-          }
-        }
-      });
+    const unsubscribe = subscribeAuthSession(() => {
+      if (isCancelled) return;
+      setAuthToken(getAuthToken());
+      setCurrentUser(getAuthUser());
+    });
+
+    restoreAuthSession().then((user) => {
+      if (isCancelled) return;
+      if (user) {
+        const tok = getAuthToken();
+        setAuthToken(tok);
+        setCurrentUser(user);
+        store.hydrateFromServer(tok, true);
+      } else {
+        setAuthToken(null);
+        setCurrentUser(null);
+      }
+    });
+
+    const handleStoreSync = () => {
+      if (isCancelled) return;
+      setDbSyncStatus({ ...store.getSyncStatus() });
+    };
+    window.addEventListener('aura_storage_updated', handleStoreSync);
 
     return () => {
       isCancelled = true;
+      unsubscribe();
+      window.removeEventListener('aura_storage_updated', handleStoreSync);
     };
-  }, [authToken]);
-
-  // Sync across tabs
-  useEffect(() => {
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === AUTH_TOKEN_KEY) {
-        setAuthToken(e.newValue);
-        if (!e.newValue) {
-          setCurrentUser(null);
-        }
-      } else if (e.key === AUTH_USER_KEY) {
-        if (e.newValue) {
-          try {
-            setCurrentUser(JSON.parse(e.newValue));
-          } catch {
-            setCurrentUser(null);
-          }
-        } else {
-          setCurrentUser(null);
-        }
-      }
-    };
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
 
   // Active Tab & Setting Dropdown state (auto-select Client view if user is client)
   const [activeTab, setActiveTab] = useState<TabType>(() => {
-    const initialUser = getStoredUser();
+    const initialUser = getAuthUser();
     if (initialUser?.role === 'Client') return 'client-services';
     if (initialTab) {
       const mapped = mapUrlToTab(initialTab);
@@ -509,6 +496,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         // ignore
       }
     }
+    setTablePage(1);
+    setTableDateFrom('');
+    setTableDateTo('');
   }, [activeTab]);
   const [openMenuGroup, setOpenMenuGroup] = useState<'sales' | 'payment' | 'packages' | 'setting' | null>(null);
   const salesDropdownOpen = openMenuGroup === 'sales';
@@ -520,12 +510,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Search & Filter state for Sales Orders, Booking List & Invoices
   const [bookingFilterStatus, setBookingFilterStatus] = useState<string>('all');
-  const [salesCategoryFilter, setSalesCategoryFilter] = useState<'all' | 'decor' | 'makeup' | 'both'>('all');
+  const [salesCategoryFilter, setSalesCategoryFilter] = useState<string>('all');
+  const [invoiceCategoryFilter, setInvoiceCategoryFilter] = useState<string>('all');
   const [bookingSearch, setBookingSearch] = useState<string>('');
   const [soSearch, setSoSearch] = useState<string>('');
   const [invoiceSearch, setInvoiceSearch] = useState<string>('');
+  const [globalSearchInput, setGlobalSearchInput] = useState<string>('');
+  const globalSearchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const handleGlobalSearchShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        globalSearchInputRef.current?.focus();
+      } else if (e.key === 'Escape' && document.activeElement === globalSearchInputRef.current) {
+        globalSearchInputRef.current?.blur();
+      }
+    };
+    window.addEventListener('keydown', handleGlobalSearchShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalSearchShortcut);
+  }, []);
   const [packageDivisionFilter, setPackageDivisionFilter] = useState<string>('all');
   const [packageEventFilter, setPackageEventFilter] = useState<string>('all');
+  const [packageSearch, setPackageSearch] = useState<string>('');
+  const [portfolioSearch, setPortfolioSearch] = useState<string>('');
+  const [portfolioEventFilter, setPortfolioEventFilter] = useState<string>('all');
+  const [reviewSearch, setReviewSearch] = useState<string>('');
+  const [reviewStatusFilter, setReviewStatusFilter] = useState<'all' | 'published' | 'hidden'>('all');
+  const [reviewRatingFilter, setReviewRatingFilter] = useState<string>('all');
+  const [clientBookingSearch, setClientBookingSearch] = useState<string>('');
+  const [clientBookingStatusFilter, setClientBookingStatusFilter] = useState<string>('all');
+  const [tableDateFrom, setTableDateFrom] = useState<string>('');
+  const [tableDateTo, setTableDateTo] = useState<string>('');
+  const [tablePageSize, setTablePageSize] = useState<PageSizeOption>(10);
+  const [tablePage, setTablePage] = useState<number>(1);
 
   // Reminder Dispatcher Modal
   const [reminderModalBooking, setReminderModalBooking] = useState<Booking | null>(null);
@@ -560,6 +578,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [pkgDescription, setPkgDescription] = useState<string>('');
   const [pkgInclusions, setPkgInclusions] = useState<string[]>(['']);
   const [pkgImage, setPkgImage] = useState<string>('');
+  const [pkgUploadError, setPkgUploadError] = useState<string>('');
 
   // New Portfolio Modal
   const [portfolioModalOpen, setPortfolioModalOpen] = useState<boolean>(false);
@@ -567,11 +586,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [portCategory, setPortCategory] = useState<ServicePackage['category']>('wedding');
   const [portClient, setPortClient] = useState<string>('');
   const [portDate, setPortDate] = useState<string>('');
-  const [portImage, setPortImage] = useState<string>('/src/assets/images/mua_hero_bridal_1796544176700.jpg');
+  const [portImage, setPortImage] = useState<string>('');
   const [portBeforeImage, setPortBeforeImage] = useState<string>('');
   const [portLook, setPortLook] = useState<string>('');
   const [portProducts, setPortProducts] = useState<string>('Dior, Charlotte Tilbury, NARS');
   const [portDesc, setPortDesc] = useState<string>('');
+  const [portUploadError, setPortUploadError] = useState<string>('');
 
   // Settings form states
   const [autoSendConfirmation, setAutoSendConfirmation] = useState<boolean>(
@@ -608,9 +628,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     hasR2PublicDomain?: boolean;
     hasR2AccessKeyId?: boolean;
     hasR2SecretAccessKey?: boolean;
+    hasR2Binding?: boolean;
   } | null>(null);
   const [copiedSql, setCopiedSql] = useState<boolean>(false);
   const [fonnteSaveNotice, setFonnteSaveNotice] = useState<string>('');
+  const [changelogSaveNotice, setChangelogSaveNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   // Client Portal Review Submission State
   const [clientReviewEvent, setClientReviewEvent] = useState<string>('Bridal / Wedding');
@@ -632,7 +657,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         body: JSON.stringify({
           identifier: loginIdentifier,
           password: loginPassword,
@@ -654,16 +683,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         );
         return;
       }
+      setAuthSession(data.token, data.user);
       setAuthToken(data.token);
       setCurrentUser(data.user);
-      try {
-        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
-        localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
-      } catch (err) {
-        console.warn('Gagal menyimpan sesi ke localStorage:', err);
-      }
       await store.hydrateFromServer(data.token, true);
-      setActiveTab(data.user?.role === 'Client' ? 'client-services' : 'sales-new');
+      setActiveTab(data.user?.role === 'Client' ? 'client-services' : 'overview');
       setLoginPassword('');
     } catch {
       setAuthError('Tidak dapat terhubung ke server autentikasi.');
@@ -680,7 +704,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         body: JSON.stringify({
           name: registerName,
           username: registerUsername,
@@ -704,14 +732,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         );
         return;
       }
+      setAuthSession(data.token, data.user);
       setAuthToken(data.token);
       setCurrentUser(data.user);
-      try {
-        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
-        localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
-      } catch (err) {
-        console.warn('Gagal menyimpan sesi registrasi ke localStorage:', err);
-      }
       await store.hydrateFromServer(data.token, true);
       setActiveTab('client-services');
       setRegisterPassword('');
@@ -722,17 +745,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    clearAuthSession();
     setAuthToken(null);
     setCurrentUser(null);
     setLoginPassword('');
     setAuthError('');
     try {
-      localStorage.removeItem(AUTH_TOKEN_KEY);
-      localStorage.removeItem(AUTH_USER_KEY);
-    } catch (err) {
-      console.warn('Gagal menghapus sesi dari localStorage:', err);
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      });
+    } catch {
+      // ignore logout network error
     }
+    store.hydrateFromServer(null, true);
   };
 
   // Metrics calculation
@@ -744,8 +772,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Filter bookings
   const filteredBookings = bookings.filter((b) => {
     const matchStatus = bookingFilterStatus === 'all' || b.status === bookingFilterStatus;
-    const cat = resolveBookingCategory(b);
-    const matchCategory = salesCategoryFilter === 'all' || cat === salesCategoryFilter;
+    const matchCategory = matchesDynamicCategoryFilter(b, salesCategoryFilter, serviceCategories);
     const q = bookingSearch.trim().toLowerCase();
     const matchSearch =
       !q ||
@@ -811,7 +838,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } else {
       // Direct WhatsApp link
       const url = createDirectWhatsAppUrl(reminderModalBooking.clientPhone, message);
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
       onAddReminderLog(reminderModalBooking.id, {
         id: `log-${Date.now()}`,
         timestamp: new Date().toISOString(),
@@ -860,10 +887,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       const res = await fetch('/api/integrations/config', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({
           autoSendConfirmation,
           autoSendReminderH3,
@@ -899,7 +924,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
     fetch('/api/integrations/status', {
-      headers: { Authorization: `Bearer ${authToken}` },
+      credentials: 'same-origin',
+      headers: buildAuthHeaders({}, authToken),
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -936,10 +962,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await fetch('/api/integrations/config', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({
           supabaseUrl,
           supabaseAnonKey,
@@ -959,6 +983,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         supabaseSyncEnabled: Boolean(nextAutoSync),
       });
       setSupabaseStatus('Konfigurasi Database Supabase berhasil disimpan.');
+      await store.hydrateFromServer(authToken, true);
     } catch {
       setSupabaseStatus('Gagal terhubung ke server saat menyimpan konfigurasi.');
     } finally {
@@ -987,10 +1012,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await fetch('/api/supabase/push', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({
           supabaseUrl,
           supabaseAnonKey,
@@ -1021,10 +1044,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await fetch('/api/supabase/pull', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({
           supabaseUrl,
           supabaseAnonKey,
@@ -1054,10 +1075,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await fetch('/api/integrations/config', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({
           r2AccountId,
           r2BucketName: r2Bucket,
@@ -1092,10 +1111,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await fetch('/api/r2/test', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({
           r2AccountId,
           r2BucketName: r2Bucket,
@@ -1213,10 +1230,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // If Not Authenticated: Full Page Username/Email + Password Login & Client Registration Screen
   if (!currentUser || !authToken) {
+    const currentActiveVersion =
+      store.getAppVersion() ||
+      (settings?.changelogs && settings.changelogs.length > 0
+        ? settings.changelogs[0].version
+        : DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.7');
+
     return (
-      <div className="min-h-screen w-full bg-[#FAF8F5] flex flex-col justify-between selection:bg-stone-200">
+      <div className="min-h-screen w-full bg-[#FAFAFB] flex flex-col justify-between font-sans dashboard-font selection:bg-blue-100">
         {/* Auth Page Top Header */}
-        <header className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex items-center justify-between border-b border-stone-200/80">
+        <header className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex items-center justify-between border-b border-[#E6EBF1]">
           <div className="flex items-center gap-2.5">
             {profile.brandLogo && (
               <img
@@ -1225,10 +1248,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 className="h-8 w-auto max-w-24 object-contain shrink-0 rounded"
               />
             )}
-            <span className="font-serif text-2xl text-stone-900 tracking-tight">
+            <span className="font-serif text-2xl text-[#262626] tracking-tight">
               {profile.atelierName}
             </span>
-            <span className="text-xs uppercase tracking-widest text-stone-600 font-semibold hidden sm:inline">
+            <span className="text-xs uppercase tracking-widest text-[#8C8C8C] font-semibold hidden sm:inline">
               · Portal &amp; Dashboard
             </span>
           </div>
@@ -1239,7 +1262,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               e.preventDefault();
               handleBackToPublic();
             }}
-            className="px-3.5 py-2 text-xs font-medium text-stone-700 hover:text-stone-950 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors flex items-center gap-1.5"
+            className="px-3.5 py-2 text-xs font-medium text-[#595959] hover:text-[#1677FF] bg-[#F5F5F5] hover:bg-[#E6EBF1] rounded-lg transition-colors flex items-center gap-1.5"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Kembali ke Beranda</span>
@@ -1247,16 +1270,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </header>
 
         {/* Centered Login / Register Card */}
-        <div className="flex-1 flex items-center justify-center p-4 sm:p-6 my-auto">
-          <div className="bg-white rounded-2xl max-w-md w-full p-8 shadow-lg border border-stone-200">
+        <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6 my-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full p-8 shadow-lg border border-[#E6EBF1]">
             <div className="text-center mb-6">
-              <div className="w-12 h-12 bg-stone-900 text-stone-900 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-xs">
+              <div className="w-12 h-12 bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF] rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-xs">
                 <Lock className="w-5 h-5" />
               </div>
-              <h3 className="font-serif text-3xl font-normal text-stone-900">
+              <h3 className="font-sans text-2xl font-semibold tracking-tight text-[#262626]">
                 {authMode === 'login' ? 'Masuk ke Akun' : 'Daftar Akun Client'}
               </h3>
-              <p className="text-xs text-stone-600 mt-1.5 leading-relaxed">
+              <p className="text-xs text-[#595959] mt-1.5 leading-relaxed">
                 {authMode === 'login'
                   ? 'Masuk menggunakan email atau username sesuai peran Anda di atelier.'
                   : 'Buat akun Client untuk memantau pesanan rias dan membagikan ulasan.'}
@@ -1264,7 +1287,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
 
             {/* Mode Switcher */}
-            <div className="grid grid-cols-2 gap-1 p-1 bg-stone-100 rounded-xl mb-6 text-xs font-medium">
+            <div className="grid grid-cols-2 gap-1 p-1 bg-[#F5F5F5] rounded-xl mb-6 text-xs font-medium">
               <button
                 type="button"
                 onClick={() => {
@@ -1273,8 +1296,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }}
                 className={`py-2 rounded-lg transition-colors ${
                   authMode === 'login'
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-500 hover:text-stone-800'
+                    ? 'bg-white text-[#262626] shadow-xs'
+                    : 'text-[#8C8C8C] hover:text-[#262626]'
                 }`}
               >
                 Masuk Akun
@@ -1287,8 +1310,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }}
                 className={`py-2 rounded-lg transition-colors ${
                   authMode === 'register'
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-500 hover:text-stone-800'
+                    ? 'bg-white text-[#262626] shadow-xs'
+                    : 'text-[#8C8C8C] hover:text-[#262626]'
                 }`}
               >
                 Daftar Client
@@ -1296,7 +1319,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
 
             {authError && (
-              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+              <div className="mb-4 p-3 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-xs text-[#CF1322] font-medium">
                 {authError}
               </div>
             )}
@@ -1304,25 +1327,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {authMode === 'login' ? (
               <form onSubmit={handleLogin} className="space-y-4 text-xs">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1.5">
+                  <label className="block font-semibold text-[#595959] mb-1.5">
                     Email atau Username
                   </label>
                   <input
                     type="text"
                     required
                     autoFocus
-                    placeholder="contoh: 64.iklas@gmail.com"
+                    placeholder="Masukkan email atau username"
                     value={loginIdentifier}
                     onChange={(e) => {
                       setLoginIdentifier(e.target.value);
                       setAuthError('');
                     }}
-                    className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-stone-400 text-stone-900"
+                    className="w-full px-3.5 py-2.5 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF] text-[#262626]"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1.5">
+                  <label className="block font-semibold text-[#595959] mb-1.5">
                     Password
                   </label>
                   <div className="relative">
@@ -1335,12 +1358,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setLoginPassword(e.target.value);
                         setAuthError('');
                       }}
-                      className="w-full px-3.5 py-2.5 pr-10 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-stone-400 text-stone-900"
+                      className="w-full px-3.5 py-2.5 pr-10 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF] text-[#262626]"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8C8C8C] hover:text-[#262626]"
                       aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1348,27 +1371,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleBackToPublic}
-                    className="w-full sm:w-1/2 py-2.5 text-xs font-medium text-stone-600 hover:text-stone-900 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors"
-                  >
-                    Kembali
-                  </button>
+                <div className="pt-2">
                   <button
                     type="submit"
                     disabled={isAuthSubmitting}
-                    className="w-full sm:w-1/2 py-2.5 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 rounded-lg transition-colors shadow-xs disabled:opacity-60"
+                    className="w-full py-2.5 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors shadow-xs disabled:opacity-60"
                   >
-                    {isAuthSubmitting ? 'Memverifikasi...' : 'Masuk Sekarang'}
+                    {isAuthSubmitting ? 'Memverifikasi...' : 'Masuk'}
                   </button>
                 </div>
               </form>
             ) : (
               <form onSubmit={handleRegisterClient} className="space-y-3.5 text-xs">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Nama Lengkap *
                   </label>
                   <input
@@ -1377,12 +1393,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     placeholder="Nama lengkap Anda"
                     value={registerName}
                     onChange={(e) => setRegisterName(e.target.value)}
-                    className="w-full px-3.5 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-stone-400 text-stone-900"
+                    className="w-full px-3.5 py-2 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF] text-[#262626]"
                   />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-semibold text-stone-700 mb-1">
+                    <label className="block font-semibold text-[#595959] mb-1">
                       Username *
                     </label>
                     <input
@@ -1391,11 +1407,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="contoh: nadiaputri"
                       value={registerUsername}
                       onChange={(e) => setRegisterUsername(e.target.value)}
-                      className="w-full px-3.5 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-stone-400 text-stone-900 font-mono"
+                      className="w-full px-3.5 py-2 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF] text-[#262626] font-sans"
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-stone-700 mb-1">
+                    <label className="block font-semibold text-[#595959] mb-1">
                       Email *
                     </label>
                     <input
@@ -1404,12 +1420,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="nama@email.com"
                       value={registerEmail}
                       onChange={(e) => setRegisterEmail(e.target.value)}
-                      className="w-full px-3.5 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-stone-400 text-stone-900"
+                      className="w-full px-3.5 py-2 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF] text-[#262626]"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Password *
                   </label>
                   <input
@@ -1419,33 +1435,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     placeholder="Minimal 6 karakter"
                     value={registerPassword}
                     onChange={(e) => setRegisterPassword(e.target.value)}
-                    className="w-full px-3.5 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-stone-400 text-stone-900"
+                    className="w-full px-3.5 py-2 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF] text-[#262626]"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={isAuthSubmitting}
-                  className="w-full py-2.5 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 rounded-lg transition-colors shadow-xs disabled:opacity-60 mt-2"
+                  className="w-full py-2.5 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors shadow-xs disabled:opacity-60 mt-2"
                 >
                   {isAuthSubmitting ? 'Mendaftarkan...' : 'Buat Akun Client'}
                 </button>
               </form>
             )}
+          </div>
 
-            <div className="mt-6 pt-5 border-t border-stone-100 text-center">
-              <p className="text-[11px] text-stone-400 mb-2">Role Akses Sistem</p>
-              <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-medium">
-                <span className="px-2 py-0.5 rounded bg-stone-900 text-stone-900">Super Admin</span>
-                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900">Owner</span>
-                <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">Admin</span>
-                <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700">Client</span>
-              </div>
+          {/* Active Version Pill Badge */}
+          <div className="mt-5 flex items-center justify-center">
+            <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#E6EBF1] bg-white text-xs text-[#595959] shadow-xs transition-colors hover:bg-[#FAFAFA]">
+              <Tag className="w-3.5 h-3.5 text-[#8C8C8C] shrink-0" />
+              <span className="text-[#595959]">
+                Versi Aktif Saat Ini:{' '}
+                <strong className="font-semibold text-[#595959]">
+                  {currentActiveVersion}
+                </strong>
+              </span>
             </div>
           </div>
         </div>
 
         {/* Quiet Footer */}
-        <footer className="w-full text-center py-4 text-xs text-stone-400 border-t border-stone-200/60">
+        <footer className="w-full text-center py-4 text-xs text-[#8C8C8C] border-t border-[#E6EBF1]">
           <p>&copy; {new Date().getFullYear()} {profile.atelierName}. Autentikasi Role-Based Access Control.</p>
         </footer>
       </div>
@@ -1472,6 +1491,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'payment-receive',
         'payment-cashbank',
         'payment-reports',
+        'payment-expenses',
         'schedule',
         'packages',
         'package-categories',
@@ -1483,6 +1503,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'settings-homepage',
         'settings-users',
         'settings-templates',
+        'settings-changelog',
         'settings',
         'client-services',
         'account-security',
@@ -1497,6 +1518,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'payment-receive',
         'payment-cashbank',
         'payment-reports',
+        'payment-expenses',
         'schedule',
         'packages',
         'package-categories',
@@ -1504,6 +1526,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'services',
         'portfolio',
         'reviews',
+        'settings-changelog',
         'client-services',
         'account-security',
       ];
@@ -1515,10 +1538,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     : 'overview';
 
   const roleBadgeClass: Record<UserRole, string> = {
-    'Super Admin': 'bg-amber-50 text-amber-800 border border-amber-200/80',
-    Owner: 'bg-amber-50 text-amber-800 border border-amber-200/80',
-    Admin: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
-    Client: 'bg-stone-100 text-stone-700 border border-stone-200',
+    'Super Admin': 'bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF]',
+    Owner: 'bg-[#FFFBE6] text-[#AD6800] border border-[#FFE58F]',
+    Admin: 'bg-[#F6FFED] text-[#389E0D] border border-[#B7EB8F]',
+    Client: 'bg-[#F5F5F5] text-[#595959] border border-[#E6EBF1]',
   };
 
   const clientPersonalBookings = bookings.filter((b) => {
@@ -1533,43 +1556,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Authenticated: Full Dashboard / Client Portal Page
   return (
-    <div className="h-screen w-full bg-gradient-to-br from-[#FAF8F5] via-[#F8F6F0] to-[#F4EFEA] flex flex-col md:flex-row font-sans text-stone-800 selection:bg-stone-200 overflow-hidden">
+    <div className="h-screen w-full bg-[#FAFAFB] flex flex-col md:flex-row font-sans text-slate-800 selection:bg-blue-100 selection:text-blue-900 overflow-hidden">
       {/* MOBILE SIDEBAR BACKDROP */}
       {isMobileMenuOpen && (
         <div
-          className="fixed inset-0 bg-stone-950/60 z-40 md:hidden backdrop-blur-xs transition-opacity"
+          className="fixed inset-0 bg-slate-900/50 z-40 md:hidden backdrop-blur-xs transition-opacity"
           onClick={() => setIsMobileMenuOpen(false)}
         />
       )}
 
-      {/* SIDEBAR NAVIGATION - Clean Warm Alabaster Editorial */}
+      {/* SIDEBAR NAVIGATION - Mantis Free React Admin System */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-72 md:w-64 h-full md:h-screen bg-white text-stone-800 flex flex-col shrink-0 transform transition-transform duration-200 ease-in-out md:translate-x-0 md:static border-r border-stone-200 overflow-hidden ${
+        className={`fixed inset-y-0 left-0 z-50 w-72 md:w-64 h-full md:h-screen bg-white text-slate-800 flex flex-col shrink-0 transform transition-transform duration-200 ease-in-out md:translate-x-0 md:static border-r border-[#E6EBF1] overflow-hidden ${
           isMobileMenuOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
         }`}
       >
         {/* Studio branding header (shrink-0) */}
-        <div className="p-4 sm:p-5 border-b border-stone-200 flex items-center justify-between shrink-0">
+        <div className="p-4 sm:p-5 border-b border-[#E6EBF1] flex items-center justify-between shrink-0 bg-white">
           <div className="flex items-center gap-2.5 min-w-0">
-            {profile.brandLogo && (
+            {profile.brandLogo ? (
               <img
                 src={profile.brandLogo}
                 alt={`Logo ${profile.atelierName}`}
-                className="h-8 w-auto max-w-16 object-contain shrink-0 rounded-lg border border-stone-200 bg-stone-50 p-0.5"
+                className="h-8 w-auto max-w-14 object-contain shrink-0 rounded-lg border border-[#E6EBF1] bg-[#FAFAFA] p-0.5"
               />
+            ) : (
+              <div className="w-8 h-8 rounded-lg bg-[#E6F4FF] text-[#1677FF] flex items-center justify-center font-bold text-sm shrink-0">
+                {profile.atelierName.charAt(0) || 'A'}
+              </div>
             )}
             <div className="min-w-0">
-              <h4 className="font-serif text-lg text-stone-900 font-normal leading-tight truncate">
+              <h4 className="font-semibold text-sm text-slate-900 tracking-tight truncate leading-tight">
                 {profile.atelierName}
               </h4>
             </div>
           </div>
           <button
             onClick={() => setIsMobileMenuOpen(false)}
-            className="md:hidden p-1.5 rounded-lg text-stone-600 hover:text-stone-900 bg-stone-100 hover:bg-stone-200 text-base leading-none transition-colors"
+            className="md:hidden p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 text-base leading-none transition-colors"
             title="Tutup Menu"
           >
-            &times;
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -1577,41 +1604,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <nav className="p-3 space-y-1 text-[13px] font-medium flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
           {canOperateStudio && (
             <>
+              {/* SECTION: DASHBOARD */}
+              <div className="px-3 pt-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Dashboard
+              </div>
+
               <button
                 onClick={() => {
                   setActiveTab('overview');
                   setOpenMenuGroup(null);
                   setIsMobileMenuOpen(false);
                 }}
-                className={`group w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors text-left ${
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
                   effectiveTab === 'overview'
-                    ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                    : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                 }`}
               >
                 <LayoutDashboard
                   className={`w-4 h-4 ${
                     effectiveTab === 'overview'
-                      ? 'text-stone-900'
-                      : 'text-stone-400 group-hover:text-stone-700'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
                   }`}
                 />
-                <span>Dashboard</span>
+                <span>Overview Analytics</span>
               </button>
 
-              <div className="pt-1">
+              {/* SECTION: PENJUALAN & LAYANAN */}
+              <div className="px-3 pt-3.5 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Penjualan &amp; Layanan
+              </div>
+
+              <div>
                 <button
                   type="button"
                   onClick={() =>
                     setOpenMenuGroup((prev) => (prev === 'sales' ? null : 'sales'))
                   }
-                  className={`group w-full flex items-center justify-between px-3 py-2.5 rounded-lg transition-colors text-left ${
+                  className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
                     effectiveTab === 'sales-new' ||
                     effectiveTab === 'bookings' ||
                     effectiveTab === 'invoices' ||
                     effectiveTab === 'promotions'
-                      ? 'bg-stone-100 text-stone-900 font-semibold'
-                      : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                      ? 'bg-slate-100/80 text-slate-900 font-semibold'
+                      : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                   }`}
                 >
                   <div className="flex items-center gap-2.5">
@@ -1621,45 +1658,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         effectiveTab === 'bookings' ||
                         effectiveTab === 'invoices' ||
                         effectiveTab === 'promotions'
-                          ? 'text-amber-700'
-                          : 'text-stone-400 group-hover:text-stone-700'
+                          ? 'text-[#1677FF]'
+                          : 'text-slate-400 group-hover:text-[#1677FF]'
                       }`}
                     />
                     <span>Penjualan</span>
                   </div>
                   {salesDropdownOpen ? (
-                    <ChevronDown className="w-3.5 h-3.5 text-stone-500" />
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                   ) : (
-                    <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                   )}
                 </button>
 
                 <div
-                  className={`grid transition-all duration-300 ease-in-out ${
+                  className={`grid transition-all duration-200 ease-in-out ${
                     salesDropdownOpen ? 'grid-rows-[1fr] opacity-100 mt-1' : 'grid-rows-[0fr] opacity-0'
                   }`}
                 >
-                  <div className="overflow-hidden ml-4 pl-3 border-l-2 border-stone-200 space-y-1">
+                  <div className="overflow-hidden ml-3.5 pl-2.5 border-l-2 border-[#E6EBF1] space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
                         setActiveTab('sales-new');
                         setIsMobileMenuOpen(false);
                       }}
-                      className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
                         effectiveTab === 'sales-new'
-                          ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                       }`}
                     >
                       <Plus
                         className={`w-3.5 h-3.5 ${
                           effectiveTab === 'sales-new'
-                            ? 'text-stone-900'
-                            : 'text-stone-400 group-hover:text-stone-700'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
                         }`}
                       />
-                      <span>Penjualan Baru</span>
+                      <span>Penjualan Baru (SO)</span>
                     </button>
 
                     <button
@@ -1668,20 +1705,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setActiveTab('bookings');
                         setIsMobileMenuOpen(false);
                       }}
-                      className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
                         effectiveTab === 'bookings'
-                          ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                       }`}
                     >
                       <CalendarCheck2
                         className={`w-3.5 h-3.5 ${
                           effectiveTab === 'bookings'
-                            ? 'text-stone-900'
-                            : 'text-stone-400 group-hover:text-stone-700'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
                         }`}
                       />
-                      <span>Booking List</span>
+                      <span>Booking List (BL)</span>
                     </button>
 
                     <button
@@ -1690,20 +1727,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setActiveTab('invoices');
                         setIsMobileMenuOpen(false);
                       }}
-                      className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
                         effectiveTab === 'invoices'
-                          ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                       }`}
                     >
                       <FileText
                         className={`w-3.5 h-3.5 ${
                           effectiveTab === 'invoices'
-                            ? 'text-stone-900'
-                            : 'text-stone-400 group-hover:text-stone-700'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
                         }`}
                       />
-                      <span>Invoice + Print Faktur</span>
+                      <span>Invoice &amp; Print Faktur</span>
                     </button>
 
                     <button
@@ -1712,282 +1749,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setActiveTab('promotions');
                         setIsMobileMenuOpen(false);
                       }}
-                      className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
                         effectiveTab === 'promotions'
-                          ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                       }`}
                     >
                       <Tag
                         className={`w-3.5 h-3.5 ${
                           effectiveTab === 'promotions'
-                            ? 'text-stone-900'
-                            : 'text-stone-400 group-hover:text-stone-700'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
                         }`}
                       />
-                      <span>Promosi</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setOpenMenuGroup((prev) => (prev === 'payment' ? null : 'payment'))
-                  }
-                  className={`group w-full flex items-center justify-between px-3 py-2.5 rounded-lg transition-colors text-left ${
-                    effectiveTab === 'payment-bills' ||
-                    effectiveTab === 'payment-receive' ||
-                    effectiveTab === 'payment-cashbank' ||
-                    effectiveTab === 'payment-reports'
-                      ? 'bg-stone-100 text-stone-900 font-semibold'
-                      : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Wallet
-                      className={`w-4 h-4 ${
-                        effectiveTab === 'payment-bills' ||
-                        effectiveTab === 'payment-receive' ||
-                        effectiveTab === 'payment-cashbank' ||
-                        effectiveTab === 'payment-reports'
-                          ? 'text-amber-700'
-                          : 'text-stone-400 group-hover:text-stone-700'
-                      }`}
-                    />
-                    <span>Pembayaran</span>
-                  </div>
-                  {paymentDropdownOpen ? (
-                    <ChevronDown className="w-3.5 h-3.5 text-stone-500" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
-                  )}
-                </button>
-
-                <div
-                  className={`grid transition-all duration-300 ease-in-out ${
-                    paymentDropdownOpen ? 'grid-rows-[1fr] opacity-100 mt-1' : 'grid-rows-[0fr] opacity-0'
-                  }`}
-                >
-                  <div className="overflow-hidden ml-4 pl-3 border-l-2 border-stone-200 space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('payment-bills');
-                        setIsMobileMenuOpen(false);
-                      }}
-                      className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
-                        effectiveTab === 'payment-bills'
-                          ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
-                      }`}
-                    >
-                      <Receipt
-                        className={`w-3.5 h-3.5 ${
-                          effectiveTab === 'payment-bills'
-                            ? 'text-stone-900'
-                            : 'text-stone-400 group-hover:text-stone-700'
-                        }`}
-                      />
-                      <span>List Tagihan</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('payment-receive');
-                        setIsMobileMenuOpen(false);
-                      }}
-                      className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
-                        effectiveTab === 'payment-receive'
-                          ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
-                      }`}
-                    >
-                      <CreditCard
-                        className={`w-3.5 h-3.5 ${
-                          effectiveTab === 'payment-receive'
-                            ? 'text-stone-900'
-                            : 'text-stone-400 group-hover:text-stone-700'
-                        }`}
-                      />
-                      <span>Terima pembayaran</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('payment-cashbank');
-                        setIsMobileMenuOpen(false);
-                      }}
-                      className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
-                        effectiveTab === 'payment-cashbank'
-                          ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
-                      }`}
-                    >
-                      <Landmark
-                        className={`w-3.5 h-3.5 ${
-                          effectiveTab === 'payment-cashbank'
-                            ? 'text-stone-900'
-                            : 'text-stone-400 group-hover:text-stone-700'
-                        }`}
-                      />
-                      <span>Kas / Bank</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('payment-reports');
-                        setIsMobileMenuOpen(false);
-                      }}
-                      className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
-                        effectiveTab === 'payment-reports'
-                          ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
-                      }`}
-                    >
-                      <BarChart3
-                        className={`w-3.5 h-3.5 ${
-                          effectiveTab === 'payment-reports'
-                            ? 'text-stone-900'
-                            : 'text-stone-400 group-hover:text-stone-700'
-                        }`}
-                      />
-                      <span>Laporan</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={() => {
-                  setActiveTab('schedule');
-                  setOpenMenuGroup(null);
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`group w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors text-left ${
-                  effectiveTab === 'schedule'
-                    ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                    : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
-                }`}
-              >
-                <CalendarDays
-                  className={`w-4 h-4 ${
-                    effectiveTab === 'schedule'
-                      ? 'text-stone-900'
-                      : 'text-stone-400 group-hover:text-stone-700'
-                  }`}
-                />
-                <span>Kalender &amp; Ketersediaan</span>
-              </button>
-
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setOpenMenuGroup((prev) => (prev === 'packages' ? null : 'packages'))
-                  }
-                  className={`group w-full flex items-center justify-between px-3 py-2.5 rounded-lg transition-colors text-left ${
-                    effectiveTab === 'packages' ||
-                    effectiveTab === 'package-categories' ||
-                    effectiveTab === 'package-event-types'
-                      ? 'bg-stone-100 text-stone-900 font-semibold'
-                      : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Tag
-                      className={`w-4 h-4 ${
-                        effectiveTab === 'packages' ||
-                        effectiveTab === 'package-categories' ||
-                        effectiveTab === 'package-event-types'
-                          ? 'text-amber-700'
-                          : 'text-stone-400 group-hover:text-stone-700'
-                      }`}
-                    />
-                    <span>Paket &amp; Harga</span>
-                  </div>
-                  {packagesDropdownOpen ? (
-                    <ChevronDown className="w-3.5 h-3.5 text-stone-500" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
-                  )}
-                </button>
-
-                <div
-                  className={`grid transition-all duration-300 ease-in-out ${
-                    packagesDropdownOpen ? 'grid-rows-[1fr] opacity-100 mt-1' : 'grid-rows-[0fr] opacity-0'
-                  }`}
-                >
-                  <div className="overflow-hidden ml-4 pl-3 border-l-2 border-stone-200 space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('packages');
-                        setIsMobileMenuOpen(false);
-                      }}
-                      className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
-                        effectiveTab === 'packages'
-                          ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
-                      }`}
-                    >
-                      <Tag
-                        className={`w-3.5 h-3.5 ${
-                          effectiveTab === 'packages'
-                            ? 'text-stone-900'
-                            : 'text-stone-400 group-hover:text-stone-700'
-                        }`}
-                      />
-                      <span>Daftar Harga</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('package-categories');
-                        setIsMobileMenuOpen(false);
-                      }}
-                      className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
-                        effectiveTab === 'package-categories'
-                          ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
-                      }`}
-                    >
-                      <FolderKanban
-                        className={`w-3.5 h-3.5 ${
-                          effectiveTab === 'package-categories'
-                            ? 'text-stone-900'
-                            : 'text-stone-400 group-hover:text-stone-700'
-                        }`}
-                      />
-                      <span>Kategori</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('package-event-types');
-                        setIsMobileMenuOpen(false);
-                      }}
-                      className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
-                        effectiveTab === 'package-event-types'
-                          ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
-                      }`}
-                    >
-                      <CalendarHeart
-                        className={`w-3.5 h-3.5 ${
-                          effectiveTab === 'package-event-types'
-                            ? 'text-stone-900'
-                            : 'text-stone-400 group-hover:text-stone-700'
-                        }`}
-                      />
-                      <span>Jenis Acara</span>
+                      <span>Promosi &amp; Diskon</span>
                     </button>
                   </div>
                 </div>
@@ -2000,21 +1775,317 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setOpenMenuGroup(null);
                   setIsMobileMenuOpen(false);
                 }}
-                className={`group w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors text-left ${
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
                   effectiveTab === 'services'
-                    ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                    : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                 }`}
               >
                 <Layers
                   className={`w-4 h-4 ${
                     effectiveTab === 'services'
-                      ? 'text-stone-900'
-                      : 'text-stone-400 group-hover:text-stone-700'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
                   }`}
                 />
-                <span>Layanan</span>
+                <span>Katalog Layanan</span>
               </button>
+
+              {/* SECTION: KEUANGAN & PEMBAYARAN */}
+              <div className="px-3 pt-3.5 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Keuangan &amp; Kas
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenMenuGroup((prev) => (prev === 'payment' ? null : 'payment'))
+                  }
+                  className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
+                    effectiveTab === 'payment-bills' ||
+                    effectiveTab === 'payment-receive' ||
+                    effectiveTab === 'payment-cashbank' ||
+                    effectiveTab === 'payment-reports' ||
+                    effectiveTab === 'payment-expenses'
+                      ? 'bg-slate-100/80 text-slate-900 font-semibold'
+                      : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Wallet
+                      className={`w-4 h-4 ${
+                        effectiveTab === 'payment-bills' ||
+                        effectiveTab === 'payment-receive' ||
+                        effectiveTab === 'payment-cashbank' ||
+                        effectiveTab === 'payment-reports' ||
+                        effectiveTab === 'payment-expenses'
+                          ? 'text-[#1677FF]'
+                          : 'text-slate-400 group-hover:text-[#1677FF]'
+                      }`}
+                    />
+                    <span>Pembayaran &amp; Kas</span>
+                  </div>
+                  {paymentDropdownOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                </button>
+
+                <div
+                  className={`grid transition-all duration-200 ease-in-out ${
+                    paymentDropdownOpen ? 'grid-rows-[1fr] opacity-100 mt-1' : 'grid-rows-[0fr] opacity-0'
+                  }`}
+                >
+                  <div className="overflow-hidden ml-3.5 pl-2.5 border-l-2 border-[#E6EBF1] space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('payment-bills');
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                        effectiveTab === 'payment-bills'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                      }`}
+                    >
+                      <Receipt
+                        className={`w-3.5 h-3.5 ${
+                          effectiveTab === 'payment-bills'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>List Tagihan</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('payment-receive');
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                        effectiveTab === 'payment-receive'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                      }`}
+                    >
+                      <CreditCard
+                        className={`w-3.5 h-3.5 ${
+                          effectiveTab === 'payment-receive'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>Terima Pembayaran</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('payment-cashbank');
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                        effectiveTab === 'payment-cashbank'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                      }`}
+                    >
+                      <Landmark
+                        className={`w-3.5 h-3.5 ${
+                          effectiveTab === 'payment-cashbank'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>Kas &amp; Rekening Bank</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('payment-expenses');
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                        effectiveTab === 'payment-expenses'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                      }`}
+                    >
+                      <Receipt
+                        className={`w-3.5 h-3.5 ${
+                          effectiveTab === 'payment-expenses'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>Pengeluaran (Expense)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('payment-reports');
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                        effectiveTab === 'payment-reports'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                      }`}
+                    >
+                      <BarChart3
+                        className={`w-3.5 h-3.5 ${
+                          effectiveTab === 'payment-reports'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>Laporan Keuangan</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION: OPERASIONAL & MEDIA */}
+              <div className="px-3 pt-3.5 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Operasional &amp; Media
+              </div>
+
+              <button
+                onClick={() => {
+                  setActiveTab('schedule');
+                  setOpenMenuGroup(null);
+                  setIsMobileMenuOpen(false);
+                }}
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
+                  effectiveTab === 'schedule'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                }`}
+              >
+                <CalendarDays
+                  className={`w-4 h-4 ${
+                    effectiveTab === 'schedule'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
+                  }`}
+                />
+                <span>Kalender &amp; Jadwal</span>
+              </button>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenMenuGroup((prev) => (prev === 'packages' ? null : 'packages'))
+                  }
+                  className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
+                    effectiveTab === 'packages' ||
+                    effectiveTab === 'package-categories' ||
+                    effectiveTab === 'package-event-types'
+                      ? 'bg-slate-100/80 text-slate-900 font-semibold'
+                      : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Tag
+                      className={`w-4 h-4 ${
+                        effectiveTab === 'packages' ||
+                        effectiveTab === 'package-categories' ||
+                        effectiveTab === 'package-event-types'
+                          ? 'text-[#1677FF]'
+                          : 'text-slate-400 group-hover:text-[#1677FF]'
+                      }`}
+                    />
+                    <span>Paket &amp; Harga</span>
+                  </div>
+                  {packagesDropdownOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                </button>
+
+                <div
+                  className={`grid transition-all duration-200 ease-in-out ${
+                    packagesDropdownOpen ? 'grid-rows-[1fr] opacity-100 mt-1' : 'grid-rows-[0fr] opacity-0'
+                  }`}
+                >
+                  <div className="overflow-hidden ml-3.5 pl-2.5 border-l-2 border-[#E6EBF1] space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('packages');
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                        effectiveTab === 'packages'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                      }`}
+                    >
+                      <Tag
+                        className={`w-3.5 h-3.5 ${
+                          effectiveTab === 'packages'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>Daftar Harga Paket</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('package-categories');
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                        effectiveTab === 'package-categories'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                      }`}
+                    >
+                      <FolderKanban
+                        className={`w-3.5 h-3.5 ${
+                          effectiveTab === 'package-categories'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>Kategori Paket</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('package-event-types');
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                        effectiveTab === 'package-event-types'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                      }`}
+                    >
+                      <CalendarHeart
+                        className={`w-3.5 h-3.5 ${
+                          effectiveTab === 'package-event-types'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>Jenis Acara</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
 
               <button
                 onClick={() => {
@@ -2022,17 +2093,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setOpenMenuGroup(null);
                   setIsMobileMenuOpen(false);
                 }}
-                className={`group w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors text-left ${
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
                   effectiveTab === 'portfolio'
-                    ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                    : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                 }`}
               >
                 <ImageIcon
                   className={`w-4 h-4 ${
                     effectiveTab === 'portfolio'
-                      ? 'text-stone-900'
-                      : 'text-stone-400 group-hover:text-stone-700'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
                   }`}
                 />
                 <span>Gallery Portofolio</span>
@@ -2044,37 +2115,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setOpenMenuGroup(null);
                   setIsMobileMenuOpen(false);
                 }}
-                className={`group w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors text-left ${
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
                   effectiveTab === 'reviews'
-                    ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                    : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                 }`}
               >
                 <MessageSquare
                   className={`w-4 h-4 ${
                     effectiveTab === 'reviews'
-                      ? 'text-stone-900'
-                      : 'text-stone-400 group-hover:text-stone-700'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
                   }`}
                 />
                 <span>Ulasan Pelanggan</span>
               </button>
 
-              {canManageSettings ? (
-                <div className="pt-1">
+              {/* SECTION: PENGATURAN STUDIO */}
+              <div className="px-3 pt-3.5 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Pengaturan Studio
+              </div>
+
+              {canManageSettings && (
+                <div>
                   <button
                     type="button"
                     onClick={() =>
                       setOpenMenuGroup((prev) => (prev === 'setting' ? null : 'setting'))
                     }
-                      className={`group w-full flex items-center justify-between px-3 py-2.5 rounded-lg transition-colors text-left ${
+                    className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
                       effectiveTab === 'settings' ||
                       effectiveTab === 'settings-homepage' ||
                       effectiveTab === 'settings-users' ||
                       effectiveTab === 'settings-templates' ||
                       effectiveTab === 'settings-profile'
-                        ? 'bg-stone-100 text-stone-900 font-semibold'
-                        : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                        ? 'bg-slate-100/80 text-slate-900 font-semibold'
+                        : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
@@ -2085,42 +2161,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           effectiveTab === 'settings-users' ||
                           effectiveTab === 'settings-templates' ||
                           effectiveTab === 'settings-profile'
-                            ? 'text-amber-700'
-                            : 'text-stone-400 group-hover:text-stone-700'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
                         }`}
                       />
-                      <span>Setting</span>
+                      <span>Pengaturan Sistem</span>
                     </div>
                     {settingDropdownOpen ? (
-                      <ChevronDown className="w-3.5 h-3.5 text-stone-500" />
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                     ) : (
-                      <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                     )}
                   </button>
 
                   <div
-                    className={`grid transition-all duration-300 ease-in-out ${
+                    className={`grid transition-all duration-200 ease-in-out ${
                       settingDropdownOpen ? 'grid-rows-[1fr] opacity-100 mt-1' : 'grid-rows-[0fr] opacity-0'
                     }`}
                   >
-                    <div className="overflow-hidden ml-4 pl-3 border-l-2 border-stone-200 space-y-1">
+                    <div className="overflow-hidden ml-3.5 pl-2.5 border-l-2 border-[#E6EBF1] space-y-0.5">
                       <button
                         type="button"
                         onClick={() => {
                           setActiveTab('settings-profile');
                           setIsMobileMenuOpen(false);
                         }}
-                        className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
                           effectiveTab === 'settings-profile'
-                            ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                            : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                         }`}
                       >
                         <Building2
                           className={`w-3.5 h-3.5 ${
                             effectiveTab === 'settings-profile'
-                              ? 'text-stone-900'
-                              : 'text-stone-400 group-hover:text-stone-700'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
                           }`}
                         />
                         <span>Profil &amp; Alamat</span>
@@ -2132,20 +2208,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setActiveTab('settings-homepage');
                           setIsMobileMenuOpen(false);
                         }}
-                        className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
                           effectiveTab === 'settings-homepage'
-                            ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                            : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                         }`}
                       >
                         <LayoutTemplate
                           className={`w-3.5 h-3.5 ${
                             effectiveTab === 'settings-homepage'
-                              ? 'text-stone-900'
-                              : 'text-stone-400 group-hover:text-stone-700'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
                           }`}
                         />
-                        <span>Homepage</span>
+                        <span>Homepage Studio</span>
                       </button>
 
                       <button
@@ -2154,17 +2230,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setActiveTab('settings-users');
                           setIsMobileMenuOpen(false);
                         }}
-                        className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
                           effectiveTab === 'settings-users'
-                            ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                            : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                         }`}
                       >
                         <Users
                           className={`w-3.5 h-3.5 ${
                             effectiveTab === 'settings-users'
-                              ? 'text-stone-900'
-                              : 'text-stone-400 group-hover:text-stone-700'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
                           }`}
                         />
                         <span>Manajemen Akun &amp; Role</span>
@@ -2176,20 +2252,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setActiveTab('settings-templates');
                           setIsMobileMenuOpen(false);
                         }}
-                        className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
                           effectiveTab === 'settings-templates'
-                            ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                            : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                         }`}
                       >
                         <MessageCircle
                           className={`w-3.5 h-3.5 ${
                             effectiveTab === 'settings-templates'
-                              ? 'text-stone-900'
-                              : 'text-stone-400 group-hover:text-stone-700'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
                           }`}
                         />
-                        <span>Template Pesan</span>
+                        <span>Template Pesan WhatsApp</span>
                       </button>
 
                       <button
@@ -2198,69 +2274,105 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setActiveTab('settings');
                           setIsMobileMenuOpen(false);
                         }}
-                        className={`group w-full flex items-center gap-2 px-3 py-2 rounded-lg transition-colors text-left ${
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
                           effectiveTab === 'settings'
-                            ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                            : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                         }`}
                       >
                         <Database
                           className={`w-3.5 h-3.5 ${
                             effectiveTab === 'settings'
-                              ? 'text-stone-900'
-                              : 'text-stone-400 group-hover:text-stone-700'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
                           }`}
                         />
-                        <span>Integrasi &amp; Keamanan</span>
+                        <span>Integrasi Supabase &amp; R2</span>
                       </button>
                     </div>
                   </div>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('account-security');
-                    setOpenMenuGroup(null);
-                    setIsMobileMenuOpen(false);
-                  }}
-                  className={`group w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors text-left ${
-                    effectiveTab === 'account-security'
-                      ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                      : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
-                  }`}
-                >
-                  <KeyRound
-                    className={`w-4 h-4 ${
-                      effectiveTab === 'account-security'
-                        ? 'text-stone-900'
-                        : 'text-stone-400 group-hover:text-stone-700'
-                    }`}
-                  />
-                  <span>Keamanan Akun</span>
-                </button>
               )}
+
+              {/* Standalone Menu: Changelog Sistem */}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('settings-changelog');
+                  setOpenMenuGroup(null);
+                  setIsMobileMenuOpen(false);
+                }}
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
+                  effectiveTab === 'settings-changelog'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                }`}
+              >
+                <History
+                  className={`w-4 h-4 ${
+                    effectiveTab === 'settings-changelog'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
+                  }`}
+                />
+                <div className="flex items-center justify-between flex-1">
+                  <span>Changelog Sistem</span>
+                  {currentUser.role !== 'Super Admin' && (
+                    <span className="text-[10px] font-normal px-1.5 py-0.5 rounded bg-[#F5F5F5] text-[#8C8C8C] border border-[#E6EBF1]">
+                      Read Only
+                    </span>
+                  )}
+                </div>
+              </button>
+
+              {/* Standalone Menu: Keamanan Akun */}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('account-security');
+                  setOpenMenuGroup(null);
+                  setIsMobileMenuOpen(false);
+                }}
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
+                  effectiveTab === 'account-security'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                }`}
+              >
+                <KeyRound
+                  className={`w-4 h-4 ${
+                    effectiveTab === 'account-security'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
+                  }`}
+                />
+                <span>Keamanan Akun</span>
+              </button>
             </>
           )}
 
           {isClientRole && (
             <>
+              <div className="px-3 pt-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Portal Klien
+              </div>
+
               <button
                 onClick={() => {
                   setActiveTab('client-services');
                   setIsMobileMenuOpen(false);
                 }}
-                className={`group w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors text-left ${
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
                   effectiveTab === 'client-services'
-                    ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                    : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                 }`}
               >
                 <Layers
                   className={`w-4 h-4 ${
                     effectiveTab === 'client-services'
-                      ? 'text-stone-900'
-                      : 'text-stone-400 group-hover:text-stone-700'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
                   }`}
                 />
                 <span>Pilih Layanan</span>
@@ -2271,17 +2383,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setActiveTab('client-bookings');
                   setIsMobileMenuOpen(false);
                 }}
-                className={`group w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors text-left ${
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
                   effectiveTab === 'client-bookings'
-                    ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                    : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                 }`}
               >
                 <CalendarCheck2
                   className={`w-4 h-4 ${
                     effectiveTab === 'client-bookings'
-                      ? 'text-stone-900'
-                      : 'text-stone-400 group-hover:text-stone-700'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
                   }`}
                 />
                 <span>Pesanan Saya</span>
@@ -2292,17 +2404,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setActiveTab('client-reviews');
                   setIsMobileMenuOpen(false);
                 }}
-                className={`group w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors text-left ${
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
                   effectiveTab === 'client-reviews'
-                    ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                    : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                 }`}
               >
                 <Star
                   className={`w-4 h-4 ${
                     effectiveTab === 'client-reviews'
-                      ? 'text-stone-900'
-                      : 'text-stone-400 group-hover:text-stone-700'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
                   }`}
                 />
                 <span>Ulasan Saya</span>
@@ -2313,17 +2425,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setActiveTab('account-security');
                   setIsMobileMenuOpen(false);
                 }}
-                className={`group w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors text-left ${
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
                   effectiveTab === 'account-security'
-                    ? 'bg-amber-50/90 text-amber-950 font-semibold border-l-2 border-amber-600'
-                    : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                 }`}
               >
                 <KeyRound
                   className={`w-4 h-4 ${
                     effectiveTab === 'account-security'
-                      ? 'text-stone-900'
-                      : 'text-stone-400 group-hover:text-stone-700'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
                   }`}
                 />
                 <span>Akun &amp; Password</span>
@@ -2333,46 +2445,69 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </nav>
       </aside>
 
-      {/* MAIN CONTENT AREA */}
-      <main className="flex-1 flex flex-col min-w-0 h-screen bg-gradient-to-br from-[#FAF8F5] via-[#F8F6F0] to-[#F4EFEA] overflow-hidden">
-        {/* Top Bar inside admin */}
-        <header className="sticky top-0 z-20 bg-white border-b border-stone-200 px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3 shrink-0 shadow-[0_1px_2px_rgba(28,25,23,0.03)]">
-          <div className="flex items-center gap-3 min-w-0">
+      {/* MAIN CONTENT AREA - Mantis Canvas */}
+      <main className="flex-1 flex flex-col min-w-0 h-screen bg-[#FAFAFB] overflow-hidden">
+        {/* Top Bar inside admin - Mantis Header */}
+        <header className="sticky top-0 z-20 bg-white border-b border-[#E6EBF1] px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-3 shrink-0 shadow-[0_1px_4px_rgba(0,0,0,0.02)]">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setIsMobileMenuOpen(true)}
-              className="md:hidden p-2 text-stone-800 hover:text-stone-950 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg transition-colors shrink-0"
+              className="md:hidden p-1.5 text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-[#E6EBF1] rounded-lg transition-colors shrink-0"
               aria-label="Buka Menu Navigasi"
             >
               <Menu className="w-5 h-5" />
             </button>
+
+            {/* Mantis Quick Global Search Bar */}
+            <div className="hidden sm:flex items-center gap-2 bg-[#FAFAFA] border border-[#E6EBF1] focus-within:border-[#1677FF] focus-within:ring-2 focus-within:ring-[#1677FF]/10 rounded-lg px-2.5 h-9 w-64 md:w-80 lg:w-96 text-xs transition-all">
+              <Search className="w-3.5 h-3.5 text-[#8C8C8C] shrink-0" />
+              <input
+                ref={globalSearchInputRef}
+                type="text"
+                placeholder="Cari SO, Klien, Invoice, Pasangan..."
+                value={globalSearchInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setGlobalSearchInput(val);
+                  setSoSearch(val);
+                  setBookingSearch(val);
+                  setInvoiceSearch(val);
+                }}
+                className="flex-1 min-w-0 bg-transparent focus:outline-none text-slate-800 text-xs leading-none placeholder:text-[#BFBFBF]"
+              />
+              <kbd className="hidden lg:inline-flex items-center justify-center shrink-0 whitespace-nowrap h-5 px-1.5 text-[10px] font-sans font-medium leading-none tracking-tight text-[#8C8C8C] bg-white border border-[#D9D9D9] rounded shadow-2xs select-none">
+                Ctrl + K
+              </kbd>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5">
-            <div className="relative pl-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            {/* Profile Dropdown */}
+            <div className="relative">
               <button
                 type="button"
                 onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
-                className="flex items-center gap-2.5 text-xs text-stone-800 hover:text-stone-950 p-1.5 rounded-lg hover:bg-stone-100 transition-colors"
+                className="flex items-center gap-2 text-xs text-slate-800 hover:text-slate-950 p-1 rounded-lg hover:bg-[#F5F5F5] transition-colors"
                 aria-expanded={profileDropdownOpen}
                 aria-label="Menu Profil Pengguna"
               >
-                <div className="w-7 h-7 rounded-full bg-stone-900 text-stone-900 flex items-center justify-center overflow-hidden">
-                  {currentUser.avatar ? (
+                <div className="w-7 h-7 rounded-full bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF] flex items-center justify-center overflow-hidden font-bold text-xs">
+                  {currentUser?.avatar ? (
                     <img
                       src={currentUser.avatar}
                       alt={currentUser.name}
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <UserCheck className="w-3.5 h-3.5" />
+                    currentUser?.name?.charAt(0) || <UserCheck className="w-3.5 h-3.5" />
                   )}
                 </div>
                 <div className="leading-tight text-left hidden sm:block">
-                  <span className="font-medium text-stone-800 block">{currentUser.name}</span>
-                  <span className="text-[10px] text-stone-500 block">{currentUser.role}</span>
+                  <span className="font-semibold text-slate-800 text-xs block">{currentUser?.name}</span>
+                  <span className="text-[10px] text-slate-500 font-medium block capitalize">{currentUser?.role}</span>
                 </div>
-                <ChevronDown className={`w-3.5 h-3.5 text-stone-500 transition-transform ${profileDropdownOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${profileDropdownOpen ? 'rotate-180' : ''}`} />
               </button>
 
               {profileDropdownOpen && (
@@ -2381,10 +2516,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="fixed inset-0 z-30"
                     onClick={() => setProfileDropdownOpen(false)}
                   />
-                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-lg border border-stone-200 py-1.5 z-40 text-xs">
-                    <div className="px-3 py-2 border-b border-stone-100 sm:hidden">
-                      <p className="font-medium text-stone-900">{currentUser.name}</p>
-                      <p className="text-[10px] text-stone-500">{currentUser.role}</p>
+                  <div className="absolute right-0 mt-2 w-52 bg-white rounded-xl shadow-lg border border-[#E6EBF1] py-1.5 z-40 text-xs">
+                    <div className="px-3.5 py-2.5 border-b border-[#F0F0F0]">
+                      <p className="font-semibold text-slate-900">{currentUser?.name}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{currentUser?.email}</p>
+                      <span className="inline-block mt-1 text-[10px] font-semibold text-[#1677FF] bg-[#E6F4FF] px-1.5 py-0.5 rounded">
+                        {currentUser?.role === 'Super Admin'
+                          ? 'Super Administrator'
+                          : currentUser?.role === 'Admin'
+                          ? 'Administrator'
+                          : currentUser?.role || 'Pengguna'}
+                      </span>
                     </div>
                     <button
                       type="button"
@@ -2393,10 +2535,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setActiveTab('account-security');
                         setOpenMenuGroup(null);
                       }}
-                      className="w-full text-left px-3.5 py-2 text-stone-700 hover:bg-stone-100 flex items-center gap-2 transition-colors"
+                      className="w-full text-left px-3.5 py-2 text-slate-700 hover:bg-[#F5F5F5] hover:text-[#1677FF] flex items-center gap-2 transition-colors"
                     >
-                      <KeyRound className="w-3.5 h-3.5 text-stone-500" />
-                      <span>Profil</span>
+                      <KeyRound className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Keamanan &amp; Profil</span>
                     </button>
                     <button
                       type="button"
@@ -2404,10 +2546,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setProfileDropdownOpen(false);
                         handleLogout();
                       }}
-                      className="w-full text-left px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors font-medium border-t border-stone-100 mt-1 pt-2"
+                      className="w-full text-left px-3.5 py-2 text-[#CF1322] hover:bg-[#FFF1F0] flex items-center gap-2 transition-colors font-medium border-t border-[#F0F0F0] mt-1 pt-2"
                     >
-                      <LogOut className="w-3.5 h-3.5 text-rose-500" />
-                      <span>Keluar</span>
+                      <LogOut className="w-3.5 h-3.5 text-[#FF4D4F]" />
+                      <span>Keluar Akun</span>
                     </button>
                   </div>
                 </>
@@ -2416,100 +2558,183 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         </header>
 
-        {/* TAB CONTENT (flex-1 overflow-y-auto min-h-0) */}
-        <div className="p-4 sm:p-6 lg:p-8 flex-1 min-h-0 overflow-y-auto overscroll-contain">
-              {/* Breadcrumb inside page area */}
+        {/* TAB CONTENT (flex-1 overflow-y-auto min-h-0) - Mantis Background */}
+        <div className="p-4 sm:p-6 lg:p-8 flex-1 min-h-0 overflow-y-auto overscroll-contain bg-[#FAFAFB]">
+          {(dbSyncStatus.databaseConnected === false || dbSyncStatus.dbSyncError) && (
+            <div className="mb-5 p-3.5 rounded-xl border border-[#FFA39E] bg-[#FFF1F0] text-[#A8071A] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-[#CF1322] shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">
+                    {dbSyncStatus.databaseConnected === false
+                      ? 'Database Supabase Belum Terhubung'
+                      : 'Sinkronisasi Database Gagal'}
+                  </p>
+                  <p className="text-[#CF1322] mt-0.5 leading-relaxed">
+                    {dbSyncStatus.dbSyncError ||
+                      'Pastikan SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY sudah dikonfigurasi di server. Aplikasi tidak menyimpan perubahan secara lokal atau browser.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => store.hydrateFromServer(authToken, true)}
+                  className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-medium transition-colors"
+                >
+                  Coba Muat Ulang
+                </button>
+                {dbSyncStatus.dbSyncError && (
+                  <button
+                    type="button"
+                    onClick={() => store.clearDbSyncError()}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#FFA39E] bg-white hover:bg-rose-100 text-[#CF1322] font-medium transition-colors"
+                  >
+                    Tutup
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Mantis Breadcrumb Trail */}
+          {(() => {
+            type MenuGroupKey = 'sales' | 'payment' | 'packages' | 'setting';
+            const breadcrumb: {
+              group?: { label: string; menuGroup: MenuGroupKey; tab: typeof effectiveTab };
+              current: string;
+            } = (() => {
+              switch (effectiveTab) {
+                case 'overview':
+                  return { current: 'Overview' };
+                case 'sales-new':
+                  return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Sales Order (SO)' };
+                case 'bookings':
+                  return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Booking List (BL)' };
+                case 'invoices':
+                  return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Invoice (IN)' };
+                case 'promotions':
+                  return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Promosi' };
+                case 'payment-bills':
+                  return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'List Tagihan' };
+                case 'payment-receive':
+                  return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Terima Pembayaran' };
+                case 'payment-cashbank':
+                  return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Kas / Bank' };
+                case 'payment-expenses':
+                  return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Pengeluaran' };
+                case 'payment-reports':
+                  return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Laporan' };
+                case 'packages':
+                  return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Daftar Harga' };
+                case 'package-categories':
+                  return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Kategori' };
+                case 'package-event-types':
+                  return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Jenis Acara' };
+                case 'settings-profile':
+                  return { group: { label: 'Setting', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Profil & Alamat' };
+                case 'settings-homepage':
+                  return { group: { label: 'Setting', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Homepage' };
+                case 'settings-users':
+                  return { group: { label: 'Setting', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Manajemen Akun' };
+                case 'settings-templates':
+                  return { group: { label: 'Setting', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Template Pesan' };
+                case 'settings-changelog':
+                  return { current: 'Changelog Sistem' };
+                case 'settings':
+                  return { group: { label: 'Setting', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Integrasi & Keamanan' };
+                case 'schedule':
+                  return { current: 'Kalender & Ketersediaan' };
+                case 'services':
+                  return { current: 'Layanan' };
+                case 'portfolio':
+                  return { current: 'Gallery Portofolio' };
+                case 'reviews':
+                  return { current: 'Ulasan Pelanggan' };
+                case 'account-security':
+                  return { current: 'Profil Akun' };
+                case 'client-services':
+                  return { current: 'Pilih Layanan & Booking' };
+                case 'client-bookings':
+                  return { current: 'Pesanan Saya' };
+                case 'client-reviews':
+                  return { current: 'Ulasan Saya' };
+                default:
+                  return { current: effectiveTab };
+              }
+            })();
+
+            return (
               <nav
                 aria-label="Breadcrumb"
-                className="mb-4 flex items-center gap-2 text-xs text-stone-600 font-medium truncate"
+                className="mb-4 flex items-center gap-1.5 text-xs text-[#8C8C8C] overflow-x-auto whitespace-nowrap"
               >
-                <span className="truncate">{profile.atelierName}</span>
-                <span aria-hidden="true" className="text-stone-400">/</span>
                 <button
                   type="button"
                   onClick={() => {
                     setActiveTab(isClientRole ? 'client-services' : 'overview');
                     setOpenMenuGroup(null);
                   }}
-                  className="hover:text-stone-950 transition-colors"
+                  className="inline-flex items-center gap-1 text-[#8C8C8C] hover:text-[#1677FF] transition-colors shrink-0"
                 >
-                  {isClientRole ? 'Portal Client' : 'Dashboard'}
+                  <LayoutDashboard className="w-3.5 h-3.5" />
+                  <span>Beranda</span>
                 </button>
-                <span aria-hidden="true" className="text-stone-400">/</span>
-                <span className="text-stone-900 font-bold tracking-wide truncate">
-                  {effectiveTab === 'overview'
-                    ? 'Dashboard'
-                    : effectiveTab === 'settings-profile'
-                    ? 'Setting · Profil & Alamat'
-                    : effectiveTab === 'settings-homepage'
-                    ? 'Setting · Homepage'
-                    : effectiveTab === 'settings-users'
-                    ? 'Setting · Manajemen Akun'
-                    : effectiveTab === 'settings-templates'
-                    ? 'Setting · Template Pesan'
-                    : effectiveTab === 'settings'
-                    ? 'Setting · Integrasi & Keamanan'
-                    : effectiveTab === 'sales-new'
-                    ? 'Penjualan · Sales Order (SO)'
-                    : effectiveTab === 'bookings'
-                    ? 'Penjualan · Booking List (BL)'
-                    : effectiveTab === 'invoices'
-                    ? 'Penjualan · Invoice (IN)'
-                    : effectiveTab === 'promotions'
-                    ? 'Penjualan · Promosi'
-                    : effectiveTab === 'payment-bills'
-                    ? 'Pembayaran · List Tagihan'
-                    : effectiveTab === 'payment-receive'
-                    ? 'Pembayaran · Terima Pembayaran'
-                    : effectiveTab === 'payment-cashbank'
-                    ? 'Pembayaran · Kas / Bank'
-                    : effectiveTab === 'payment-reports'
-                    ? 'Pembayaran · Laporan'
-                    : effectiveTab === 'schedule'
-                    ? 'Kalender & Ketersediaan'
-                    : effectiveTab === 'packages'
-                    ? 'Paket & Harga · Daftar Harga'
-                    : effectiveTab === 'package-categories'
-                    ? 'Paket & Harga · Kategori'
-                    : effectiveTab === 'package-event-types'
-                    ? 'Paket & Harga · Jenis Acara'
-                    : effectiveTab === 'services'
-                    ? 'Layanan'
-                    : effectiveTab === 'portfolio'
-                    ? 'Gallery Portofolio'
-                    : effectiveTab === 'reviews'
-                    ? 'Ulasan Pelanggan'
-                    : effectiveTab === 'account-security'
-                    ? 'Profil'
-                    : effectiveTab === 'client-services'
-                    ? 'Pilih Layanan & Booking'
-                    : effectiveTab === 'client-bookings'
-                    ? 'Pesanan Saya'
-                    : effectiveTab === 'client-reviews'
-                    ? 'Ulasan Saya'
-                    : effectiveTab}
+                {breadcrumb.group && (
+                  <>
+                    <ChevronRight className="w-3.5 h-3.5 text-[#BFBFBF] shrink-0" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenuGroup(breadcrumb.group!.menuGroup);
+                        setActiveTab(breadcrumb.group!.tab);
+                      }}
+                      className="text-[#8C8C8C] hover:text-[#1677FF] transition-colors shrink-0"
+                    >
+                      {breadcrumb.group.label}
+                    </button>
+                  </>
+                )}
+                <ChevronRight className="w-3.5 h-3.5 text-[#BFBFBF] shrink-0" aria-hidden="true" />
+                <span aria-current="page" className="font-semibold text-[#262626] shrink-0">
+                  {breadcrumb.current}
                 </span>
               </nav>
+            );
+          })()}
 
               {/* TAB: PENJUALAN BARU (SALES ORDER / SO) */}
               {effectiveTab === 'sales-new' && (() => {
+                const activeSOCategories = serviceCategories.filter((c) => c.isActive);
+                const hasActiveSOCategories = activeSOCategories.length > 0;
+                const decorCatObj = activeSOCategories.find((c) => c.id === 'decor');
+                const makeupCatObj = activeSOCategories.find((c) => c.id === 'makeup');
+                const soCategoryOptions = getDynamicCategoryOptions(serviceCategories);
+                const activeSOFilter =
+                  hasActiveSOCategories && soCategoryOptions.some((o) => o.id === salesCategoryFilter)
+                    ? salesCategoryFilter
+                    : 'all';
+
                 const activeSOs = bookings.filter((b) => b.status !== 'cancelled');
                 const salesTotals = activeSOs.reduce(
                   (acc, b) => {
                     const br = getBookingCategoryBreakdown(b);
                     acc.decorTotal += br.decorAmount;
                     acc.makeupTotal += br.makeupAmount;
+                    acc.grandTotal += b.totalPrice;
                     if (br.category === 'decor') acc.decorCount += 1;
                     else if (br.category === 'makeup') acc.makeupCount += 1;
                     else acc.bothCount += 1;
                     return acc;
                   },
-                  { decorTotal: 0, makeupTotal: 0, decorCount: 0, makeupCount: 0, bothCount: 0 }
+                  { decorTotal: 0, makeupTotal: 0, grandTotal: 0, decorCount: 0, makeupCount: 0, bothCount: 0 }
                 );
 
                 const soList = bookings.filter((b) => {
-                  const cat = resolveBookingCategory(b);
-                  if (salesCategoryFilter !== 'all' && cat !== salesCategoryFilter) {
+                  if (!matchesDynamicCategoryFilter(b, activeSOFilter, serviceCategories)) {
+                    return false;
+                  }
+                  if (!matchesDateRange(b.eventDate, tableDateFrom, tableDateTo)) {
                     return false;
                   }
                   const q = soSearch.trim().toLowerCase();
@@ -2524,109 +2749,148 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     b.serviceName.toLowerCase().includes(q)
                   );
                 });
+                const pagedSo = paginateList(soList, tablePageSize, tablePage);
+                const hasSoFilters = Boolean(
+                  tableDateFrom || tableDateTo || soSearch.trim() || activeSOFilter !== 'all'
+                );
 
                 return (
                   <div className="space-y-4">
-                    <div className="bg-white p-4 sm:p-5 rounded-xl border border-stone-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div>
-                        <h3 className="font-serif text-lg font-normal text-stone-900">
-                          Daftar Penjualan Baru (Sales Order)
-                        </h3>
-                        <p className="text-xs text-stone-600 mt-0.5">
-                          Pencatatan formulir booking Decor &amp; Makeup. Klik Detail untuk meninjau rincian atau konfirmasi ke Booking List (BL).
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedPkgForDashboardBooking(null);
-                          setIsBookingModalOpen(true);
-                        }}
-                        className="h-9 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>Buat Penjualan Baru</span>
-                      </button>
-                    </div>
+                    <AdminFilterToolbar
+                      showDateRange
+                      dateLabel="Rentang Tgl Acara"
+                      dateFrom={tableDateFrom}
+                      dateTo={tableDateTo}
+                      onDateFromChange={(v) => {
+                        setTableDateFrom(v);
+                        setTablePage(1);
+                      }}
+                      onDateToChange={(v) => {
+                        setTableDateTo(v);
+                        setTablePage(1);
+                      }}
+                      searchValue={soSearch}
+                      onSearchChange={(v) => {
+                        setSoSearch(v);
+                        setTablePage(1);
+                      }}
+                      searchPlaceholder="Cari SO, Client, Pasangan, Layanan, atau Sosmed..."
+                      filters={
+                        hasActiveSOCategories ? (
+                          <select
+                            value={activeSOFilter}
+                            onChange={(e) => {
+                              setSalesCategoryFilter(e.target.value);
+                              setTablePage(1);
+                            }}
+                            className={ADMIN_SELECT_CLS}
+                            aria-label="Filter Kategori Sales Order"
+                          >
+                            {soCategoryOptions.map((catOpt) => (
+                              <option key={catOpt.id} value={catOpt.id}>
+                                {catOpt.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : undefined
+                      }
+                      pageSize={tablePageSize}
+                      onPageSizeChange={(size) => {
+                        setTablePageSize(size);
+                        setTablePage(1);
+                      }}
+                      hasActiveFilters={hasSoFilters}
+                      onReset={() => {
+                        setTableDateFrom('');
+                        setTableDateTo('');
+                        setSoSearch('');
+                        setSalesCategoryFilter('all');
+                        setTablePage(1);
+                      }}
+                      actions={
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPkgForDashboardBooking(null);
+                            setIsBookingModalOpen(true);
+                          }}
+                          className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium shadow-xs transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Buat Penjualan Baru</span>
+                        </button>
+                      }
+                    />
 
-                    {/* 2-Category Sales Summary Strip */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      <div className="bg-white p-4 sm:p-5 rounded-xl border border-stone-200 shadow-xs">
-                        <span className="text-xs text-stone-700 font-semibold">Penjualan Kategori Decor</span>
-                        <p className="financial-amount text-2xl font-semibold text-stone-900 mt-1 tabular-nums">
-                          {formatRupiah(salesTotals.decorTotal)}
+                    {/* Sales Summary Strip */}
+                    <div
+                      className={`grid grid-cols-1 gap-3 ${
+                        hasActiveSOCategories && decorCatObj && makeupCatObj
+                          ? 'sm:grid-cols-3'
+                          : 'sm:grid-cols-2'
+                      }`}
+                    >
+                      {hasActiveSOCategories && decorCatObj && (
+                        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+                          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
+                            Penjualan {decorCatObj.name}
+                          </span>
+                          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
+                            {formatRupiah(salesTotals.decorTotal)}
+                          </p>
+                          <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
+                            {salesTotals.decorCount} {decorCatObj.name}
+                            {makeupCatObj ? ` · ${salesTotals.bothCount} gabungan` : ''}
+                          </p>
+                        </div>
+                      )}
+                      {hasActiveSOCategories && makeupCatObj && (
+                        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+                          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
+                            Penjualan {makeupCatObj.name}
+                          </span>
+                          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
+                            {formatRupiah(salesTotals.makeupTotal)}
+                          </p>
+                          <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
+                            {salesTotals.makeupCount} {makeupCatObj.name}
+                            {decorCatObj ? ` · ${salesTotals.bothCount} gabungan` : ''}
+                          </p>
+                        </div>
+                      )}
+                      {!hasActiveSOCategories && (
+                        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+                          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
+                            Menunggu Konfirmasi BL
+                          </span>
+                          <p className="financial-amount text-lg sm:text-xl font-bold text-[#D48806] mt-1 tabular-nums">
+                            {activeSOs.filter((b) => !b.blCode).length} Pesanan
+                          </p>
+                          <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
+                            {activeSOs.filter((b) => Boolean(b.blCode)).length} sudah terkonfirmasi ke Booking List
+                          </p>
+                        </div>
+                      )}
+                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+                        <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Total Nilai Sales Order</span>
+                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#1677FF] mt-1 tabular-nums">
+                          {formatRupiah(salesTotals.grandTotal)}
                         </p>
-                        <p className="text-xs text-stone-600 mt-1">
-                          {salesTotals.decorCount} Decor · {salesTotals.bothCount} Decor &amp; Makeup
-                        </p>
-                      </div>
-                      <div className="bg-white p-4 sm:p-5 rounded-xl border border-stone-200 shadow-xs">
-                        <span className="text-xs text-stone-700 font-semibold">Penjualan Kategori Makeup</span>
-                        <p className="financial-amount text-2xl font-semibold text-stone-900 mt-1 tabular-nums">
-                          {formatRupiah(salesTotals.makeupTotal)}
-                        </p>
-                        <p className="text-xs text-stone-600 mt-1">
-                          {salesTotals.makeupCount} Makeup · {salesTotals.bothCount} Decor &amp; Makeup
-                        </p>
-                      </div>
-                      <div className="bg-white p-4 sm:p-5 rounded-xl border border-stone-200 shadow-xs">
-                        <span className="text-xs text-stone-700 font-semibold">Total Nilai Sales Order</span>
-                        <p className="financial-amount text-2xl font-semibold text-emerald-800 mt-1 tabular-nums">
-                          {formatRupiah(salesTotals.decorTotal + salesTotals.makeupTotal)}
-                        </p>
-                        <p className="text-xs text-stone-600 mt-1">
+                        <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
                           {activeSOs.length} pesanan aktif tercatat
                         </p>
                       </div>
                     </div>
 
-                    {/* Search & 2-Category Filter */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-stone-200">
-                      <div className="flex items-center gap-2 flex-1 max-w-md">
-                        <Search className="w-4 h-4 text-stone-400 shrink-0" />
-                        <input
-                          type="text"
-                          placeholder="Cari SO, Client, Pasangan, Dekorasi, Sosmed..."
-                          value={soSearch}
-                          onChange={(e) => setSoSearch(e.target.value)}
-                          className="w-full text-xs bg-transparent focus:outline-none text-stone-800"
-                        />
-                      </div>
-
-                      <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
-                        {(
-                          [
-                            { id: 'all', label: 'Semua Kategori' },
-                            { id: 'decor', label: 'Decor' },
-                            { id: 'makeup', label: 'Makeup' },
-                            { id: 'both', label: 'Decor & Makeup' },
-                          ] as const
-                        ).map((catOpt) => (
-                          <button
-                            key={catOpt.id}
-                            type="button"
-                            onClick={() => setSalesCategoryFilter(catOpt.id)}
-                            className={`px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-colors ${
-                              salesCategoryFilter === catOpt.id
-                                ? 'bg-stone-900 text-white font-medium'
-                                : 'text-stone-600 hover:bg-stone-100'
-                            }`}
-                          >
-                            {catOpt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-xs">
+                    <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
                       <div className="overflow-x-auto">
-                        <table className="w-full text-left text-[13px] text-stone-800">
-                          <thead className="bg-stone-100/90 border-b border-stone-200 text-stone-700 font-bold uppercase tracking-wider text-[11px]">
+                        <table className="w-full text-left text-[13px] text-[#262626]">
+                          <thead className="bg-[#FAFAFA] border-b border-[#F0F0F0] text-[#8C8C8C] font-semibold uppercase tracking-wider text-[11px]">
                             <tr>
                               <th className="p-3.5 w-12">No</th>
                               <th className="p-3.5">Kode Client</th>
                               <th className="p-3.5">Kode SO</th>
-                              <th className="p-3.5">Kategori</th>
+                              {hasActiveSOCategories && <th className="p-3.5">Kategori</th>}
                               <th className="p-3.5">Tanggal Acara</th>
                               <th className="p-3.5">Nama &amp; Detail</th>
                               <th className="p-3.5 text-right">Nilai</th>
@@ -2634,53 +2898,54 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <th className="p-3.5 text-right">Aksi</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-stone-200/80">
-                            {soList.map((b, idx) => {
-                              const cat = resolveBookingCategory(b);
+                          <tbody className="divide-y divide-[#F0F0F0]">
+                            {pagedSo.pagedItems.map((b, idx) => {
                               const extraMakeup = b.additionalMakeupCount ?? 0;
                               return (
-                                <tr key={b.id} className="hover:bg-stone-50/70 transition-colors">
-                                  <td className="p-3.5 tabular-nums text-stone-500">{idx + 1}</td>
-                                  <td className="p-3.5 font-mono font-medium text-stone-800 tabular-nums">
+                                <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
+                                  <td className="p-3.5 tabular-nums text-[#8C8C8C]">{(pagedSo.startIdx || 1) + idx}</td>
+                                  <td className="p-3.5 font-mono font-medium text-slate-800 tabular-nums">
                                     {b.clientCode || '-'}
                                   </td>
-                                  <td className="p-3.5 font-mono font-semibold text-stone-900 tabular-nums">
+                                  <td className="p-3.5 font-mono font-semibold text-[#262626] tabular-nums">
                                     {b.soCode || b.bookingCode}
                                   </td>
-                                  <td className="p-3.5 font-medium text-stone-800 whitespace-nowrap">
-                                    {getBookingCategoryLabel(cat)}
-                                  </td>
+                                  {hasActiveSOCategories && (
+                                    <td className="p-3.5 font-medium text-slate-800 whitespace-nowrap">
+                                      {resolveDynamicBookingCategoryLabel(b, serviceCategories)}
+                                    </td>
+                                  )}
                                   <td className="p-3.5 tabular-nums">
-                                    <span className="font-medium text-stone-800 block">
+                                    <span className="font-medium text-slate-800 block">
                                       {formatIndonesianDate(b.eventDate)}
                                     </span>
-                                    <span className="text-[11px] text-stone-500">
+                                    <span className="text-[11px] text-[#8C8C8C]">
                                       {b.akadTime ? `Akad ${b.akadTime} WIB` : `Mulai ${b.eventTime} WIB`}
                                     </span>
                                   </td>
                                   <td className="p-3.5">
-                                    <span className="font-semibold text-stone-900 block">
+                                    <span className="font-semibold text-[#262626] block">
                                       {b.clientName}
                                       {b.partnerName ? ` & ${b.partnerName}` : ''}
                                     </span>
-                                    <span className="text-[11px] text-stone-500 block">
+                                    <span className="text-[11px] text-[#8C8C8C] block">
                                       {b.serviceName}
                                       {b.decorEventType
                                         ? ` · ${b.decorEventType}${b.decorWidthMeters ? ` ${b.decorWidthMeters}m` : ''}`
                                         : ''}
-                                      {extraMakeup > 0 ? ` · +${extraMakeup} makeup` : ''}
+                                      {extraMakeup > 0 ? ` · +${extraMakeup} tambahan` : ''}
                                     </span>
                                   </td>
-                                  <td className="p-3.5 text-right font-semibold text-stone-900 tabular-nums whitespace-nowrap">
+                                  <td className="p-3.5 text-right font-semibold text-[#262626] tabular-nums whitespace-nowrap">
                                     {formatRupiah(b.totalPrice)}
                                   </td>
                                   <td className="p-3.5">
                                     {b.blCode ? (
-                                      <span className="text-xs font-medium text-emerald-800">
+                                      <span className="text-xs font-medium text-[#389E0D]">
                                         Terkonfirmasi ({b.blCode})
                                       </span>
                                     ) : (
-                                      <span className="text-xs font-medium text-amber-700">
+                                      <span className="text-xs font-medium text-[#D48806]">
                                         Menunggu Konfirmasi
                                       </span>
                                     )}
@@ -2689,7 +2954,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => setSelectedSalesOrderDetail(b)}
-                                      className="p-2 text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg transition-colors inline-flex items-center gap-1.5"
+                                      className="p-2 text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] border border-[#E6EBF1] rounded-lg transition-colors inline-flex items-center gap-1.5"
                                       title="Lihat Detail Sales Order"
                                     >
                                       <Eye className="w-3.5 h-3.5" />
@@ -2701,14 +2966,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             })}
                             {soList.length === 0 && (
                               <tr>
-                                <td colSpan={9} className="p-8 text-center text-stone-500">
-                                  Tidak ada data Sales Order untuk filter kategori/pencarian ini.
+                                <td colSpan={hasActiveSOCategories ? 9 : 8} className="p-8 text-center text-[#8C8C8C]">
+                                  {hasActiveSOCategories
+                                    ? 'Tidak ada data Sales Order untuk filter kategori/pencarian ini.'
+                                    : soSearch.trim()
+                                    ? 'Tidak ada data Sales Order yang cocok dengan pencarian ini.'
+                                    : 'Belum ada data Sales Order tercatat.'}
                                 </td>
                               </tr>
                             )}
                           </tbody>
                         </table>
                       </div>
+                      <AdminPaginationFooter
+                        totalItems={soList.length}
+                        startIdx={pagedSo.startIdx}
+                        endIdx={pagedSo.endIdx}
+                        currentPage={pagedSo.currentPage}
+                        totalPages={pagedSo.totalPages}
+                        onPageChange={setTablePage}
+                      />
                     </div>
                   </div>
                 );
@@ -2716,10 +2993,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               {/* TAB: INVOICES & PRINT FAKTUR (IN) */}
               {effectiveTab === 'invoices' && (() => {
+                const activeInvoiceCategories = serviceCategories.filter((c) => c.isActive);
+                const hasActiveInvoiceCategories = activeInvoiceCategories.length > 0;
+                const resolveInvoiceCategoryLabel = (b: Booking): string =>
+                  resolveDynamicBookingCategoryLabel(b, serviceCategories);
+                const invoiceCategoryOptions = getDynamicCategoryOptions(serviceCategories);
+
+                const activeInvoiceFilter =
+                  hasActiveInvoiceCategories &&
+                  invoiceCategoryOptions.some((o) => o.id === invoiceCategoryFilter)
+                    ? invoiceCategoryFilter
+                    : 'all';
+
                 const invoiceList = bookings.filter((b) => {
                   if (!b.inCode) return false;
-                  const cat = resolveBookingCategory(b);
-                  if (salesCategoryFilter !== 'all' && cat !== salesCategoryFilter) {
+                  if (!matchesDynamicCategoryFilter(b, activeInvoiceFilter, serviceCategories)) {
+                    return false;
+                  }
+                  if (!matchesDateRange(b.inCreatedAt || b.createdAt, tableDateFrom, tableDateTo)) {
                     return false;
                   }
                   const q = invoiceSearch.trim().toLowerCase();
@@ -2732,108 +3023,121 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     (b.blCode || '').toLowerCase().includes(q)
                   );
                 });
+                const pagedInvoices = paginateList(invoiceList, tablePageSize, tablePage);
+                const hasInvoiceFilters = Boolean(
+                  tableDateFrom || tableDateTo || invoiceSearch.trim() || activeInvoiceFilter !== 'all'
+                );
                 const uninvoicedConfirmedBookings = bookings.filter(
                   (b) => Boolean(b.blCode) && !b.inCode && b.status !== 'cancelled'
                 );
 
                 return (
                   <div className="space-y-4">
-                    <div className="bg-white p-4 sm:p-5 rounded-xl border border-stone-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div>
-                        <h3 className="font-serif text-lg font-normal text-stone-900">
-                          Invoice &amp; Cetak Faktur (IN)
-                        </h3>
-                        <p className="text-xs text-stone-600 mt-0.5">
-                          Daftar invoice resmi yang terbit dari Booking List terkonfirmasi. Klik ikon Print untuk mencetak faktur.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setCreateInvoiceModalOpen(true)}
-                        className="h-9 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>
-                          Buat Invoice Baru
-                          {uninvoicedConfirmedBookings.length > 0 ? ` (${uninvoicedConfirmedBookings.length})` : ''}
-                        </span>
-                      </button>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-stone-200">
-                      <div className="flex items-center gap-2 flex-1 max-w-md">
-                        <Search className="w-4 h-4 text-stone-400 shrink-0" />
-                        <input
-                          type="text"
-                          placeholder="Cari Kode Client, Kode IN, atau Nama Client..."
-                          value={invoiceSearch}
-                          onChange={(e) => setInvoiceSearch(e.target.value)}
-                          className="w-full text-xs bg-transparent focus:outline-none text-stone-800"
-                        />
-                      </div>
-
-                      <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
-                        {(
-                          [
-                            { id: 'all', label: 'Semua Kategori' },
-                            { id: 'decor', label: 'Decor' },
-                            { id: 'makeup', label: 'Makeup' },
-                            { id: 'both', label: 'Decor & Makeup' },
-                          ] as const
-                        ).map((catOpt) => (
-                          <button
-                            key={catOpt.id}
-                            type="button"
-                            onClick={() => setSalesCategoryFilter(catOpt.id)}
-                            className={`px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-colors ${
-                              salesCategoryFilter === catOpt.id
-                                ? 'bg-stone-900 text-white font-medium'
-                                : 'text-stone-600 hover:bg-stone-100'
-                            }`}
+                    <AdminFilterToolbar
+                      showDateRange
+                      dateLabel="Rentang Tgl Invoice"
+                      dateFrom={tableDateFrom}
+                      dateTo={tableDateTo}
+                      onDateFromChange={(v) => {
+                        setTableDateFrom(v);
+                        setTablePage(1);
+                      }}
+                      onDateToChange={(v) => {
+                        setTableDateTo(v);
+                        setTablePage(1);
+                      }}
+                      searchValue={invoiceSearch}
+                      onSearchChange={(v) => {
+                        setInvoiceSearch(v);
+                        setTablePage(1);
+                      }}
+                      searchPlaceholder="Cari Kode Client, Kode IN, Kode BL, atau Nama Client..."
+                      filters={
+                        hasActiveInvoiceCategories ? (
+                          <select
+                            value={activeInvoiceFilter}
+                            onChange={(e) => {
+                              setInvoiceCategoryFilter(e.target.value);
+                              setTablePage(1);
+                            }}
+                            className={ADMIN_SELECT_CLS}
+                            aria-label="Filter Kategori Invoice"
                           >
-                            {catOpt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                            {invoiceCategoryOptions.map((catOpt) => (
+                              <option key={catOpt.id} value={catOpt.id}>
+                                {catOpt.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : undefined
+                      }
+                      pageSize={tablePageSize}
+                      onPageSizeChange={(size) => {
+                        setTablePageSize(size);
+                        setTablePage(1);
+                      }}
+                      hasActiveFilters={hasInvoiceFilters}
+                      onReset={() => {
+                        setTableDateFrom('');
+                        setTableDateTo('');
+                        setInvoiceSearch('');
+                        setInvoiceCategoryFilter('all');
+                        setTablePage(1);
+                      }}
+                      actions={
+                        <button
+                          type="button"
+                          onClick={() => setCreateInvoiceModalOpen(true)}
+                          className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>
+                            Buat Invoice Baru
+                            {uninvoicedConfirmedBookings.length > 0 ? ` (${uninvoicedConfirmedBookings.length})` : ''}
+                          </span>
+                        </button>
+                      }
+                    />
 
-                    <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-xs">
+                    <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
                       <div className="overflow-x-auto">
-                        <table className="w-full text-left text-[13px] text-stone-800">
-                          <thead className="bg-stone-100/90 border-b border-stone-200 text-stone-700 font-bold uppercase tracking-wider text-[11px]">
+                        <table className="w-full text-left text-[13px] text-[#262626]">
+                          <thead className="bg-[#FAFAFA] border-b border-[#F0F0F0] text-[#8C8C8C] font-semibold uppercase tracking-wider text-[11px]">
                             <tr>
                               <th className="p-3.5 w-12">No</th>
                               <th className="p-3.5">Kode Client</th>
                               <th className="p-3.5">Kode IN</th>
-                              <th className="p-3.5">Kategori</th>
+                              {hasActiveInvoiceCategories && <th className="p-3.5">Kategori</th>}
                               <th className="p-3.5">Tanggal</th>
                               <th className="p-3.5">Nama Client</th>
                               <th className="p-3.5">Status</th>
                               <th className="p-3.5 text-right">Aksi</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-stone-200/80">
-                            {invoiceList.map((b, idx) => (
-                                <tr key={b.id} className="hover:bg-stone-50/70 transition-colors">
-                                  <td className="p-3.5 tabular-nums text-stone-500">{idx + 1}</td>
-                                  <td className="p-3.5 font-mono font-medium text-stone-800 tabular-nums">
+                          <tbody className="divide-y divide-[#F0F0F0]">
+                            {pagedInvoices.pagedItems.map((b, idx) => (
+                                <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
+                                  <td className="p-3.5 tabular-nums text-[#8C8C8C]">{(pagedInvoices.startIdx || 1) + idx}</td>
+                                  <td className="p-3.5 font-mono font-medium text-slate-800 tabular-nums">
                                     {b.clientCode || '-'}
                                   </td>
-                                  <td className="p-3.5 font-mono font-semibold text-stone-900 tabular-nums">
+                                  <td className="p-3.5 font-mono font-semibold text-[#262626] tabular-nums">
                                     {b.inCode}
                                   </td>
-                                  <td className="p-3.5 font-medium text-stone-800 whitespace-nowrap">
-                                    {getBookingCategoryLabel(resolveBookingCategory(b))}
-                                  </td>
+                                  {hasActiveInvoiceCategories && (
+                                    <td className="p-3.5 font-medium text-slate-800 whitespace-nowrap">
+                                      {resolveInvoiceCategoryLabel(b)}
+                                    </td>
+                                  )}
                                   <td className="p-3.5 tabular-nums">
                                     {formatIndonesianDate(b.inCreatedAt || b.createdAt)}
                                   </td>
                                   <td className="p-3.5">
-                                    <span className="font-semibold text-stone-900 block">
+                                    <span className="font-semibold text-[#262626] block">
                                       {b.clientName}
                                       {b.partnerName ? ` & ${b.partnerName}` : ''}
                                     </span>
-                                    <span className="text-[11px] text-stone-500 tabular-nums">
+                                    <span className="text-[11px] text-[#8C8C8C] tabular-nums">
                                       {b.serviceName} · {formatRupiah(b.totalPrice)}
                                     </span>
                                   </td>
@@ -2841,8 +3145,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     <span
                                       className={`text-xs font-medium ${
                                         b.status === 'cancelled'
-                                          ? 'text-rose-700'
-                                          : 'text-emerald-800'
+                                          ? 'text-[#CF1322]'
+                                          : 'text-[#389E0D]'
                                       }`}
                                     >
                                       {b.status === 'cancelled'
@@ -2872,7 +3176,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           setSelectedReminderType(defaultKey);
                                           setReminderDispatchStatus('');
                                         }}
-                                        className="p-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-medium transition-colors inline-flex items-center gap-1"
+                                        className="p-2 bg-[#F6FFED] hover:bg-[#D9F7BE] text-[#389E0D] border border-[#B7EB8F] rounded-lg font-medium transition-colors inline-flex items-center gap-1"
                                         title="Kirim pesan tagihan / pembayaran 1-klik"
                                       >
                                         <Send className="w-3.5 h-3.5" />
@@ -2881,7 +3185,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => setSelectedInvoiceBooking(b)}
-                                        className="p-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg font-medium transition-colors inline-flex items-center gap-1.5"
+                                        className="p-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors inline-flex items-center gap-1.5"
                                         title="Print Faktur Invoice"
                                       >
                                         <Printer className="w-3.5 h-3.5" />
@@ -2893,14 +3197,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             ))}
                             {invoiceList.length === 0 && (
                               <tr>
-                                <td colSpan={8} className="p-8 text-center text-stone-500">
-                                  Belum ada Invoice yang diterbitkan untuk filter kategori/pencarian ini.
+                                <td colSpan={hasActiveInvoiceCategories ? 8 : 7} className="p-8 text-center text-[#8C8C8C]">
+                                  {hasActiveInvoiceCategories
+                                    ? 'Belum ada Invoice yang diterbitkan untuk filter kategori/pencarian ini.'
+                                    : invoiceSearch.trim()
+                                    ? 'Belum ada Invoice yang cocok dengan pencarian ini.'
+                                    : 'Belum ada Invoice yang diterbitkan.'}
                                 </td>
                               </tr>
                             )}
                           </tbody>
                         </table>
                       </div>
+                      <AdminPaginationFooter
+                        totalItems={invoiceList.length}
+                        startIdx={pagedInvoices.startIdx}
+                        endIdx={pagedInvoices.endIdx}
+                        currentPage={pagedInvoices.currentPage}
+                        totalPages={pagedInvoices.totalPages}
+                        onPageChange={setTablePage}
+                      />
                     </div>
                   </div>
                 );
@@ -2911,7 +3227,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <PromotionsPanel
                   promotions={promotions}
                   packages={packages}
+                  serviceCategories={serviceCategories}
                   onSavePromotions={onSavePromotions || ((next) => store.savePromotions(next))}
+                />
+              )}
+
+              {/* TAB: PENGELUARAN (EXPENSE CLAIMS) */}
+              {effectiveTab === 'payment-expenses' && (
+                <ExpensesPanel
+                  expenses={expenses || []}
+                  cashAccounts={cashAccounts}
+                  currentUser={currentUser}
+                  onAddExpense={(exp) => onAddExpense ? onAddExpense(exp) : store.addExpense(exp)}
+                  onUpdateExpense={(exp) => onUpdateExpense ? onUpdateExpense(exp) : store.updateExpense(exp)}
+                  onDeleteExpense={(id) => onDeleteExpense ? onDeleteExpense(id) : store.deleteExpense(id)}
+                  authToken={authToken}
+                  r2PublicDomain={r2PublicDomain || settings.r2PublicDomain}
                 />
               )}
 
@@ -2934,6 +3265,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   cashAccounts={cashAccounts}
                   paymentTransactions={paymentTransactions}
                   profile={profile}
+                  serviceCategories={serviceCategories}
                   onSwitchToBills={() => setActiveTab('payment-bills')}
                   onUpdateBooking={(updated) => {
                     if (onUpdateBooking) {
@@ -2994,248 +3326,583 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               )}
 
-              {/* TAB 1: OVERVIEW */}
-              {effectiveTab === 'overview' && (
-                <div className="space-y-6">
-                  {/* Stats Cards */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div className="bg-white p-5 rounded-xl border border-stone-200 shadow-xs">
-                      <span className="text-xs text-stone-700 font-semibold">Total Nilai Pesanan</span>
-                      <p className="financial-amount text-2xl font-semibold text-stone-900 mt-1 tabular-nums">
-                        {formatRupiah(totalRevenue)}
-                      </p>
-                      <p className="text-xs text-stone-600 mt-1">Dari {bookings.length} jadwal terdaftar</p>
-                    </div>
+              {/* TAB 1: OVERVIEW - Mantis Analytics Dashboard */}
+              {effectiveTab === 'overview' && (() => {
+                const recentOrders = bookings.slice(0, 7);
+                const computeAccountBalance = (acc: CashBankAccount) => {
+                  const txs = paymentTransactions.filter((t) => t.accountId === acc.id);
+                  const totalIn = txs.filter((t) => t.direction === 'in').reduce((s, t) => s + t.amount, 0);
+                  const totalOut = txs.filter((t) => t.direction === 'out').reduce((s, t) => s + t.amount, 0);
+                  return acc.openingBalance + totalIn - totalOut;
+                };
+                const totalCashBankBalance = cashAccounts && cashAccounts.length > 0
+                  ? cashAccounts.reduce((sum, a) => sum + computeAccountBalance(a), 0)
+                  : totalDpCollected;
 
-                    <div className="bg-white p-5 rounded-xl border border-stone-200 shadow-xs">
-                      <span className="text-xs text-stone-700 font-semibold">Uang Muka (DP) Terkumpul</span>
-                      <p className="financial-amount text-2xl font-semibold text-emerald-800 mt-1 tabular-nums">
-                        {formatRupiah(totalDpCollected)}
-                      </p>
-                      <p className="text-xs text-stone-600 mt-1">Status pembayaran verified</p>
-                    </div>
-
-                    <div className="bg-white p-5 rounded-xl border border-stone-200 shadow-xs">
-                      <span className="text-xs text-stone-700 font-semibold">Pesanan Terkonfirmasi</span>
-                      <p className="financial-amount text-2xl font-semibold text-stone-900 mt-1 tabular-nums">
-                        {confirmedBookings.length}
-                      </p>
-                      <p className="text-xs text-stone-600 mt-1">Siap dikirimi reminder H-3</p>
-                    </div>
-
-                    <div className="bg-white p-5 rounded-xl border border-stone-200 shadow-xs">
-                      <span className="text-xs text-stone-700 font-semibold">Menunggu Verifikasi DP</span>
-                      <p className="financial-amount text-2xl font-semibold text-amber-700 mt-1 tabular-nums">
-                        {pendingBookings.length}
-                      </p>
-                      <p className="text-xs text-stone-600 mt-1">Perlu konfirmasi WhatsApp</p>
-                    </div>
-                  </div>
-
-                  {/* Fonnte Integration Gateway Banner */}
-                  <div className="bg-white p-5 rounded-xl border border-stone-200/90 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div className="flex items-start gap-3">
-                      <div className="p-2.5 bg-emerald-100 text-emerald-700 rounded-lg shrink-0">
-                        <MessageCircle className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h4 className="text-xs font-semibold text-stone-900 uppercase tracking-wider">
-                          Gateway Notifikasi WhatsApp Fonnte
-                        </h4>
-                        <p className="text-xs text-stone-600 mt-0.5">
-                          {envDiagnostics?.hasFonnteToken
-                            ? 'Fonnte Server Gateway aktif. Notifikasi konfirmasi dan pengingat H-3, H-1, Hari-H dikirim aman langsung dari server.'
-                            : 'Gunakan tombol "WhatsApp Langsung" di tiap pesanan, atau atur FONNTE_API_TOKEN di Secrets server agar pengiriman berjalan otomatis & aman.'}
-                        </p>
-                      </div>
-                    </div>
-                    {canManageSettings && (
-                      <button
-                        onClick={() => setActiveTab('settings')}
-                        className="px-4 py-2 text-xs font-medium text-stone-800 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors whitespace-nowrap self-start md:self-auto"
-                      >
-                        Konfigurasi Fonnte &rarr;
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Upcoming Bookings table */}
-                  <div className="bg-white rounded-xl border border-stone-200/90 shadow-xs overflow-hidden">
-                    <div className="p-4 border-b border-stone-200 flex items-center justify-between">
-                      <h4 className="text-xs font-semibold text-stone-800 uppercase tracking-wider">
-                        Agenda Acara Terdekat
-                      </h4>
-                      <button
-                        onClick={() => setActiveTab('bookings')}
-                        className="text-xs text-stone-600 hover:text-stone-950 font-medium"
-                      >
-                        Lihat Semua Pesanan &rarr;
-                      </button>
-                    </div>
-                    <div className="divide-y divide-stone-100 text-xs">
-                      {bookings.slice(0, 4).map((b) => (
-                        <div key={b.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-stone-900">{b.clientName}</span>
-                              <span className="font-mono text-[11px] text-stone-400">#{b.bookingCode}</span>
-                              <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-medium capitalize ${
-                                  b.status === 'confirmed'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : b.status === 'pending'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-stone-100 text-stone-700'
-                                }`}
-                              >
-                                {b.status}
-                              </span>
-                            </div>
-                            <p className="text-stone-600 mt-1">
-                              {b.serviceName} · {formatIndonesianDate(b.eventDate)} ({b.eventTime} WIB)
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              onClick={() => {
-                                setReminderModalBooking(b);
-                                setSelectedReminderType('reminder_h3');
-                                setReminderDispatchStatus('');
-                              }}
-                              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium transition-colors flex items-center gap-1"
-                            >
-                              <Send className="w-3 h-3" />
-                              <span>Kirim Pengingat</span>
-                            </button>
+                return (
+                  <div className="space-y-4">
+                    {/* Mantis Analytics 4-Card KPI Strip */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {/* KPI 1: Total Omset Penjualan */}
+                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:border-[#91CAFF] transition-all">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-[#8C8C8C] uppercase tracking-wider">
+                            Total Penjualan (SO)
+                          </span>
+                          <div className="w-7 h-7 rounded-lg bg-[#E6F4FF] text-[#1677FF] flex items-center justify-center shrink-0">
+                            <ShoppingBag className="w-3.5 h-3.5" />
                           </div>
                         </div>
-                      ))}
+                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tracking-tight tabular-nums">
+                          {formatRupiah(totalRevenue)}
+                        </p>
+                        <div className="flex items-center gap-1.5 mt-1.5 pt-1.5 border-t border-[#F0F0F0]">
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#52C41A] bg-[#F6FFED] border border-[#B7EB8F] px-1.5 py-0.2 rounded">
+                            <ArrowUpRight className="w-2.5 h-2.5" /> +15.8%
+                          </span>
+                          <span className="text-[11px] text-[#8C8C8C] truncate">
+                            {bookings.length} transaksi tercatat
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* KPI 2: Uang Muka DP Terkumpul */}
+                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:border-[#91CAFF] transition-all">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-[#8C8C8C] uppercase tracking-wider">
+                            DP Masuk Terverifikasi
+                          </span>
+                          <div className="w-7 h-7 rounded-lg bg-[#F6FFED] text-[#52C41A] flex items-center justify-center shrink-0">
+                            <Wallet className="w-3.5 h-3.5" />
+                          </div>
+                        </div>
+                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tracking-tight tabular-nums">
+                          {formatRupiah(totalDpCollected)}
+                        </p>
+                        <div className="flex items-center gap-1.5 mt-1.5 pt-1.5 border-t border-[#F0F0F0]">
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#52C41A] bg-[#F6FFED] border border-[#B7EB8F] px-1.5 py-0.2 rounded">
+                            <CheckCircle2 className="w-2.5 h-2.5" /> Kas/Bank
+                          </span>
+                          <span className="text-[11px] text-[#8C8C8C] truncate">
+                            Saldo cair di rekening
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* KPI 3: Booking Terkonfirmasi */}
+                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:border-[#91CAFF] transition-all">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-[#8C8C8C] uppercase tracking-wider">
+                            Booking Terkonfirmasi (BL)
+                          </span>
+                          <div className="w-7 h-7 rounded-lg bg-[#E6F4FF] text-[#1677FF] flex items-center justify-center shrink-0">
+                            <CalendarCheck2 className="w-3.5 h-3.5" />
+                          </div>
+                        </div>
+                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tracking-tight tabular-nums">
+                          {confirmedBookings.length}
+                        </p>
+                        <div className="flex items-center gap-1.5 mt-1.5 pt-1.5 border-t border-[#F0F0F0]">
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#1677FF] bg-[#E6F4FF] border border-[#91CAFF] px-1.5 py-0.2 rounded">
+                            <Activity className="w-2.5 h-2.5" /> Siap Acara
+                          </span>
+                          <span className="text-[11px] text-[#8C8C8C] truncate">
+                            Siap dikirim reminder
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* KPI 4: Menunggu Verifikasi DP */}
+                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:border-[#91CAFF] transition-all">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-[#8C8C8C] uppercase tracking-wider">
+                            Menunggu Konfirmasi
+                          </span>
+                          <div className="w-7 h-7 rounded-lg bg-[#FFFBE6] text-[#FAAD14] flex items-center justify-center shrink-0">
+                            <Clock className="w-3.5 h-3.5" />
+                          </div>
+                        </div>
+                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tracking-tight tabular-nums">
+                          {pendingBookings.length}
+                        </p>
+                        <div className="flex items-center gap-1.5 mt-1.5 pt-1.5 border-t border-[#F0F0F0]">
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#FAAD14] bg-[#FFFBE6] border border-[#FFE58F] px-1.5 py-0.2 rounded">
+                            Follow-up
+                          </span>
+                          <span className="text-[11px] text-[#8C8C8C] truncate">
+                            Perlu verifikasi DP
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Mantis 2-Column Split Layout */}
+                    <div className="grid grid-cols-12 gap-4">
+                      {/* Left Column (8 of 12): Recent Orders Table & Integration Banner */}
+                      <div className="col-span-12 lg:col-span-8 space-y-4">
+                        {/* Recent Orders Table (Ant Design / Mantis styled) */}
+                        <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden">
+                          <div className="p-4 border-b border-[#F0F0F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white">
+                            <h4 className="text-sm font-semibold text-[#262626]">
+                              Pesanan Penjualan Terbaru
+                            </h4>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('sales-new')}
+                              className="text-xs text-[#1677FF] hover:text-[#0958D9] font-semibold inline-flex items-center gap-1 transition-colors self-start sm:self-auto"
+                            >
+                              <span>Lihat Semua SO</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {(() => {
+                            const hasOverviewCategories = serviceCategories.some((c) => c.isActive);
+                            return (
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left text-[13px] text-[#262626]">
+                                  <thead className="bg-[#FAFAFA] border-b border-[#F0F0F0] text-[#8C8C8C] text-[11px] font-semibold uppercase tracking-wider">
+                                    <tr>
+                                      <th className="py-3 px-3.5 w-10">No</th>
+                                      <th className="py-3 px-3.5">Kode Transaksi</th>
+                                      <th className="py-3 px-3.5">Klien &amp; Pasangan</th>
+                                      {hasOverviewCategories && <th className="py-3 px-3.5">Kategori</th>}
+                                      <th className="py-3 px-3.5">Tanggal Acara</th>
+                                      <th className="py-3 px-3.5 text-right">Nilai Total</th>
+                                      <th className="py-3 px-3.5">Status</th>
+                                      <th className="py-3 px-3.5 text-right">Aksi</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-[#F0F0F0]">
+                                    {recentOrders.length === 0 ? (
+                                      <tr>
+                                        <td colSpan={hasOverviewCategories ? 8 : 7} className="py-8 text-center text-xs text-[#8C8C8C]">
+                                          Belum ada pesanan penjualan yang tercatat. Klik &quot;Pesanan Baru&quot; untuk membuat SO.
+                                        </td>
+                                      </tr>
+                                    ) : (
+                                      recentOrders.map((b, idx) => (
+                                        <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
+                                          <td className="py-3 px-3.5 text-[#8C8C8C] tabular-nums text-xs">
+                                            {idx + 1}
+                                          </td>
+                                          <td className="py-3 px-3.5">
+                                            <span className="font-mono font-semibold text-[#1677FF] block text-xs">
+                                              {b.blCode || b.soCode || b.bookingCode}
+                                            </span>
+                                            {b.clientCode && (
+                                              <span className="font-mono text-[10px] text-[#8C8C8C]">
+                                                {b.clientCode}
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="py-3 px-3.5">
+                                            <span className="font-semibold text-[#262626] block text-xs">
+                                              {b.clientName}
+                                              {b.partnerName ? ` & ${b.partnerName}` : ''}
+                                            </span>
+                                            <span className="text-[11px] text-[#8C8C8C] block truncate max-w-44">
+                                              {b.serviceName}
+                                            </span>
+                                          </td>
+                                          {hasOverviewCategories && (
+                                            <td className="py-3 px-3.5 whitespace-nowrap">
+                                              <span className="inline-block text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                                                {resolveDynamicBookingCategoryLabel(b, serviceCategories)}
+                                              </span>
+                                            </td>
+                                          )}
+                                        <td className="py-3 px-3.5 tabular-nums whitespace-nowrap">
+                                          <span className="font-medium text-[#262626] block text-xs">
+                                            {formatIndonesianDate(b.eventDate)}
+                                          </span>
+                                          <span className="text-[11px] text-[#8C8C8C]">
+                                            {b.akadTime ? `Akad ${b.akadTime} WIB` : `${b.eventTime} WIB`}
+                                          </span>
+                                        </td>
+                                        <td className="py-3 px-3.5 text-right font-semibold text-[#262626] tabular-nums text-xs whitespace-nowrap">
+                                          {formatRupiah(b.totalPrice)}
+                                        </td>
+                                        <td className="py-3 px-3.5 whitespace-nowrap">
+                                          <span
+                                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium capitalize ${
+                                              b.status === 'confirmed'
+                                                ? 'bg-[#F6FFED] text-[#52C41A] border border-[#B7EB8F]'
+                                                : b.status === 'pending'
+                                                ? 'bg-[#FFFBE6] text-[#FAAD14] border border-[#FFE58F]'
+                                                : b.status === 'completed'
+                                                ? 'bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF]'
+                                                : 'bg-[#FFF1F0] text-[#FF4D4F] border border-[#FFA39E]'
+                                            }`}
+                                          >
+                                            {b.status === 'confirmed'
+                                              ? 'Terkonfirmasi'
+                                              : b.status === 'pending'
+                                              ? 'Menunggu DP'
+                                              : b.status === 'completed'
+                                              ? 'Selesai'
+                                              : 'Dibatalkan'}
+                                          </span>
+                                        </td>
+                                        <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                                          <button
+                                            type="button"
+                                            onClick={() => setSelectedBookingListDetail(b)}
+                                            className="px-2.5 py-1 text-xs text-slate-700 hover:text-[#1677FF] bg-white hover:bg-[#F5F5F5] border border-[#D9D9D9] hover:border-[#1677FF] rounded-lg transition-colors inline-flex items-center gap-1 font-medium"
+                                          >
+                                            <Eye className="w-3 h-3" />
+                                            <span>Detail</span>
+                                          </button>
+                                        </td>
+                                      </tr>
+                                      ))
+                                    )}
+                                  </tbody>
+                                </table>
+                              </div>
+                            );
+                          })()}
+                        </div>
+
+                        {/* Fonnte WhatsApp Gateway Integration Banner */}
+                        <div className="bg-white p-4 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] flex flex-col md:flex-row md:items-center justify-between gap-3">
+                          <div className="flex items-start gap-3">
+                            <div className="p-2 bg-[#F6FFED] text-[#52C41A] border border-[#B7EB8F] rounded-lg shrink-0">
+                              <MessageCircle className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <h4 className="text-xs font-bold text-[#262626] uppercase tracking-wider">
+                                  Gateway WhatsApp Fonnte ERP
+                                </h4>
+                                <span className={`inline-block px-1.5 py-0.2 rounded text-[10px] font-semibold ${
+                                  envDiagnostics?.hasFonnteToken
+                                    ? 'bg-[#F6FFED] text-[#52C41A] border border-[#B7EB8F]'
+                                    : 'bg-[#FFFBE6] text-[#FAAD14] border border-[#FFE58F]'
+                                }`}>
+                                  {envDiagnostics?.hasFonnteToken ? 'Aktif' : 'Perlu Setup'}
+                                </span>
+                              </div>
+                              <p className="text-xs text-[#8C8C8C] mt-1 leading-relaxed">
+                                {envDiagnostics?.hasFonnteToken
+                                  ? 'Fonnte Server Gateway beroperasi langsung dari backend. Notifikasi konfirmasi, pengingat H-3, H-1, dan rundown terkirim otomatis ke calon pengantin.'
+                                  : 'Gunakan tombol WhatsApp Langsung di tiap transaksi, atau atur FONNTE_API_TOKEN di Secrets server agar pengiriman berjalan otomatis.'}
+                              </p>
+                            </div>
+                          </div>
+                          {canManageSettings && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('settings')}
+                              className="px-3.5 py-2 text-xs font-semibold text-slate-700 hover:text-[#1677FF] bg-[#FAFAFA] hover:bg-[#F5F5F5] border border-[#D9D9D9] hover:border-[#1677FF] rounded-lg transition-colors whitespace-nowrap self-start md:self-auto shrink-0"
+                            >
+                              Konfigurasi Gateway &rarr;
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Right Column (4 of 12): Cash Bank Summary & Upcoming Events */}
+                      <div className="col-span-12 lg:col-span-4 space-y-4">
+                        {/* Widget 1: Saldo Kas & Bank */}
+                        <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] p-4">
+                          <div className="flex items-center justify-between pb-3 border-b border-[#F0F0F0]">
+                            <div className="flex items-center gap-2">
+                              <div className="w-6 h-6 rounded bg-[#E6F4FF] text-[#1677FF] flex items-center justify-center">
+                                <Landmark className="w-3.5 h-3.5" />
+                              </div>
+                              <h4 className="text-xs font-bold text-[#262626] uppercase tracking-wider">
+                                Saldo Kas &amp; Bank
+                              </h4>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('payment-cashbank')}
+                              className="text-xs text-[#1677FF] hover:text-[#0958D9] font-medium"
+                            >
+                              Kelola &rarr;
+                            </button>
+                          </div>
+
+                          <div className="mt-3.5 space-y-2.5">
+                            {cashAccounts && cashAccounts.length > 0 ? (
+                              cashAccounts.map((acc) => (
+                                <div
+                                  key={acc.id}
+                                  className="p-3 rounded-lg bg-[#FAFAFA] border border-[#F0F0F0] flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0">
+                                    <span className="font-semibold text-xs text-[#262626] block truncate">
+                                      {acc.name}
+                                    </span>
+                                    <span className="font-mono text-[10px] text-[#8C8C8C] block truncate">
+                                      {acc.accountNumber || acc.type}
+                                    </span>
+                                  </div>
+                                  <span className="font-semibold text-xs text-[#262626] tabular-nums shrink-0">
+                                    {formatRupiah(computeAccountBalance(acc))}
+                                  </span>
+                                </div>
+                              ))
+                            ) : (
+                              <div className="p-3 rounded-lg bg-[#FAFAFA] border border-[#F0F0F0] flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-xs text-[#262626] block">
+                                    Kas Tunai &amp; Rekening Utama
+                                  </span>
+                                  <span className="text-[10px] text-[#8C8C8C] block">
+                                    Total akumulasi DP masuk
+                                  </span>
+                                </div>
+                                <span className="font-semibold text-xs text-[#262626] tabular-nums shrink-0">
+                                  {formatRupiah(totalDpCollected)}
+                                </span>
+                              </div>
+                            )}
+
+                            <div className="pt-2 flex items-center justify-between text-xs">
+                              <span className="text-[#8C8C8C] font-medium">Total Likuiditas:</span>
+                              <span className="font-bold text-[#1677FF] text-sm tabular-nums">
+                                {formatRupiah(totalCashBankBalance)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Widget 2: Agenda Acara Terdekat */}
+                        <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] p-4">
+                          <div className="flex items-center justify-between pb-3 border-b border-[#F0F0F0]">
+                            <div className="flex items-center gap-2">
+                              <div className="w-6 h-6 rounded bg-[#FFFBE6] text-[#FAAD14] flex items-center justify-center">
+                                <CalendarDays className="w-3.5 h-3.5" />
+                              </div>
+                              <h4 className="text-xs font-bold text-[#262626] uppercase tracking-wider">
+                                Agenda Terdekat
+                              </h4>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('schedule')}
+                              className="text-xs text-[#1677FF] hover:text-[#0958D9] font-medium"
+                            >
+                              Kalender &rarr;
+                            </button>
+                          </div>
+
+                          <div className="mt-3.5 space-y-3">
+                            {bookings.slice(0, 4).length === 0 ? (
+                              <p className="text-xs text-[#8C8C8C] text-center py-4">
+                                Belum ada agenda acara terjadwal.
+                              </p>
+                            ) : (
+                              bookings.slice(0, 4).map((b) => (
+                                <div
+                                  key={b.id}
+                                  className="p-3 rounded-lg bg-[#FAFAFA] border border-[#F0F0F0] space-y-2 hover:border-[#1677FF]/40 transition-colors"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-semibold text-xs text-[#262626] truncate">
+                                      {b.clientName}
+                                    </span>
+                                    <span
+                                      className={`px-1.5 py-0.2 rounded text-[10px] font-medium capitalize shrink-0 ${
+                                        b.status === 'confirmed'
+                                          ? 'bg-[#F6FFED] text-[#52C41A] border border-[#B7EB8F]'
+                                          : b.status === 'pending'
+                                          ? 'bg-[#FFFBE6] text-[#FAAD14] border border-[#FFE58F]'
+                                          : 'bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      {b.status === 'confirmed' ? 'BL' : 'SO'}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-[#8C8C8C] truncate">
+                                    {b.serviceName}
+                                  </p>
+                                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#F0F0F0]">
+                                    <span className="text-[11px] font-medium text-slate-600 tabular-nums">
+                                      {formatIndonesianDate(b.eventDate)} ({b.eventTime} WIB)
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setReminderModalBooking(b);
+                                        setSelectedReminderType('reminder_h3');
+                                        setReminderDispatchStatus('');
+                                      }}
+                                      className="px-2 py-0.8 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded text-[10px] font-semibold transition-colors flex items-center gap-1 shrink-0"
+                                      title="Kirim pengingat WhatsApp"
+                                    >
+                                      <Send className="w-2.5 h-2.5" />
+                                      <span>WA</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* TAB 2: BOOKING LIST (BL) */}
               {effectiveTab === 'bookings' && (() => {
-                const bookingListRows = filteredBookings.filter((b) => Boolean(b.blCode));
+                const activeBLCategories = serviceCategories.filter((c) => c.isActive);
+                const hasActiveBLCategories = activeBLCategories.length > 0;
+                const blCategoryOptions = getDynamicCategoryOptions(serviceCategories);
+                const activeBLFilter =
+                  hasActiveBLCategories && blCategoryOptions.some((o) => o.id === salesCategoryFilter)
+                    ? salesCategoryFilter
+                    : 'all';
+                const bookingListRows = filteredBookings.filter(
+                  (b) => Boolean(b.blCode) && matchesDateRange(b.eventDate, tableDateFrom, tableDateTo)
+                );
+                const pagedBl = paginateList(bookingListRows, tablePageSize, tablePage);
+                const hasBlFilters = Boolean(
+                  tableDateFrom ||
+                    tableDateTo ||
+                    bookingSearch.trim() ||
+                    activeBLFilter !== 'all' ||
+                    bookingFilterStatus !== 'all'
+                );
                 return (
                   <div className="space-y-4">
-                    {/* Filters & Search */}
-                    <div className="flex flex-col gap-3 bg-white p-4 rounded-xl border border-stone-200">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 flex-1 max-w-sm">
-                          <Search className="w-4 h-4 text-stone-400" />
-                          <input
-                            type="text"
-                            placeholder="Cari BL, Client, Pasangan, Dekorasi..."
-                            value={bookingSearch}
-                            onChange={(e) => setBookingSearch(e.target.value)}
-                            className="w-full text-xs bg-transparent focus:outline-none text-stone-800"
-                          />
-                        </div>
-
-                        <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
-                          {(
-                            [
-                              { id: 'all', label: 'Semua Kategori' },
-                              { id: 'decor', label: 'Decor' },
-                              { id: 'makeup', label: 'Makeup' },
-                              { id: 'both', label: 'Decor & Makeup' },
-                            ] as const
-                          ).map((catOpt) => (
-                            <button
-                              key={catOpt.id}
-                              type="button"
-                              onClick={() => setSalesCategoryFilter(catOpt.id)}
-                              className={`px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0 ${
-                                salesCategoryFilter === catOpt.id
-                                  ? 'bg-stone-900 text-white font-medium'
-                                  : 'text-stone-600 hover:bg-stone-100'
-                              }`}
+                    <AdminFilterToolbar
+                      showDateRange
+                      dateLabel="Rentang Tgl Acara"
+                      dateFrom={tableDateFrom}
+                      dateTo={tableDateTo}
+                      onDateFromChange={(v) => {
+                        setTableDateFrom(v);
+                        setTablePage(1);
+                      }}
+                      onDateToChange={(v) => {
+                        setTableDateTo(v);
+                        setTablePage(1);
+                      }}
+                      searchValue={bookingSearch}
+                      onSearchChange={(v) => {
+                        setBookingSearch(v);
+                        setTablePage(1);
+                      }}
+                      searchPlaceholder="Cari Kode BL, Client, Pasangan, atau Layanan..."
+                      filters={
+                        <>
+                          {hasActiveBLCategories && (
+                            <select
+                              value={activeBLFilter}
+                              onChange={(e) => {
+                                setSalesCategoryFilter(e.target.value);
+                                setTablePage(1);
+                              }}
+                              className={ADMIN_SELECT_CLS}
+                              aria-label="Filter Kategori Booking List"
                             >
-                              {catOpt.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 overflow-x-auto text-xs pt-2 border-t border-stone-100">
-                        {['all', 'confirmed', 'reminder_sent', 'completed', 'cancelled'].map((st) => (
-                          <button
-                            key={st}
-                            onClick={() => setBookingFilterStatus(st)}
-                            className={`px-3 py-1.5 rounded-lg capitalize whitespace-nowrap ${
-                              bookingFilterStatus === st
-                                ? 'bg-stone-900 text-white font-medium'
-                                : 'text-stone-600 hover:bg-stone-100'
-                            }`}
+                              {blCategoryOptions.map((catOpt) => (
+                                <option key={catOpt.id} value={catOpt.id}>
+                                  {catOpt.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <select
+                            value={bookingFilterStatus}
+                            onChange={(e) => {
+                              setBookingFilterStatus(e.target.value);
+                              setTablePage(1);
+                            }}
+                            className={ADMIN_SELECT_CLS}
+                            aria-label="Filter Status Booking List"
                           >
-                            {st === 'all' ? 'Semua Status' : st === 'confirmed' ? 'Terkonfirmasi' : st === 'reminder_sent' ? 'Reminder' : st === 'completed' ? 'Selesai' : 'Dibatalkan'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                            <option value="all">Semua Status</option>
+                            <option value="confirmed">Terkonfirmasi</option>
+                            <option value="reminder_sent">Reminder</option>
+                            <option value="completed">Selesai</option>
+                            <option value="cancelled">Dibatalkan</option>
+                          </select>
+                        </>
+                      }
+                      pageSize={tablePageSize}
+                      onPageSizeChange={(size) => {
+                        setTablePageSize(size);
+                        setTablePage(1);
+                      }}
+                      hasActiveFilters={hasBlFilters}
+                      onReset={() => {
+                        setTableDateFrom('');
+                        setTableDateTo('');
+                        setBookingSearch('');
+                        setSalesCategoryFilter('all');
+                        setBookingFilterStatus('all');
+                        setTablePage(1);
+                      }}
+                    />
 
-                    {/* Booking List Table: No | Kode Client | Kode BL | Kategori | Tanggal | Nama Client | Status | Aksi */}
-                    <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-xs">
+                    {/* Booking List Table */}
+                    <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
                       <div className="overflow-x-auto">
-                        <table className="w-full text-left text-[13px] text-stone-800">
-                          <thead className="bg-stone-100/90 border-b border-stone-200 text-stone-700 font-bold uppercase tracking-wider text-[11px]">
+                        <table className="w-full text-left text-[13px] text-[#262626]">
+                          <thead className="bg-[#FAFAFA] border-b border-[#F0F0F0] text-[#8C8C8C] font-semibold uppercase tracking-wider text-[11px]">
                             <tr>
                               <th className="p-3.5 w-12">No</th>
                               <th className="p-3.5">Kode Client</th>
                               <th className="p-3.5">Kode BL</th>
-                              <th className="p-3.5">Kategori</th>
+                              {hasActiveBLCategories && <th className="p-3.5">Kategori</th>}
                               <th className="p-3.5">Tanggal</th>
                               <th className="p-3.5">Nama Client</th>
                               <th className="p-3.5">Status</th>
                               <th className="p-3.5 text-right">Aksi</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-stone-200/80">
-                            {bookingListRows.map((b, idx) => {
+                          <tbody className="divide-y divide-[#F0F0F0]">
+                            {pagedBl.pagedItems.map((b, idx) => {
                               const extraMakeup = b.additionalMakeupCount ?? 0;
                               return (
-                                <tr key={b.id} className="hover:bg-stone-50/70 transition-colors">
-                                  <td className="p-3.5 tabular-nums text-stone-500">{idx + 1}</td>
-                                  <td className="p-3.5 font-mono font-medium text-stone-800 tabular-nums">
+                                <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
+                                  <td className="p-3.5 tabular-nums text-[#8C8C8C]">{(pagedBl.startIdx || 1) + idx}</td>
+                                  <td className="p-3.5 font-mono font-medium text-slate-800 tabular-nums">
                                     {b.clientCode || '-'}
                                   </td>
-                                  <td className="p-3.5 font-mono font-semibold text-stone-900 tabular-nums">
+                                  <td className="p-3.5 font-mono font-semibold text-[#262626] tabular-nums">
                                     {b.blCode}
                                   </td>
-                                  <td className="p-3.5 font-medium text-stone-800 whitespace-nowrap">
-                                    {getBookingCategoryLabel(resolveBookingCategory(b))}
-                                  </td>
+                                  {hasActiveBLCategories && (
+                                    <td className="p-3.5 font-medium text-slate-800 whitespace-nowrap">
+                                      {resolveDynamicBookingCategoryLabel(b, serviceCategories)}
+                                    </td>
+                                  )}
                                   <td className="p-3.5 tabular-nums">
-                                    <span className="font-medium text-stone-800 block">
+                                    <span className="font-medium text-slate-800 block">
                                       {formatIndonesianDate(b.eventDate)}
                                     </span>
-                                    <span className="text-[11px] text-stone-500">
+                                    <span className="text-[11px] text-[#8C8C8C]">
                                       {b.akadTime ? `Akad ${b.akadTime} WIB · ` : ''}
                                       Mulai {b.eventTime} WIB
                                     </span>
                                   </td>
                                   <td className="p-3.5">
-                                    <span className="font-semibold text-stone-900 block">
+                                    <span className="font-semibold text-[#262626] block">
                                       {b.clientName}
                                       {b.partnerName ? ` & ${b.partnerName}` : ''}
                                     </span>
-                                    <span className="text-[11px] text-stone-500">
+                                    <span className="text-[11px] text-[#8C8C8C]">
                                       {b.serviceName}
                                       {b.decorEventType
                                         ? ` · ${b.decorEventType}${b.decorWidthMeters ? ` ${b.decorWidthMeters}m` : ''}`
                                         : ''}
-                                      {extraMakeup > 0 ? ` · +${extraMakeup} makeup` : ''}
+                                      {extraMakeup > 0 ? ` · +${extraMakeup} tambahan` : ''}
                                     </span>
                                   </td>
                                   <td className="p-3.5">
                                     {b.inCode ? (
-                                      <span className="text-xs font-medium text-emerald-800 block">
+                                      <span className="text-xs font-medium text-[#389E0D] block">
                                         Terkonfirmasi ({b.inCode})
                                       </span>
                                     ) : (
-                                      <span className="text-xs font-medium text-stone-700 block">
+                                      <span className="text-xs font-medium text-[#595959] block">
                                         {b.status === 'completed'
                                           ? 'Acara Selesai'
                                           : b.status === 'cancelled'
@@ -3248,7 +3915,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => setSelectedBookingListDetail(b)}
-                                      className="p-2 text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg transition-colors inline-flex items-center gap-1.5"
+                                      className="p-2 text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] border border-[#E6EBF1] rounded-lg transition-colors inline-flex items-center gap-1.5"
                                       title="Lihat Detail Booking List"
                                     >
                                       <Eye className="w-3.5 h-3.5" />
@@ -3260,7 +3927,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             })}
                             {bookingListRows.length === 0 && (
                               <tr>
-                                <td colSpan={8} className="p-8 text-center text-stone-500">
+                                <td colSpan={hasActiveBLCategories ? 8 : 7} className="p-8 text-center text-[#8C8C8C]">
                                   Belum ada Booking List terkonfirmasi untuk filter ini.
                                 </td>
                               </tr>
@@ -3268,6 +3935,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </tbody>
                         </table>
                       </div>
+                      <AdminPaginationFooter
+                        totalItems={bookingListRows.length}
+                        startIdx={pagedBl.startIdx}
+                        endIdx={pagedBl.endIdx}
+                        currentPage={pagedBl.currentPage}
+                        totalPages={pagedBl.totalPages}
+                        onPageChange={setTablePage}
+                      />
                     </div>
                   </div>
                 );
@@ -3351,56 +4026,56 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }
 
                 return (
-                  <div className="space-y-6">
+                  <div className="space-y-4">
                     {/* Summary KPI Row */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      <div className="bg-white p-4 sm:p-5 rounded-xl border border-stone-200 shadow-xs">
-                        <span className="text-xs text-stone-700 font-semibold">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+                        <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
                           Jadwal Terkonfirmasi (Penjualan)
                         </span>
-                        <p className="financial-amount text-2xl font-semibold text-stone-900 mt-1 tabular-nums">
+                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
                           {confirmedSchedules.length}
                         </p>
-                        <p className="text-xs text-stone-600 mt-1">
+                        <p className="text-[11px] text-[#8C8C8C] mt-1">
                           {confirmedInMonthCount} acara pada {monthNames[calMonth]} {calYear}
                         </p>
                       </div>
 
-                      <div className="bg-white p-4 sm:p-5 rounded-xl border border-stone-200 shadow-xs">
-                        <span className="text-xs text-stone-700 font-semibold">
+                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+                        <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
                           Sudah Terbit Invoice (IN)
                         </span>
-                        <p className="financial-amount text-2xl font-semibold text-emerald-800 mt-1 tabular-nums">
+                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#389E0D] mt-1 tabular-nums">
                           {confirmedSchedules.filter((b) => Boolean(b.inCode)).length}
                         </p>
-                        <p className="text-xs text-stone-600 mt-1">
+                        <p className="text-[11px] text-[#8C8C8C] mt-1">
                           Terkunci &amp; siap hari-H
                         </p>
                       </div>
 
-                      <div className="bg-white p-4 sm:p-5 rounded-xl border border-stone-200 shadow-xs">
-                        <span className="text-xs text-stone-700 font-semibold">
+                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+                        <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
                           Tanggal Diblokir Studio
                         </span>
-                        <p className="financial-amount text-2xl font-semibold text-rose-700 mt-1 tabular-nums">
+                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#CF1322] mt-1 tabular-nums">
                           {schedule.length}
                         </p>
-                        <p className="text-xs text-stone-600 mt-1">
+                        <p className="text-[11px] text-[#8C8C8C] mt-1">
                           Otomatis tertutup untuk booking publik
                         </p>
                       </div>
                     </div>
 
                     {/* Interactive Calendar + Selected Day Inspector */}
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                       {/* Left: Monthly Calendar Grid */}
-                      <div className="lg:col-span-8 bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
-                        <div className="p-4 sm:p-5 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
+                      <div className="lg:col-span-8 bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden">
+                        <div className="p-4 border-b border-[#E6EBF1] flex flex-wrap items-center justify-between gap-3">
                           <div>
-                            <h3 className="font-serif text-lg sm:text-xl font-normal text-stone-900">
+                            <h3 className="font-sans text-lg sm:text-xl font-semibold tracking-tight text-[#262626]">
                               {monthNames[calMonth]} {calYear}
                             </h3>
-                            <p className="text-xs text-stone-600 mt-0.5">
+                            <p className="text-xs text-slate-600 mt-0.5">
                               Menampilkan jadwal acara yang sudah terkonfirmasi dari menu Penjualan (Booking List).
                             </p>
                           </div>
@@ -3411,7 +4086,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               onClick={() =>
                                 setCalendarMonth(new Date(calYear, calMonth - 1, 1))
                               }
-                              className="p-2 border border-stone-200 rounded-lg text-stone-600 hover:text-stone-900 hover:bg-stone-50 transition-colors"
+                              className="p-2 border border-[#E6EBF1] rounded-lg text-slate-600 hover:text-[#1677FF] hover:bg-[#FAFAFA] transition-colors"
                               aria-label="Bulan sebelumnya"
                             >
                               <ChevronLeft className="w-4 h-4" />
@@ -3422,7 +4097,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 setCalendarMonth(new Date(now.getFullYear(), now.getMonth(), 1));
                                 setSelectedCalendarDate(todayKey);
                               }}
-                              className="px-3 py-1.5 border border-stone-200 rounded-lg text-stone-700 hover:text-stone-950 hover:bg-stone-50 font-medium transition-colors"
+                              className="px-3 py-1.5 border border-[#E6EBF1] rounded-lg text-[#595959] hover:text-[#1677FF] hover:bg-[#FAFAFA] font-medium transition-colors"
                             >
                               Hari Ini
                             </button>
@@ -3431,7 +4106,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               onClick={() =>
                                 setCalendarMonth(new Date(calYear, calMonth + 1, 1))
                               }
-                              className="p-2 border border-stone-200 rounded-lg text-stone-600 hover:text-stone-900 hover:bg-stone-50 transition-colors"
+                              className="p-2 border border-[#E6EBF1] rounded-lg text-slate-600 hover:text-[#1677FF] hover:bg-[#FAFAFA] transition-colors"
                               aria-label="Bulan berikutnya"
                             >
                               <ChevronRight className="w-4 h-4" />
@@ -3445,7 +4120,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {weekDays.map((dayName) => (
                               <div
                                 key={dayName}
-                                className="text-center text-[10px] font-semibold uppercase tracking-wider text-stone-400 py-1"
+                                className="text-center text-[10px] font-semibold uppercase tracking-wider text-[#8C8C8C] py-1"
                               >
                                 {dayName}
                               </div>
@@ -3459,7 +4134,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 return (
                                   <div
                                     key={`empty-${index}`}
-                                    className="min-h-[76px] sm:min-h-[92px] rounded-lg bg-stone-50/40 border border-stone-100"
+                                    className="min-h-[76px] sm:min-h-[92px] rounded-lg bg-[#FAFAFA]/60 border border-[#F0F0F0]"
                                   />
                                 );
                               }
@@ -3477,27 +4152,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   onClick={() => setSelectedCalendarDate(dateKey)}
                                   className={`min-h-[76px] sm:min-h-[92px] p-1.5 sm:p-2 rounded-lg border text-left flex flex-col justify-between transition-all ${
                                     isSelected
-                                      ? 'border-stone-900 bg-stone-50 ring-1 ring-stone-900/20'
+                                      ? 'border-[#1677FF] bg-[#FAFAFA] ring-1 ring-[#1677FF]/20'
                                       : dayBlock
-                                      ? 'border-rose-200 bg-rose-50/40 hover:border-rose-300'
+                                      ? 'border-[#FFA39E] bg-rose-50/40 hover:border-rose-300'
                                       : dayBookings.length > 0
-                                      ? 'border-emerald-200/80 bg-emerald-50/30 hover:border-emerald-300'
-                                      : 'border-stone-200/80 bg-white hover:border-stone-300 hover:bg-stone-50/60'
+                                      ? 'border-[#B7EB8F] bg-[#F6FFED]/60 hover:border-[#95DE64]'
+                                      : 'border-[#E6EBF1] bg-white hover:border-[#91CAFF] hover:bg-[#FAFAFA]'
                                   }`}
                                 >
                                   <div className="flex items-center justify-between w-full gap-1">
                                     <span
                                       className={`text-xs tabular-nums font-semibold ${
                                         isToday
-                                          ? 'w-5 h-5 rounded-full bg-stone-900 text-white inline-flex items-center justify-center text-[11px]'
-                                          : 'text-stone-800'
+                                          ? 'w-5 h-5 rounded-full bg-[#1677FF] text-white inline-flex items-center justify-center text-[11px]'
+                                          : 'text-slate-800'
                                       }`}
                                     >
                                       {dayNum}
                                     </span>
 
                                     {dayBookings.length > 0 && (
-                                      <span className="text-[10px] font-semibold tabular-nums text-emerald-800 bg-emerald-100/80 px-1.5 py-0.5 rounded">
+                                      <span className="text-[10px] font-semibold tabular-nums text-[#389E0D] bg-[#F6FFED] px-1.5 py-0.5 rounded">
                                         {dayBookings.length}
                                       </span>
                                     )}
@@ -3505,7 +4180,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                                   <div className="mt-1 space-y-1 w-full overflow-hidden">
                                     {dayBlock && (
-                                      <div className="text-[10px] font-medium text-rose-700 bg-rose-100/70 px-1.5 py-0.5 rounded truncate">
+                                      <div className="text-[10px] font-medium text-[#CF1322] bg-rose-100/70 px-1.5 py-0.5 rounded truncate">
                                         Diblokir
                                       </div>
                                     )}
@@ -3513,7 +4188,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     {dayBookings.slice(0, 2).map((b) => (
                                       <div
                                         key={b.id}
-                                        className="text-[10px] leading-tight px-1.5 py-0.5 rounded bg-emerald-100/80 text-emerald-950 truncate"
+                                        className="text-[10px] leading-tight px-1.5 py-0.5 rounded bg-[#F6FFED] text-[#237804] truncate"
                                         title={`${b.eventTime} WIB · ${b.clientName} (${b.blCode || b.bookingCode})`}
                                       >
                                         <span className="font-mono font-semibold">{b.eventTime}</span>{' '}
@@ -3522,7 +4197,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     ))}
 
                                     {dayBookings.length > 2 && (
-                                      <span className="block text-[9px] text-stone-500 font-medium pl-1">
+                                      <span className="block text-[9px] text-[#8C8C8C] font-medium pl-1">
                                         +{dayBookings.length - 2} lainnya
                                       </span>
                                     )}
@@ -3534,9 +4209,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
 
                         {/* Legend */}
-                        <div className="px-4 py-3 bg-stone-50 border-t border-stone-200 flex flex-wrap items-center gap-4 text-[11px] text-stone-600">
+                        <div className="px-4 py-3 bg-[#FAFAFA] border-t border-[#E6EBF1] flex flex-wrap items-center gap-4 text-[11px] text-slate-600">
                           <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-200 border border-emerald-400 inline-block" />
+                            <span className="w-2.5 h-2.5 rounded-sm bg-[#D9F7BE] border border-[#95DE64] inline-block" />
                             <span>Jadwal Terkonfirmasi (Penjualan / BL)</span>
                           </div>
                           <div className="flex items-center gap-1.5">
@@ -3544,22 +4219,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <span>Tanggal Diblokir Studio</span>
                           </div>
                           <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-sm bg-white border border-stone-900 inline-block" />
+                            <span className="w-2.5 h-2.5 rounded-sm bg-white border border-[#1677FF] inline-block" />
                             <span>Tanggal Dipilih</span>
                           </div>
                         </div>
                       </div>
 
                       {/* Right: Selected Date Detail & Block Form */}
-                      <div className="lg:col-span-4 space-y-5">
+                      <div className="lg:col-span-4 space-y-4">
                         {/* Selected Date Inspector */}
-                        <div className="bg-white p-5 rounded-xl border border-stone-200/90 shadow-xs space-y-4">
-                          <div className="flex items-start justify-between gap-2 pb-3 border-b border-stone-100">
+                        <div className="bg-white p-4 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3">
+                          <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#F0F0F0]">
                             <div>
-                              <span className="text-[11px] uppercase tracking-wider font-bold text-stone-600 block">
+                              <span className="text-[11px] uppercase tracking-wider font-bold text-slate-600 block">
                                 Detail Tanggal Dipilih
                               </span>
-                              <h4 className="font-serif text-lg font-normal text-stone-900 mt-0.5">
+                              <h4 className="font-sans text-lg font-semibold tracking-tight text-[#262626] mt-0.5">
                                 {formatIndonesianDate(selectedCalendarDate)}
                               </h4>
                             </div>
@@ -3568,7 +4243,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setBlockDate(selectedCalendarDate)}
-                                className="px-2.5 py-1 text-[11px] font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-md transition-colors whitespace-nowrap"
+                                className="px-2.5 py-1 text-[11px] font-medium text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] rounded-md transition-colors whitespace-nowrap"
                               >
                                 Blokir Tanggal
                               </button>
@@ -3576,19 +4251,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
 
                           {selectedDayBlock && (
-                            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs flex items-start justify-between gap-2">
+                            <div className="p-3 bg-[#FFF1F0] border border-[#FFA39E] rounded-lg text-xs flex items-start justify-between gap-2">
                               <div>
-                                <span className="font-semibold text-rose-900 block">
+                                <span className="font-semibold text-[#A8071A] block">
                                   Tanggal Diblokir
                                 </span>
-                                <span className="text-rose-700 text-[11px]">
+                                <span className="text-[#CF1322] text-[11px]">
                                   {selectedDayBlock.reason}
                                 </span>
                               </div>
                               <button
                                 type="button"
                                 onClick={() => onRemoveScheduleBlock(selectedDayBlock.date)}
-                                className="text-[11px] font-medium text-rose-800 underline hover:no-underline shrink-0"
+                                className="text-[11px] font-medium text-[#CF1322] underline hover:no-underline shrink-0"
                               >
                                 Buka Blokir
                               </button>
@@ -3597,45 +4272,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                           {selectedDayBookings.length > 0 ? (
                             <div className="space-y-3">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 block">
+                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#8C8C8C] block">
                                 Jadwal Terkonfirmasi ({selectedDayBookings.length})
                               </span>
 
                               {selectedDayBookings.map((b) => (
                                 <div
                                   key={b.id}
-                                  className="p-3.5 rounded-xl border border-stone-200 bg-stone-50/70 space-y-2 text-xs"
+                                  className="p-3.5 rounded-xl border border-[#E6EBF1] bg-[#FAFAFA] space-y-2 text-xs"
                                 >
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="font-mono font-semibold text-stone-900">
+                                    <span className="font-mono font-semibold text-[#262626]">
                                       {b.blCode || b.bookingCode}
                                     </span>
-                                    <span className="text-[11px] font-medium text-emerald-800">
+                                    <span className="text-[11px] font-medium text-[#389E0D]">
                                       {b.inCode ? `Invoice ${b.inCode}` : 'Terkonfirmasi'}
                                     </span>
                                   </div>
 
                                   <div>
-                                    <p className="font-semibold text-stone-900">{b.clientName}</p>
-                                    <p className="text-[11px] text-stone-600">{b.serviceName}</p>
+                                    <p className="font-semibold text-[#262626]">{b.clientName}</p>
+                                    <p className="text-[11px] text-slate-600">{b.serviceName}</p>
                                   </div>
 
-                                  <div className="text-[11px] text-stone-500 space-y-0.5">
+                                  <div className="text-[11px] text-[#8C8C8C] space-y-0.5">
                                     <div className="flex items-center gap-1.5">
-                                      <Clock className="w-3 h-3 text-stone-400 shrink-0" />
+                                      <Clock className="w-3 h-3 text-[#8C8C8C] shrink-0" />
                                       <span>Mulai Rias {b.eventTime} WIB</span>
                                     </div>
                                     <div className="flex items-start gap-1.5">
-                                      <MapPin className="w-3 h-3 text-stone-400 shrink-0 mt-0.5" />
+                                      <MapPin className="w-3 h-3 text-[#8C8C8C] shrink-0 mt-0.5" />
                                       <span className="leading-snug">{b.eventLocation}</span>
                                     </div>
                                   </div>
 
-                                  <div className="pt-2 border-t border-stone-200/70 flex flex-wrap items-center gap-1.5">
+                                  <div className="pt-2 border-t border-[#E6EBF1] flex flex-wrap items-center gap-1.5">
                                     <button
                                       type="button"
                                       onClick={() => setSelectedBookingListDetail(b)}
-                                      className="px-2.5 py-1 bg-white hover:bg-stone-100 border border-stone-200 rounded-md text-[11px] font-medium text-stone-800 inline-flex items-center gap-1"
+                                      className="px-2.5 py-1 bg-white hover:bg-[#F5F5F5] border border-[#E6EBF1] rounded-md text-[11px] font-medium text-slate-800 inline-flex items-center gap-1"
                                     >
                                       <Eye className="w-3 h-3" />
                                       <span>Detail BL</span>
@@ -3643,7 +4318,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => setSelectedRundownBooking(b)}
-                                      className="px-2.5 py-1 bg-white hover:bg-stone-100 border border-stone-200 rounded-md text-[11px] font-medium text-stone-800 inline-flex items-center gap-1"
+                                      className="px-2.5 py-1 bg-white hover:bg-[#F5F5F5] border border-[#E6EBF1] rounded-md text-[11px] font-medium text-slate-800 inline-flex items-center gap-1"
                                     >
                                       <Clock className="w-3 h-3" />
                                       <span>Rundown</span>
@@ -3652,7 +4327,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => setSelectedInvoiceBooking(b)}
-                                        className="px-2.5 py-1 bg-stone-900 hover:bg-stone-800 text-white rounded-md text-[11px] font-medium inline-flex items-center gap-1"
+                                        className="px-2.5 py-1 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-md text-[11px] font-medium inline-flex items-center gap-1"
                                       >
                                         <Printer className="w-3 h-3" />
                                         <span>Faktur</span>
@@ -3664,7 +4339,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </div>
                           ) : (
                             !selectedDayBlock && (
-                              <div className="py-5 px-3 text-center rounded-xl bg-stone-50 border border-dashed border-stone-200 text-xs text-stone-500">
+                              <div className="py-5 px-3 text-center rounded-xl bg-[#FAFAFA] border border-dashed border-[#E6EBF1] text-xs text-[#8C8C8C]">
                                 Tidak ada jadwal terkonfirmasi pada tanggal ini. Slot masih tersedia.
                               </div>
                             )
@@ -3672,19 +4347,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
 
                         {/* Add Block Form */}
-                        <div className="bg-white p-5 rounded-xl border border-stone-200 shadow-xs space-y-4">
+                        <div className="bg-white p-4 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3">
                           <div>
-                            <h3 className="font-serif text-lg font-normal text-stone-900">
+                            <h3 className="font-sans text-sm font-semibold tracking-tight text-[#262626]">
                               Blokir Tanggal / Hari Libur Studio
                             </h3>
-                            <p className="text-xs text-stone-600 leading-relaxed mt-0.5">
+                            <p className="text-[11px] text-[#8C8C8C] leading-relaxed mt-0.5">
                               Tanggal yang diblokir tidak akan bisa dipilih oleh klien saat pemesanan.
                             </p>
                           </div>
 
                           <form onSubmit={handleAddBlock} className="space-y-3 text-xs">
                             <div>
-                              <label className="block font-semibold text-stone-700 mb-1">
+                              <label className="block font-semibold text-[#595959] mb-1">
                                 Pilih Tanggal *
                               </label>
                               <input
@@ -3693,12 +4368,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 min={todayKey}
                                 value={blockDate}
                                 onChange={(e) => setBlockDate(e.target.value)}
-                                className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 focus:outline-none"
+                                className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] focus:outline-none"
                               />
                             </div>
 
                             <div>
-                              <label className="block font-semibold text-stone-700 mb-1">
+                              <label className="block font-semibold text-[#595959] mb-1">
                                 Alasan Blokir / Keterangan *
                               </label>
                               <input
@@ -3707,13 +4382,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 placeholder="Contoh: Full Booked Luar Kota / Libur Studio"
                                 value={blockReason}
                                 onChange={(e) => setBlockReason(e.target.value)}
-                                className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 focus:outline-none"
+                                className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] focus:outline-none"
                               />
                             </div>
 
                             <button
                               type="submit"
-                              className="w-full py-2 bg-stone-900 text-white rounded-lg hover:bg-stone-800 font-medium transition-colors"
+                              className="w-full py-2 bg-[#1677FF] text-white rounded-lg hover:bg-[#0958D9] font-medium transition-colors"
                             >
                               Simpan Blokir Tanggal
                             </button>
@@ -3723,23 +4398,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
 
                     {/* Bottom Section: Confirmed Schedules List + Active Block List */}
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                       {/* Confirmed Schedules Table */}
-                      <div className="lg:col-span-8 bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
-                        <div className="p-4 border-b border-stone-200 flex items-center justify-between gap-3">
+                      <div className="lg:col-span-8 bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
+                        <div className="p-4 border-b border-[#E6EBF1] flex items-center justify-between gap-3">
                           <div>
-                            <h4 className="text-xs font-semibold text-stone-800 uppercase tracking-wider">
+                            <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
                               Daftar Jadwal Terkonfirmasi dari Penjualan ({confirmedSchedules.length})
                             </h4>
-                            <p className="text-[11px] text-stone-500 mt-0.5">
+                            <p className="text-[11px] text-[#8C8C8C] mt-0.5">
                               Klik tanggal acara untuk menyorot jadwal langsung di kalender atas.
                             </p>
                           </div>
                         </div>
 
                         <div className="overflow-x-auto">
-                          <table className="w-full text-left text-[13px] text-stone-800">
-                            <thead className="bg-stone-100/90 border-b border-stone-200 text-stone-700 font-bold uppercase tracking-wider text-[11px]">
+                          <table className="w-full text-left text-[13px] text-[#262626]">
+                            <thead className="bg-[#FAFAFA] border-b border-[#F0F0F0] text-[#8C8C8C] font-semibold uppercase tracking-wider text-[11px]">
                               <tr>
                                 <th className="p-3.5 w-10">No</th>
                                 <th className="p-3.5">Tanggal &amp; Jam</th>
@@ -3749,15 +4424,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <th className="p-3.5 text-right">Aksi</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-stone-200/80">
+                            <tbody className="divide-y divide-[#F0F0F0]">
                               {confirmedSchedules.map((b, idx) => (
                                 <tr
                                   key={b.id}
-                                  className={`hover:bg-stone-50/70 transition-colors ${
-                                    selectedCalendarDate === b.eventDate ? 'bg-stone-50' : ''
+                                  className={`hover:bg-[#FAFAFA] transition-colors ${
+                                    selectedCalendarDate === b.eventDate ? 'bg-[#FAFAFA]' : ''
                                   }`}
                                 >
-                                  <td className="p-3.5 tabular-nums text-stone-500">{idx + 1}</td>
+                                  <td className="p-3.5 tabular-nums text-[#8C8C8C]">{idx + 1}</td>
                                   <td className="p-3.5 tabular-nums">
                                     <button
                                       type="button"
@@ -3770,32 +4445,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       }}
                                       className="text-left hover:underline"
                                     >
-                                      <span className="font-semibold text-stone-900 block">
+                                      <span className="font-semibold text-[#262626] block">
                                         {formatIndonesianDate(b.eventDate)}
                                       </span>
-                                      <span className="text-[11px] text-stone-500">
+                                      <span className="text-[11px] text-[#8C8C8C]">
                                         {b.eventTime} WIB
                                       </span>
                                     </button>
                                   </td>
                                   <td className="p-3.5 font-mono tabular-nums">
-                                    <span className="font-semibold text-stone-900 block">
+                                    <span className="font-semibold text-[#262626] block">
                                       {b.blCode || b.bookingCode}
                                     </span>
-                                    <span className="text-[11px] text-stone-500">
+                                    <span className="text-[11px] text-[#8C8C8C]">
                                       {b.clientCode || '-'}
                                     </span>
                                   </td>
                                   <td className="p-3.5">
-                                    <span className="font-semibold text-stone-900 block">
+                                    <span className="font-semibold text-[#262626] block">
                                       {b.clientName}
                                     </span>
-                                    <span className="text-[11px] text-stone-500 block">
+                                    <span className="text-[11px] text-[#8C8C8C] block">
                                       {b.serviceName}
                                     </span>
                                   </td>
                                   <td className="p-3.5">
-                                    <span className="text-xs font-medium text-emerald-800 block">
+                                    <span className="text-xs font-medium text-[#389E0D] block">
                                       {b.status === 'completed'
                                         ? 'Acara Selesai'
                                         : b.inCode
@@ -3807,7 +4482,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => setSelectedBookingListDetail(b)}
-                                      className="p-2 text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg transition-colors inline-flex items-center gap-1"
+                                      className="p-2 text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] border border-[#E6EBF1] rounded-lg transition-colors inline-flex items-center gap-1"
                                       title="Lihat Detail Jadwal"
                                     >
                                       <Eye className="w-3.5 h-3.5" />
@@ -3818,7 +4493,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               ))}
                               {confirmedSchedules.length === 0 && (
                                 <tr>
-                                  <td colSpan={6} className="p-8 text-center text-stone-500">
+                                  <td colSpan={6} className="p-8 text-center text-[#8C8C8C]">
                                     Belum ada jadwal terkonfirmasi dari menu Penjualan.
                                   </td>
                                 </tr>
@@ -3829,27 +4504,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
 
                       {/* Active Block List */}
-                      <div className="lg:col-span-4 bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
-                        <div className="p-4 border-b border-stone-200">
-                          <h4 className="text-xs font-semibold text-stone-800 uppercase tracking-wider">
+                      <div className="lg:col-span-4 bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
+                        <div className="p-4 border-b border-[#E6EBF1]">
+                          <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
                             Daftar Tanggal Diblokir ({schedule.length})
                           </h4>
                         </div>
 
-                        <div className="divide-y divide-stone-100 text-xs">
+                        <div className="divide-y divide-[#F0F0F0] text-xs">
                           {schedule.map((blk) => (
                             <div key={blk.date} className="p-4 flex items-center justify-between gap-2">
                               <div>
-                                <span className="font-semibold text-stone-900">
+                                <span className="font-semibold text-[#262626]">
                                   {formatIndonesianDate(blk.date)}
                                 </span>
-                                <span className="block text-stone-500 text-[11px] mt-0.5">
+                                <span className="block text-[#8C8C8C] text-[11px] mt-0.5">
                                   {blk.reason}
                                 </span>
                               </div>
                               <button
                                 onClick={() => onRemoveScheduleBlock(blk.date)}
-                                className="p-1.5 text-stone-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors shrink-0"
+                                className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] rounded-lg hover:bg-[#FFF1F0] transition-colors shrink-0"
                                 title="Buka blokir tanggal ini"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -3858,7 +4533,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           ))}
 
                           {schedule.length === 0 && (
-                            <div className="p-8 text-center text-xs text-stone-500">
+                            <div className="p-8 text-center text-xs text-[#8C8C8C]">
                               Tidak ada tanggal yang diblokir saat ini.
                             </div>
                           )}
@@ -3870,198 +4545,234 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               })()}
 
               {/* TAB 4: PACKAGES (DAFTAR HARGA, KATEGORI, JENIS ACARA) */}
-              {effectiveTab === 'packages' && (
+              {effectiveTab === 'packages' && (() => {
+                const pkgSearchQ = packageSearch.trim().toLowerCase();
+                const filteredPkgs = packages.filter((pkg) => {
+                  const divId = pkg.serviceDivision || getPackageDivision(pkg);
+                  const matchDiv =
+                    packageDivisionFilter === 'all' || divId === packageDivisionFilter;
+                  const matchEvent =
+                    packageEventFilter === 'all' || pkg.category === packageEventFilter;
+                  const matchSearch =
+                    !pkgSearchQ ||
+                    pkg.name.toLowerCase().includes(pkgSearchQ) ||
+                    pkg.description.toLowerCase().includes(pkgSearchQ) ||
+                    pkg.inclusions.some((inc) => inc.toLowerCase().includes(pkgSearchQ));
+                  return matchDiv && matchEvent && matchSearch;
+                });
+                const hasPkgFilters = Boolean(
+                  packageSearch.trim() || packageDivisionFilter !== 'all' || packageEventFilter !== 'all'
+                );
+
+                return (
                 <div className="space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-2">
-                      <p className="text-xs text-stone-600">
-                        Kelola paket Make up &amp; Dekorasi, harga, durasi pengerjaan, dan checklist fasilitas yang tampil di website publik.
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-lg text-xs">
-                          <button
-                            type="button"
-                            onClick={() => setPackageDivisionFilter('all')}
-                            className={`px-3 py-1 rounded-md font-medium transition-colors ${
-                              packageDivisionFilter === 'all'
-                                ? 'bg-stone-900 text-white'
-                                : 'text-stone-600 hover:text-stone-900'
-                            }`}
+                  <AdminFilterToolbar
+                    searchValue={packageSearch}
+                    onSearchChange={setPackageSearch}
+                    searchPlaceholder="Cari nama paket, deskripsi, atau fasilitas..."
+                    filters={
+                      <>
+                        {serviceCategories.some((cat) => cat.isActive) && (
+                          <select
+                            value={packageDivisionFilter}
+                            onChange={(e) => setPackageDivisionFilter(e.target.value)}
+                            className={ADMIN_SELECT_CLS}
+                            aria-label="Filter Kategori Paket"
                           >
-                            Semua Paket
-                          </button>
-                          {serviceCategories
-                            .filter((cat) => cat.isActive)
-                            .map((cat) => (
-                              <button
-                                key={cat.id}
-                                type="button"
-                                onClick={() => setPackageDivisionFilter(cat.id)}
-                                className={`px-3 py-1 rounded-md font-medium transition-colors ${
-                                  packageDivisionFilter === cat.id
-                                    ? 'bg-stone-900 text-white'
-                                    : 'text-stone-600 hover:text-stone-900'
-                                }`}
-                              >
-                                {cat.name.split(' ')[0]}
-                              </button>
-                            ))}
-                        </div>
-
-                        <select
-                          value={packageEventFilter}
-                          onChange={(e) => setPackageEventFilter(e.target.value)}
-                          className="px-3 py-1.5 border border-stone-200 rounded-lg bg-white text-xs text-stone-700 font-medium focus:outline-none"
-                          aria-label="Filter Jenis Acara"
-                        >
-                          <option value="all">Semua Jenis Acara</option>
-                          {eventTypes
-                            .filter((ev) => ev.isActive)
-                            .map((ev) => (
-                              <option key={ev.id} value={ev.id}>
-                                {ev.name}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => {
-                        setEditingPkg(null);
-                        setPkgName('');
-                        setPkgCategory(
-                          packageEventFilter !== 'all'
-                            ? packageEventFilter
-                            : eventTypes[0]?.id || 'wedding'
-                        );
-                        setPkgDivision(
-                          packageDivisionFilter !== 'all'
-                            ? packageDivisionFilter
-                            : serviceCategories[0]?.id || 'makeup'
-                        );
-                        setPkgPrice(3500000);
-                        setPkgDuration(3);
-                        setPkgDescription('');
-                        setPkgInclusions(['']);
-                        setPkgImage('');
-                        setPackageModalOpen(true);
-                      }}
-                      className="px-3.5 py-2 text-xs font-medium bg-stone-900 text-white rounded-lg hover:bg-stone-800 transition-colors flex items-center gap-1.5 self-start sm:self-auto shrink-0"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Tambah Paket Baru</span>
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {packages
-                      .filter((pkg) => {
-                        const divId = pkg.serviceDivision || getPackageDivision(pkg);
-                        const matchDiv =
-                          packageDivisionFilter === 'all' || divId === packageDivisionFilter;
-                        const matchEvent =
-                          packageEventFilter === 'all' || pkg.category === packageEventFilter;
-                        return matchDiv && matchEvent;
-                      })
-                      .map((pkg) => {
-                        const divId = pkg.serviceDivision || getPackageDivision(pkg);
-                        const divLabel =
-                          serviceCategories.find((c) => c.id === divId)?.name.split(' ')[0] ||
-                          (divId === 'decor' ? 'Decor' : 'Makeup');
-                        const eventLabel =
-                          eventTypes.find((ev) => ev.id === pkg.category)?.name || pkg.category;
-                        return (
-                          <div
-                            key={pkg.id}
-                            className="bg-white rounded-xl border border-stone-200/90 shadow-xs flex flex-col justify-between overflow-hidden"
+                            <option value="all">Semua Kategori</option>
+                            {serviceCategories
+                              .filter((cat) => cat.isActive)
+                              .map((cat) => (
+                                <option key={cat.id} value={cat.id}>
+                                  {cat.name}
+                                </option>
+                              ))}
+                          </select>
+                        )}
+                        {eventTypes.some((ev) => ev.isActive) && (
+                          <select
+                            value={packageEventFilter}
+                            onChange={(e) => setPackageEventFilter(e.target.value)}
+                            className={ADMIN_SELECT_CLS}
+                            aria-label="Filter Jenis Acara"
                           >
-                            <div>
-                              {pkg.image ? (
-                                <div className="aspect-16/9 bg-stone-100 relative overflow-hidden border-b border-stone-100">
-                                  <img
-                                    src={pkg.image}
-                                    alt={pkg.name}
-                                    className="w-full h-full object-cover"
-                                  />
-                                </div>
-                              ) : (
-                                <div className="aspect-16/9 bg-stone-50 border-b border-stone-100 flex flex-col items-center justify-center gap-1 text-stone-400">
-                                  <ImageIcon className="w-6 h-6 text-stone-300" />
-                                  <span className="text-[11px]">Belum ada foto paket</span>
-                                </div>
-                              )}
+                            <option value="all">Semua Jenis Acara</option>
+                            {eventTypes
+                              .filter((ev) => ev.isActive)
+                              .map((ev) => (
+                                <option key={ev.id} value={ev.id}>
+                                  {ev.name}
+                                </option>
+                              ))}
+                          </select>
+                        )}
+                      </>
+                    }
+                    hasActiveFilters={hasPkgFilters}
+                    onReset={() => {
+                      setPackageSearch('');
+                      setPackageDivisionFilter('all');
+                      setPackageEventFilter('all');
+                    }}
+                    actions={
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPkg(null);
+                          setPkgName('');
+                          setPkgCategory(
+                            packageEventFilter !== 'all'
+                              ? packageEventFilter
+                              : eventTypes[0]?.id || 'wedding'
+                          );
+                          setPkgDivision(
+                            packageDivisionFilter !== 'all'
+                              ? packageDivisionFilter
+                              : serviceCategories[0]?.id || 'makeup'
+                          );
+                          setPkgPrice(3500000);
+                          setPkgDuration(3);
+                          setPkgDescription('');
+                          setPkgInclusions(['']);
+                          setPkgImage('');
+                          setPackageModalOpen(true);
+                        }}
+                        className="h-9 px-4 text-xs font-medium bg-[#1677FF] text-white rounded-lg hover:bg-[#0958D9] transition-colors inline-flex items-center gap-1.5 shadow-xs"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Tambah Paket Baru</span>
+                      </button>
+                    }
+                    actionsRight={
+                      <span className="tabular-nums">
+                        <strong className="text-[#262626]">{filteredPkgs.length}</strong> paket
+                      </span>
+                    }
+                  />
 
-                              <div className="p-5 pb-0">
-                                <div className="flex items-center justify-between text-xs text-stone-600 mb-2">
-                                  <span className="uppercase font-bold tracking-wider text-[11px]">
-                                    {divLabel} · {eventLabel}
-                                  </span>
-                                  <span className="font-serif font-bold text-base text-stone-900 tabular-nums">
-                                    {formatRupiah(pkg.price)}
-                                  </span>
-                                </div>
-                                <h4 className="font-serif text-lg font-normal text-stone-900">{pkg.name}</h4>
-                                <p className="text-xs text-stone-600 mt-1 line-clamp-2">{pkg.description}</p>
-                                <p className="text-xs text-stone-600 mt-2">
-                                  Durasi: {pkg.durationHours} Jam · {pkg.inclusions.length} Fasilitas / Layanan
-                                </p>
-                                {pkg.inclusions.length > 0 && (
-                                  <ul className="mt-3 pt-3 border-t border-stone-100 space-y-1.5">
-                                    {pkg.inclusions.slice(0, 4).map((inc, idx) => (
-                                      <li
-                                        key={idx}
-                                        className="text-[11px] text-stone-600 flex items-start gap-1.5"
-                                      >
-                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                                        <span className="leading-snug">{inc}</span>
-                                      </li>
-                                    ))}
-                                    {pkg.inclusions.length > 4 && (
-                                      <li className="text-[10px] text-stone-400 font-medium pl-5">
-                                        +{pkg.inclusions.length - 4} fasilitas lainnya
-                                      </li>
+                                    <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-[13px] text-slate-800">
+                        <thead className="bg-[#FAFAFA] border-b border-[#E6EBF1] text-[#595959] font-bold uppercase tracking-wider text-[11px]">
+                          <tr>
+                            <th className="p-3.5">Nama Paket</th>
+                            <th className="p-3.5">Kategori & Jenis Acara</th>
+                            <th className="p-3.5">Harga & DP</th>
+                            <th className="p-3.5">Durasi</th>
+                            <th className="p-3.5">Fasilitas Utama</th>
+                            <th className="p-3.5 text-right">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F0F0F0]">
+                          {filteredPkgs.map((pkg) => {
+                            const divLabel = getPackageDivisionLabel(pkg, serviceCategories);
+                            const eventLabel =
+                              eventTypes.find((ev) => ev.id === pkg.category)?.name || pkg.category;
+                            return (
+                              <tr key={pkg.id} className="hover:bg-[#FAFAFA] transition-colors">
+                                <td className="p-3.5">
+                                  <div className="flex items-center gap-3">
+                                    {pkg.image ? (
+                                      <div className="w-10 h-10 rounded-lg bg-[#F5F5F5] overflow-hidden shrink-0 border border-[#E6EBF1]">
+                                        <img src={pkg.image} alt={pkg.name} className="w-full h-full object-cover" />
+                                      </div>
+                                    ) : (
+                                      <div className="w-10 h-10 rounded-lg bg-[#FAFAFA] border border-[#E6EBF1] flex items-center justify-center text-[#8C8C8C] shrink-0">
+                                        <ImageIcon className="w-4 h-4 text-[#BFBFBF]" />
+                                      </div>
                                     )}
-                                  </ul>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="m-5 mt-4 pt-3 border-t border-stone-100 flex items-center justify-end gap-2 text-xs">
-                              <button
-                                onClick={() => {
-                                  setEditingPkg(pkg);
-                                  setPkgName(pkg.name);
-                                  setPkgCategory(pkg.category);
-                                  setPkgDivision(pkg.serviceDivision || getPackageDivision(pkg));
-                                  setPkgPrice(pkg.price);
-                                  setPkgDuration(pkg.durationHours);
-                                  setPkgDescription(pkg.description);
-                                  setPkgInclusions(pkg.inclusions.length > 0 ? [...pkg.inclusions] : ['']);
-                                  setPkgImage(pkg.image || '');
-                                  setPackageModalOpen(true);
-                                }}
-                                className="p-1.5 text-stone-600 hover:text-stone-900 hover:bg-stone-100 rounded-md"
-                                title="Edit Paket & Fasilitas"
-                              >
-                                <Edit className="w-4 h-4" />
-                              </button>
-                              <button
-                                onClick={() => {
-                                  if (confirm(`Hapus paket "${pkg.name}"?`)) {
-                                    onDeletePackage(pkg.id);
-                                  }
-                                }}
-                                className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-md"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                                    <div>
+                                      <div className="font-semibold text-[#262626] flex items-center gap-2">
+                                        <span>{pkg.name}</span>
+                                        {pkg.isPopular && (
+                                          <span className="px-1.5 py-0.5 bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF] text-[9px] tracking-wider uppercase font-semibold rounded">
+                                            Terfavorit
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="text-[11px] text-slate-600 line-clamp-1 mt-0.5">{pkg.description}</p>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="p-3.5 text-slate-600">
+                                  <div className="font-medium text-[#262626]">{divLabel || 'Layanan'}</div>
+                                  <div className="text-[11px] text-[#8C8C8C]">{eventLabel}</div>
+                                </td>
+                                <td className="p-3.5">
+                                  <div className="financial-amount font-bold text-[#262626] tabular-nums">{formatRupiah(pkg.price)}</div>
+                                  <div className="text-[11px] text-[#8C8C8C] tabular-nums">DP Min: {formatRupiah(pkg.downPaymentMin)}</div>
+                                </td>
+                                <td className="p-3.5 text-slate-600 tabular-nums">
+                                  {pkg.durationHours} Jam
+                                </td>
+                                <td className="p-3.5 text-slate-600 max-w-xs">
+                                  {pkg.inclusions.length > 0 ? (
+                                    <span className="text-[11px] line-clamp-1">{pkg.inclusions.join(', ')}</span>
+                                  ) : (
+                                    <span className="text-[#8C8C8C]">-</span>
+                                  )}
+                                </td>
+                                <td className="p-3.5 text-right">
+                                  <div className="inline-flex items-center gap-1 justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingPkg(pkg);
+                                        setPkgName(pkg.name);
+                                        setPkgCategory(pkg.category);
+                                        setPkgDivision(pkg.serviceDivision || getPackageDivision(pkg));
+                                        setPkgPrice(pkg.price);
+                                        setPkgDuration(pkg.durationHours);
+                                        setPkgDescription(pkg.description);
+                                        setPkgInclusions(pkg.inclusions.length > 0 ? [...pkg.inclusions] : ['']);
+                                        setPkgImage(pkg.image || '');
+                                        setPkgUploadError('');
+                                        setPackageModalOpen(true);
+                                      }}
+                                      className="p-1.5 text-slate-600 hover:text-[#1677FF] hover:bg-[#F5F5F5] rounded-md transition-colors"
+                                      title="Ubah Paket"
+                                    >
+                                      <Edit className="w-4 h-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (confirm(`Hapus paket "${pkg.name}"?`)) {
+                                          if (pkg.image) {
+                                            void deleteR2MediaAsset(pkg.image, {
+                                              authToken,
+                                              r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
+                                            });
+                                          }
+                                          onDeletePackage(pkg.id);
+                                        }
+                                      }}
+                                      className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0] rounded-md transition-colors"
+                                      title="Hapus Paket"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          {filteredPkgs.length === 0 && (
+                            <tr>
+                              <td colSpan={6} className="p-8 text-center text-[#8C8C8C]">
+                                {hasPkgFilters
+                                  ? 'Tidak ada paket layanan yang cocok dengan filter atau pencarian Anda.'
+                                  : 'Belum ada data paket layanan.'}
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* TAB 4B: KATEGORI PAKET */}
               {effectiveTab === 'package-categories' && (
@@ -4124,49 +4835,123 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               )}
 
               {/* TAB 5: PORTFOLIO */}
-              {effectiveTab === 'portfolio' && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs text-stone-600">
-                      Dokumentasikan hasil riasan pengantin dan wisuda dengan rincian look dan produk yang digunakan.
-                    </p>
-                    <button
-                      onClick={() => setPortfolioModalOpen(true)}
-                      className="px-3.5 py-2 text-xs font-medium bg-stone-900 text-white rounded-lg hover:bg-stone-800 transition-colors flex items-center gap-1.5"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Tambah Portofolio</span>
-                    </button>
-                  </div>
+              {effectiveTab === 'portfolio' && (() => {
+                const portQ = portfolioSearch.trim().toLowerCase();
+                const filteredPortfolio = portfolio.filter((item) => {
+                  if (portfolioEventFilter !== 'all' && item.category !== portfolioEventFilter) {
+                    return false;
+                  }
+                  if (!matchesDateRange(item.date, tableDateFrom, tableDateTo)) {
+                    return false;
+                  }
+                  if (portQ) {
+                    const matchTitle = item.title.toLowerCase().includes(portQ);
+                    const matchClient = item.clientName.toLowerCase().includes(portQ);
+                    if (!matchTitle && !matchClient) return false;
+                  }
+                  return true;
+                });
+                const hasPortFilters = Boolean(
+                  tableDateFrom || tableDateTo || portfolioSearch.trim() || portfolioEventFilter !== 'all'
+                );
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    {portfolio.map((item) => (
+                return (
+                <div className="space-y-4">
+                  <AdminFilterToolbar
+                    showDateRange
+                    dateLabel="Rentang Tanggal"
+                    dateFrom={tableDateFrom}
+                    dateTo={tableDateTo}
+                    onDateFromChange={setTableDateFrom}
+                    onDateToChange={setTableDateTo}
+                    searchValue={portfolioSearch}
+                    onSearchChange={setPortfolioSearch}
+                    searchPlaceholder="Cari judul portofolio atau nama klien..."
+                    filters={
+                      eventTypes.some((ev) => ev.isActive) ? (
+                        <select
+                          value={portfolioEventFilter}
+                          onChange={(e) => setPortfolioEventFilter(e.target.value)}
+                          className={ADMIN_SELECT_CLS}
+                          aria-label="Filter Jenis Acara Portofolio"
+                        >
+                          <option value="all">Semua Jenis Acara</option>
+                          {eventTypes
+                            .filter((ev) => ev.isActive)
+                            .map((ev) => (
+                              <option key={ev.id} value={ev.id}>
+                                {ev.name}
+                              </option>
+                            ))}
+                        </select>
+                      ) : undefined
+                    }
+                    hasActiveFilters={hasPortFilters}
+                    onReset={() => {
+                      setTableDateFrom('');
+                      setTableDateTo('');
+                      setPortfolioSearch('');
+                      setPortfolioEventFilter('all');
+                    }}
+                    actions={
+                      <button
+                        type="button"
+                        onClick={() => setPortfolioModalOpen(true)}
+                        className="h-9 px-4 text-xs font-medium bg-[#1677FF] text-white rounded-lg hover:bg-[#0958D9] transition-colors inline-flex items-center gap-1.5 shadow-xs"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Tambah Portofolio</span>
+                      </button>
+                    }
+                    actionsRight={
+                      <span className="tabular-nums">
+                        <strong className="text-[#262626]">{filteredPortfolio.length}</strong> karya
+                      </span>
+                    }
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
+                    {filteredPortfolio.map((item) => (
                       <div
                         key={item.id}
-                        className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-xs flex flex-col justify-between"
+                        className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:border-[#91CAFF] transition-colors flex flex-col justify-between"
                       >
-                        <div className="aspect-4/3 bg-stone-100 relative">
+                        <div className="h-36 bg-[#F5F5F5] relative border-b border-[#F0F0F0]">
                           <img
                             src={item.image}
                             alt={item.title}
                             className="w-full h-full object-cover"
                           />
                         </div>
-                        <div className="p-3.5 flex-1 flex flex-col justify-between">
+                        <div className="p-3 flex-1 flex flex-col justify-between">
                           <div>
-                            <span className="text-[11px] uppercase font-bold text-stone-600">
+                            <span className="text-[10px] uppercase font-semibold tracking-wider text-[#8C8C8C]">
                               {eventTypes.find((ev) => ev.id === item.category)?.name || item.category}
                             </span>
-                            <h4 className="font-serif text-base font-normal text-stone-900 leading-snug">
+                            <h4 className="font-sans text-sm font-semibold tracking-tight text-[#262626] leading-snug line-clamp-1 mt-0.5">
                               {item.title}
                             </h4>
-                            <p className="text-xs text-stone-600 mt-0.5">{item.clientName}</p>
+                            <p className="text-[11px] text-slate-600 mt-0.5 truncate">{item.clientName}</p>
                           </div>
-                          <div className="mt-3 pt-2 border-t border-stone-100 flex items-center justify-between">
-                            <span className="text-[10px] text-stone-400">{item.date}</span>
+                          <div className="mt-2.5 pt-2 border-t border-[#F0F0F0] flex items-center justify-between">
+                            <span className="text-[10px] text-[#8C8C8C]">{item.date}</span>
                             <button
-                              onClick={() => onDeletePortfolio(item.id)}
-                              className="text-stone-400 hover:text-rose-600 p-1"
+                              onClick={() => {
+                                if (item.image) {
+                                  void deleteR2MediaAsset(item.image, {
+                                    authToken,
+                                    r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
+                                  });
+                                }
+                                if (item.beforeImage) {
+                                  void deleteR2MediaAsset(item.beforeImage, {
+                                    authToken,
+                                    r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
+                                  });
+                                }
+                                onDeletePortfolio(item.id);
+                              }}
+                              className="text-[#8C8C8C] hover:text-[#CF1322] p-1"
                               title="Hapus portofolio"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -4177,32 +4962,91 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ))}
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* TAB 6: REVIEWS */}
-              {effectiveTab === 'reviews' && (
+              {effectiveTab === 'reviews' && (() => {
+                const revQ = reviewSearch.trim().toLowerCase();
+                const filteredReviews = reviews.filter((rev) => {
+                  if (reviewStatusFilter === 'published' && !rev.isPublished) return false;
+                  if (reviewStatusFilter === 'hidden' && rev.isPublished) return false;
+                  if (reviewRatingFilter !== 'all' && String(rev.rating) !== reviewRatingFilter) return false;
+                  if (revQ) {
+                    const matchName = rev.clientName.toLowerCase().includes(revQ);
+                    const matchComment = rev.comment.toLowerCase().includes(revQ);
+                    const matchEvent = (rev.eventType || '').toLowerCase().includes(revQ);
+                    if (!matchName && !matchComment && !matchEvent) return false;
+                  }
+                  return true;
+                });
+                const hasRevFilters = Boolean(
+                  reviewSearch.trim() || reviewStatusFilter !== 'all' || reviewRatingFilter !== 'all'
+                );
+
+                return (
                 <div className="space-y-4">
-                  <p className="text-xs text-stone-600">
-                    Kelola testimoni yang dikirimkan oleh klien. Anda dapat menyembunyikan atau memberikan balasan personal.
-                  </p>
+                  <AdminFilterToolbar
+                    searchValue={reviewSearch}
+                    onSearchChange={setReviewSearch}
+                    searchPlaceholder="Cari nama klien, isi ulasan, atau jenis acara..."
+                    filters={
+                      <>
+                        <select
+                          value={reviewStatusFilter}
+                          onChange={(e) => setReviewStatusFilter(e.target.value as 'all' | 'published' | 'hidden')}
+                          className={ADMIN_SELECT_CLS}
+                          aria-label="Filter Status Ulasan"
+                        >
+                          <option value="all">Semua Status</option>
+                          <option value="published">Tampil di Web</option>
+                          <option value="hidden">Disembunyikan</option>
+                        </select>
+                        <select
+                          value={reviewRatingFilter}
+                          onChange={(e) => setReviewRatingFilter(e.target.value)}
+                          className={ADMIN_SELECT_CLS}
+                          aria-label="Filter Rating Ulasan"
+                        >
+                          <option value="all">Semua Rating</option>
+                          <option value="5">5 Bintang</option>
+                          <option value="4">4 Bintang</option>
+                          <option value="3">3 Bintang</option>
+                          <option value="2">2 Bintang</option>
+                          <option value="1">1 Bintang</option>
+                        </select>
+                      </>
+                    }
+                    hasActiveFilters={hasRevFilters}
+                    onReset={() => {
+                      setReviewSearch('');
+                      setReviewStatusFilter('all');
+                      setReviewRatingFilter('all');
+                    }}
+                    actionsRight={
+                      <span className="tabular-nums">
+                        <strong className="text-[#262626]">{filteredReviews.length}</strong> ulasan
+                      </span>
+                    }
+                  />
 
                   <div className="space-y-3">
-                    {reviews.map((rev) => (
+                    {filteredReviews.map((rev) => (
                       <div
                         key={rev.id}
-                        className="bg-white p-4 rounded-xl border border-stone-200 shadow-xs flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+                        className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] flex flex-col sm:flex-row sm:items-start justify-between gap-3"
                       >
                         <div className="space-y-1.5 flex-1">
                           <div className="flex items-center gap-2">
-                            <span className="font-semibold text-stone-900 text-xs">{rev.clientName}</span>
-                            <span className="text-[11px] text-amber-500">{'★'.repeat(rev.rating)}</span>
-                            <span className="text-[11px] text-stone-400">({rev.eventType})</span>
+                            <span className="font-semibold text-[#262626] text-xs">{rev.clientName}</span>
+                            <span className="text-[11px] text-[#FAAD14]">{'★'.repeat(rev.rating)}</span>
+                            <span className="text-[11px] text-[#8C8C8C]">({rev.eventType})</span>
                           </div>
-                          <p className="text-xs text-stone-700 italic">"{rev.comment}"</p>
+                          <p className="text-xs text-[#595959] italic">"{rev.comment}"</p>
 
                           {rev.adminReply && (
-                            <div className="mt-2 p-2.5 bg-stone-50 rounded-lg text-xs text-stone-600">
-                              <span className="font-semibold text-stone-800 block text-[11px]">
+                            <div className="mt-2 p-2.5 bg-[#FAFAFA] rounded-lg text-xs text-slate-600">
+                              <span className="font-semibold text-slate-800 block text-[11px]">
                                 Balasan Anda:
                               </span>
                               <span>{rev.adminReply}</span>
@@ -4216,7 +5060,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 placeholder="Tulis ucapan terima kasih atau balasan hangat..."
                                 value={replyText}
                                 onChange={(e) => setReplyText(e.target.value)}
-                                className="flex-1 px-3 py-1.5 text-xs border border-stone-200 rounded-lg focus:outline-none"
+                                className="flex-1 px-3 py-1.5 text-xs border border-[#E6EBF1] rounded-lg focus:outline-none"
                               />
                               <button
                                 onClick={() => {
@@ -4224,13 +5068,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   setReplyingReviewId(null);
                                   setReplyText('');
                                 }}
-                                className="px-3 py-1.5 bg-stone-900 text-white rounded-lg text-xs font-medium"
+                                className="px-3 py-1.5 bg-[#1677FF] text-white rounded-lg text-xs font-medium"
                               >
                                 Kirim
                               </button>
                               <button
                                 onClick={() => setReplyingReviewId(null)}
-                                className="px-2 py-1.5 text-xs text-stone-500"
+                                className="px-2 py-1.5 text-xs text-[#8C8C8C]"
                               >
                                 Batal
                               </button>
@@ -4243,8 +5087,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             onClick={() => onToggleReviewPublish(rev.id)}
                             className={`px-2.5 py-1 text-xs rounded-md font-medium transition-colors ${
                               rev.isPublished
-                                ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                                : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                                ? 'bg-[#F6FFED] text-[#389E0D] hover:bg-[#D9F7BE]'
+                                : 'bg-[#F5F5F5] text-slate-600 hover:bg-[#E6EBF1]'
                             }`}
                           >
                             {rev.isPublished ? 'Tampil di Web' : 'Disembunyikan'}
@@ -4255,14 +5099,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               setReplyingReviewId(rev.id);
                               setReplyText(rev.adminReply || '');
                             }}
-                            className="px-2.5 py-1 text-xs text-stone-700 hover:bg-stone-100 rounded-md"
+                            className="px-2.5 py-1 text-xs text-[#595959] hover:bg-[#F5F5F5] rounded-md"
                           >
                             Balas
                           </button>
 
                           <button
                             onClick={() => onDeleteReview(rev.id)}
-                            className="p-1 text-stone-400 hover:text-rose-600 rounded"
+                            className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -4271,7 +5115,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ))}
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* TAB 7P: SETTING -> PROFIL & ALAMAT STUDIO */}
               {effectiveTab === 'settings-profile' && canManageSettings && (
@@ -4317,20 +5162,90 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               )}
 
+              {/* TAB: STANDALONE CHANGELOG SISTEM (Read-only for non-Super Admin) */}
+              {effectiveTab === 'settings-changelog' && (
+                <div className="space-y-3">
+                  {changelogSaveNotice && (
+                    <div
+                      className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                        changelogSaveNotice.type === 'success'
+                          ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#389E0D]'
+                          : 'bg-[#FFF1F0] border-[#FFA39E] text-[#CF1322]'
+                      }`}
+                    >
+                      <span>{changelogSaveNotice.text}</span>
+                      <button
+                        type="button"
+                        onClick={() => setChangelogSaveNotice(null)}
+                        className="text-current opacity-70 hover:opacity-100"
+                        aria-label="Tutup notifikasi"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                  <ChangelogPanel
+                    changelogs={settings.changelogs || []}
+                    onSaveChangelogs={async (updated) => {
+                      if (currentUser.role !== 'Super Admin') return;
+                      const previous = settings;
+                      const nextSettings = { ...settings, changelogs: updated };
+                      onUpdateSettings(nextSettings);
+                      setChangelogSaveNotice(null);
+                      try {
+                        const res = await fetch('/api/integrations/config', {
+                          method: 'PUT',
+                          credentials: 'same-origin',
+                          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
+                          body: JSON.stringify({ changelogs: updated }),
+                        });
+                        const json = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                          onUpdateSettings(previous);
+                          setChangelogSaveNotice({
+                            type: 'error',
+                            text: String(
+                              json?.error ||
+                                'Gagal menyimpan changelog ke server. Pastikan koneksi database aktif.'
+                            ),
+                          });
+                          return;
+                        }
+                        if (json?.config?.changelogs) {
+                          onUpdateSettings({ ...nextSettings, changelogs: json.config.changelogs });
+                        }
+                        setChangelogSaveNotice({
+                          type: 'success',
+                          text: 'Changelog berhasil disimpan ke server.',
+                        });
+                        setTimeout(() => setChangelogSaveNotice(null), 3500);
+                      } catch {
+                        onUpdateSettings(previous);
+                        setChangelogSaveNotice({
+                          type: 'error',
+                          text: 'Gagal menghubungi server saat menyimpan changelog.',
+                        });
+                      }
+                    }}
+                    canManage={currentUser.role === 'Super Admin'}
+                  />
+                </div>
+              )}
+
               {effectiveTab === 'settings' && canManageSettings && (
-                <div className="max-w-4xl space-y-8">
+                <div className="max-w-4xl space-y-4">
                   {/* Fonnte Section */}
-                  <div className="bg-white p-6 rounded-xl border border-stone-200 shadow-xs space-y-4">
+                  <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-stone-900 font-serif text-lg font-semibold">
-                        <MessageCircle className="w-5 h-5 text-emerald-600" />
+                      <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight">
+                        <MessageCircle className="w-4 h-4 text-[#389E0D]" />
                         <span>Integrasi Fonnte (Otomasi WhatsApp)</span>
                       </div>
                       <span
                         className={`text-[11px] font-medium px-2.5 py-1 rounded-md border ${
                           envDiagnostics?.hasFonnteToken
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                            ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#389E0D]'
+                            : 'bg-[#FFFBE6] border-[#FFE58F] text-[#D48806]'
                         }`}
                       >
                         {envDiagnostics?.hasFonnteToken
@@ -4338,18 +5253,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           : 'Manual WhatsApp Langsung'}
                       </span>
                     </div>
-                    <p className="text-xs text-stone-600 leading-relaxed">
+                    <p className="text-xs text-slate-600 leading-relaxed">
                       Fonnte memungkinkan pengiriman notifikasi pesanan, pembayaran, tagihan terlambat (3–30 hari), dan pengingat jadwal (H-7, H-3, H-1, Hari-H) langsung melalui server agar token tidak pernah terekspos di browser pengunjung.
                     </p>
 
-                    <div className="p-3 bg-stone-50 border border-stone-200/80 rounded-lg text-[11px] text-stone-600 space-y-1">
+                    <div className="p-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg text-[11px] text-slate-600 space-y-1">
                       <div>
-                        ENV <code className="font-mono text-stone-800">FONNTE_API_TOKEN</code>:{' '}
-                        <strong className={envDiagnostics?.hasFonnteToken ? 'text-emerald-700' : 'text-amber-700'}>
+                        ENV <code className="font-mono text-slate-800">FONNTE_API_TOKEN</code>:{' '}
+                        <strong className={envDiagnostics?.hasFonnteToken ? 'text-[#389E0D]' : 'text-[#D48806]'}>
                           {envDiagnostics?.hasFonnteToken ? 'Terdeteksi di Server' : 'Belum diset di Secrets'}
                         </strong>
                       </div>
-                      <p className="text-stone-500">
+                      <p className="text-[#8C8C8C]">
                         Demi keamanan, token API Fonnte (<a href="https://fonnte.com" target="_blank" rel="noreferrer" className="underline">fonnte.com</a>) hanya disimpan pada variabel lingkungan server (<code className="font-mono">.env</code> / panel Secrets) dan tidak pernah disimpan di browser.
                       </p>
                     </div>
@@ -4360,9 +5275,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="checkbox"
                           checked={autoSendConfirmation}
                           onChange={(e) => setAutoSendConfirmation(e.target.checked)}
-                          className="rounded border-stone-300 text-stone-900 focus:ring-stone-900"
+                          className="rounded border-[#D9D9D9] text-[#262626] focus:ring-[#1677FF]/25"
                         />
-                        <span className="text-stone-700 font-medium">
+                        <span className="text-[#595959] font-medium">
                           Kirim konfirmasi otomatis saat booking baru masuk
                         </span>
                       </label>
@@ -4371,9 +5286,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="checkbox"
                           checked={autoSendReminderH3}
                           onChange={(e) => setAutoSendReminderH3(e.target.checked)}
-                          className="rounded border-stone-300 text-stone-900 focus:ring-stone-900"
+                          className="rounded border-[#D9D9D9] text-[#262626] focus:ring-[#1677FF]/25"
                         />
-                        <span className="text-stone-700 font-medium">
+                        <span className="text-[#595959] font-medium">
                           Aktifkan template pengingat otomatis H-3 (Persiapan Kulit)
                         </span>
                       </label>
@@ -4382,9 +5297,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="checkbox"
                           checked={autoSendReminderH1}
                           onChange={(e) => setAutoSendReminderH1(e.target.checked)}
-                          className="rounded border-stone-300 text-stone-900 focus:ring-stone-900"
+                          className="rounded border-[#D9D9D9] text-[#262626] focus:ring-[#1677FF]/25"
                         />
-                        <span className="text-stone-700 font-medium">
+                        <span className="text-[#595959] font-medium">
                           Aktifkan template pengingat otomatis H-1 (Konfirmasi Jam Hadir)
                         </span>
                       </label>
@@ -4395,7 +5310,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         disabled={fonnteBusy}
                         onClick={handleSaveFonnteAutomation}
-                        className="px-4 py-2 bg-stone-900 hover:bg-stone-800 disabled:opacity-60 text-white rounded-lg font-medium transition-colors"
+                        className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-60 text-white rounded-lg font-medium transition-colors"
                       >
                         Simpan Pengaturan Fonnte
                       </button>
@@ -4403,57 +5318,57 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         disabled={fonnteBusy}
                         onClick={handleTestFonnte}
-                        className="px-4 py-2 bg-stone-100 hover:bg-stone-200 disabled:opacity-60 text-stone-800 rounded-lg font-medium transition-colors whitespace-nowrap"
+                        className="px-4 py-2 bg-[#F5F5F5] hover:bg-[#E6EBF1] disabled:opacity-60 text-slate-800 rounded-lg font-medium transition-colors whitespace-nowrap"
                       >
                         Uji Koneksi Device
                       </button>
                       <button
                         type="button"
                         onClick={() => setActiveTab('settings-templates')}
-                        className="px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg font-medium transition-colors whitespace-nowrap"
+                        className="px-4 py-2 bg-[#FFFBE6] hover:bg-[#FFF1B8] text-[#AD6800] border border-[#FFE58F] rounded-lg font-medium transition-colors whitespace-nowrap"
                       >
                         Buka Editor Template Pesan &rarr;
                       </button>
                       {fonnteSaveNotice && (
-                        <span className="text-xs text-emerald-700 font-medium">
+                        <span className="text-xs text-[#389E0D] font-medium">
                           {fonnteSaveNotice}
                         </span>
                       )}
                     </div>
 
                     {fonnteStatus && (
-                      <p className="text-[11px] text-stone-700 font-medium p-2.5 bg-stone-50 border border-stone-200 rounded-lg">
+                      <p className="text-[11px] text-[#595959] font-medium p-2.5 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg">
                         Status: {fonnteStatus}
                       </p>
                     )}
                   </div>
 
                   {/* Supabase Section */}
-                  <div className="bg-white p-6 rounded-xl border border-stone-200 shadow-xs space-y-4">
+                  <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-stone-900 font-serif text-lg font-semibold">
-                        <Database className="w-5 h-5 text-emerald-600" />
+                      <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight">
+                        <Database className="w-4 h-4 text-[#389E0D]" />
                         <span>Database Server &amp; Supabase</span>
                       </div>
-                      <span className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md">
-                        RLS Ketat &amp; Server Storage Aktif
+                      <span className="text-[11px] font-medium text-[#389E0D] bg-[#F6FFED] border border-[#B7EB8F] px-2.5 py-1 rounded-md">
+                        Direct Database PostgreSQL (Zero Local Cache)
                       </span>
                     </div>
-                    <p className="text-xs text-stone-600 leading-relaxed">
-                      Semua data otomatis tersimpan di penyimpanan server aplikasi. Hubungkan proyek <strong>Supabase</strong> Anda di bawah ini untuk cadangan cloud PostgreSQL. Script SQL sudah dilengkapi perlindungan Row Level Security (RLS) ketat sehingga data klien, booking, dan kas keuangan hanya bisa diakses melalui server menggunakan <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>.
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Seluruh aktivitas CRUD aplikasi langsung membaca dan menulis ke database PostgreSQL <strong>Supabase</strong> tanpa cache lokal atau browser. Script SQL sudah dilengkapi perlindungan Row Level Security (RLS) ketat sehingga data klien, booking, dan kas keuangan hanya bisa diakses melalui server menggunakan <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>.
                     </p>
 
                     {envDiagnostics && (
-                      <div className="p-3 bg-stone-50 border border-stone-200/80 rounded-lg flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-stone-600">
+                      <div className="p-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-600">
                         <span>
-                          ENV <code className="font-mono text-stone-800">SUPABASE_URL</code>:{' '}
-                          <strong className={envDiagnostics.hasSupabaseUrl ? 'text-emerald-700' : 'text-stone-500'}>
+                          ENV <code className="font-mono text-slate-800">SUPABASE_URL</code>:{' '}
+                          <strong className={envDiagnostics.hasSupabaseUrl ? 'text-[#389E0D]' : 'text-[#8C8C8C]'}>
                             {envDiagnostics.hasSupabaseUrl ? 'Terdeteksi' : 'Manual UI'}
                           </strong>
                         </span>
                         <span>
-                          ENV <code className="font-mono text-stone-800">SUPABASE_SERVICE_ROLE_KEY</code>:{' '}
-                          <strong className={envDiagnostics.hasSupabaseServiceRole ? 'text-emerald-700' : 'text-amber-700'}>
+                          ENV <code className="font-mono text-slate-800">SUPABASE_SERVICE_ROLE_KEY</code>:{' '}
+                          <strong className={envDiagnostics.hasSupabaseServiceRole ? 'text-[#389E0D]' : 'text-[#D48806]'}>
                             {envDiagnostics.hasSupabaseServiceRole
                               ? 'Aktif di Server'
                               : 'Wajib diset di Secrets untuk Push/Pull'}
@@ -4465,7 +5380,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="space-y-3 text-xs">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block font-semibold text-stone-700 mb-1">
+                          <label className="block font-semibold text-[#595959] mb-1">
                             Supabase Project URL
                           </label>
                           <input
@@ -4473,12 +5388,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             placeholder="https://xyzcompany.supabase.co"
                             value={supabaseUrl}
                             onChange={(e) => setSupabaseUrl(e.target.value)}
-                            className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono text-xs focus:outline-none"
+                            className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-mono text-xs focus:outline-none"
                           />
                         </div>
 
                         <div>
-                          <label className="block font-semibold text-stone-700 mb-1">
+                          <label className="block font-semibold text-[#595959] mb-1">
                             Supabase Anon Public Key
                           </label>
                           <input
@@ -4486,7 +5401,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
                             value={supabaseAnonKey}
                             onChange={(e) => setSupabaseAnonKey(e.target.value)}
-                            className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono text-xs focus:outline-none"
+                            className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-mono text-xs focus:outline-none"
                           />
                         </div>
                       </div>
@@ -4500,9 +5415,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSupabaseSyncEnabled(checked);
                             handleSaveSupabase(checked);
                           }}
-                          className="rounded border-stone-300 text-stone-900 focus:ring-stone-900"
+                          className="rounded border-[#D9D9D9] text-[#262626] focus:ring-[#1677FF]/25"
                         />
-                        <span className="text-xs font-medium text-stone-700">
+                        <span className="text-xs font-medium text-[#595959]">
                           Aktifkan sinkronisasi otomatis ke Supabase setiap ada perubahan data
                         </span>
                       </label>
@@ -4512,7 +5427,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="button"
                           disabled={supabaseBusy}
                           onClick={() => handleSaveSupabase(supabaseSyncEnabled)}
-                          className="px-4 py-2 bg-stone-900 hover:bg-stone-800 disabled:opacity-60 text-white rounded-lg font-medium transition-colors"
+                          className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-60 text-white rounded-lg font-medium transition-colors"
                         >
                           Simpan Konfigurasi
                         </button>
@@ -4520,9 +5435,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="button"
                           disabled={supabaseBusy}
                           onClick={handleTestSupabase}
-                          className="px-4 py-2 bg-stone-100 hover:bg-stone-200 disabled:opacity-60 text-stone-800 rounded-lg font-medium transition-colors"
+                          className="px-4 py-2 bg-[#F5F5F5] hover:bg-[#E6EBF1] disabled:opacity-60 text-slate-800 rounded-lg font-medium transition-colors"
                         >
-                          Uji Koneksi &amp; Cek 8 Tabel
+                          Uji Koneksi &amp; Cek Tabel Supabase
                         </button>
                         <button
                           type="button"
@@ -4536,14 +5451,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="button"
                           disabled={supabaseBusy}
                           onClick={handlePullSupabase}
-                          className="px-4 py-2 bg-white hover:bg-stone-50 disabled:opacity-60 text-stone-800 border border-stone-300 rounded-lg font-medium transition-colors"
+                          className="px-4 py-2 bg-white hover:bg-[#FAFAFA] disabled:opacity-60 text-slate-800 border border-[#D9D9D9] rounded-lg font-medium transition-colors"
                         >
                           Tarik Data dari Supabase
                         </button>
                         <button
                           type="button"
                           onClick={handleCopySql}
-                          className="px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-medium transition-colors flex items-center gap-1.5"
+                          className="px-4 py-2 bg-[#F6FFED] hover:bg-[#D9F7BE] text-[#389E0D] border border-[#B7EB8F] rounded-lg font-medium transition-colors flex items-center gap-1.5"
                         >
                           {copiedSql ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                           <span>{copiedSql ? 'Tersalin ke Clipboard!' : 'Salin Script SQL Schema'}</span>
@@ -4551,7 +5466,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
 
                       {supabaseStatus && (
-                        <p className="text-[11px] text-stone-700 font-medium p-2.5 bg-stone-50 border border-stone-200 rounded-lg">
+                        <p className="text-[11px] text-[#595959] font-medium p-2.5 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg">
                           Status: {supabaseStatus}
                         </p>
                       )}
@@ -4563,8 +5478,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               key={t.table}
                               className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-mono flex items-center justify-between gap-1 ${
                                 t.exists
-                                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-                                  : 'bg-rose-50/70 border-rose-200 text-rose-800'
+                                  ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#237804]'
+                                  : 'bg-[#FFF1F0] border-[#FFA39E] text-[#CF1322]'
                               }`}
                               title={t.error || 'Siap'}
                             >
@@ -4578,51 +5493,60 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   {/* Cloudflare R2 Section */}
-                  <div className="bg-white p-6 rounded-xl border border-stone-200 shadow-xs space-y-4">
+                  <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-stone-900 font-serif text-lg font-semibold">
-                        <Cloud className="w-5 h-5 text-amber-600" />
+                      <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight">
+                        <Cloud className="w-4 h-4 text-[#D48806]" />
                         <span>Penyimpanan Media Cloudflare R2</span>
                       </div>
                       <span
                         className={`text-[11px] font-medium px-2.5 py-1 rounded-md border ${
-                          envDiagnostics?.hasR2AccessKeyId && envDiagnostics?.hasR2SecretAccessKey
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                          envDiagnostics?.hasR2Binding ||
+                          (envDiagnostics?.hasR2AccessKeyId && envDiagnostics?.hasR2SecretAccessKey)
+                            ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#389E0D]'
+                            : 'bg-[#FFF1F0] border-[#FFA39E] text-[#CF1322]'
                         }`}
                       >
-                        {envDiagnostics?.hasR2AccessKeyId && envDiagnostics?.hasR2SecretAccessKey
-                          ? 'Kredensial R2 Server Siap'
-                          : 'Fallback Storage Server Aktif'}
+                        {envDiagnostics?.hasR2Binding
+                          ? 'R2 Binding Cloudflare Aktif'
+                          : envDiagnostics?.hasR2AccessKeyId && envDiagnostics?.hasR2SecretAccessKey
+                          ? 'Kredensial R2 S3 Siap'
+                          : 'R2 Wajib Dikonfigurasi'}
                       </span>
                     </div>
-                    <p className="text-xs text-stone-600 leading-relaxed">
-                      Cloudflare R2 digunakan untuk menyimpan logo brand, foto paket layanan, portofolio, dan bukti pembayaran secara permanen tanpa biaya egress bandwidth.
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Seluruh unggahan media (logo brand, foto paket layanan, portofolio, moodboard, referensi look, dan bukti pembayaran) langsung disimpan permanen ke <strong>Cloudflare R2 Object Storage</strong> tanpa fallback disk lokal atau base64 browser.
                     </p>
 
-                    <div className="p-3 bg-stone-50 border border-stone-200/80 rounded-lg text-[11px] text-stone-600 space-y-1">
+                    <div className="p-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg text-[11px] text-slate-600 space-y-1">
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                         <span>
-                          ENV <code className="font-mono text-stone-800">R2_ACCESS_KEY_ID</code>:{' '}
-                          <strong className={envDiagnostics?.hasR2AccessKeyId ? 'text-emerald-700' : 'text-amber-700'}>
+                          BINDING <code className="font-mono text-slate-800">R2_BUCKET</code>:{' '}
+                          <strong className={envDiagnostics?.hasR2Binding ? 'text-[#389E0D]' : 'text-[#8C8C8C]'}>
+                            {envDiagnostics?.hasR2Binding ? 'Aktif (Cloudflare Pages)' : 'Mode S3 API'}
+                          </strong>
+                        </span>
+                        <span>
+                          ENV <code className="font-mono text-slate-800">R2_ACCESS_KEY_ID</code>:{' '}
+                          <strong className={envDiagnostics?.hasR2AccessKeyId ? 'text-[#389E0D]' : 'text-[#D48806]'}>
                             {envDiagnostics?.hasR2AccessKeyId ? 'Terdeteksi di Server' : 'Belum diset di Secrets'}
                           </strong>
                         </span>
                         <span>
-                          ENV <code className="font-mono text-stone-800">R2_SECRET_ACCESS_KEY</code>:{' '}
-                          <strong className={envDiagnostics?.hasR2SecretAccessKey ? 'text-emerald-700' : 'text-amber-700'}>
+                          ENV <code className="font-mono text-slate-800">R2_SECRET_ACCESS_KEY</code>:{' '}
+                          <strong className={envDiagnostics?.hasR2SecretAccessKey ? 'text-[#389E0D]' : 'text-[#D48806]'}>
                             {envDiagnostics?.hasR2SecretAccessKey ? 'Terdeteksi di Server' : 'Belum diset di Secrets'}
                           </strong>
                         </span>
                       </div>
-                      <p className="text-stone-500">
-                        Demi keamanan, Access Key ID &amp; Secret Access Key R2 disimpan hanya pada variabel lingkungan server (<code className="font-mono">.env</code> / panel Secrets). Jika belum diset, foto tetap tersimpan aman di server aplikasi.
+                      <p className="text-[#8C8C8C]">
+                        Demi keamanan, Access Key ID &amp; Secret Access Key R2 disimpan hanya pada variabel lingkungan server (<code className="font-mono">.env</code> / Secrets) atau R2 Binding di Cloudflare Pages. Unggahan akan ditolak jika penyimpanan R2 belum aktif.
                       </p>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                       <div>
-                        <label className="block font-semibold text-stone-700 mb-1">
+                        <label className="block font-semibold text-[#595959] mb-1">
                           R2 Bucket Name
                         </label>
                         <input
@@ -4630,11 +5554,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           placeholder="aura-atelier-media"
                           value={r2Bucket}
                           onChange={(e) => setR2Bucket(e.target.value)}
-                          className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono text-xs focus:outline-none"
+                          className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-mono text-xs focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block font-semibold text-stone-700 mb-1">
+                        <label className="block font-semibold text-[#595959] mb-1">
                           Cloudflare Account ID
                         </label>
                         <input
@@ -4642,11 +5566,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           placeholder="e.g. 7vpp2o52nge7h6bneh4twe"
                           value={r2AccountId}
                           onChange={(e) => setR2AccountId(e.target.value)}
-                          className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono text-xs focus:outline-none"
+                          className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-mono text-xs focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block font-semibold text-stone-700 mb-1">
+                        <label className="block font-semibold text-[#595959] mb-1">
                           R2 Public Domain / r2.dev URL
                         </label>
                         <input
@@ -4654,7 +5578,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           placeholder="https://pub-xxxx.r2.dev"
                           value={r2PublicDomain}
                           onChange={(e) => setR2PublicDomain(e.target.value)}
-                          className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono text-xs focus:outline-none"
+                          className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-mono text-xs focus:outline-none"
                         />
                       </div>
                     </div>
@@ -4664,7 +5588,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         disabled={r2Busy}
                         onClick={handleSaveR2}
-                        className="px-4 py-2 bg-stone-900 hover:bg-stone-800 disabled:opacity-60 text-white rounded-lg font-medium transition-colors"
+                        className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-60 text-white rounded-lg font-medium transition-colors"
                       >
                         Simpan Pengaturan R2
                       </button>
@@ -4672,13 +5596,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         disabled={r2Busy}
                         onClick={handleTestR2}
-                        className="px-4 py-2 bg-stone-100 hover:bg-stone-200 disabled:opacity-60 text-stone-800 rounded-lg font-medium transition-colors"
+                        className="px-4 py-2 bg-[#F5F5F5] hover:bg-[#E6EBF1] disabled:opacity-60 text-slate-800 rounded-lg font-medium transition-colors"
                       >
                         Uji Koneksi Bucket R2
                       </button>
-                      <label className="px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors">
+                      <label className="px-4 py-2 bg-[#FFFBE6] hover:bg-[#FFF1B8] text-[#AD6800] border border-[#FFE58F] rounded-lg font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors">
                         <Upload className="w-3.5 h-3.5" />
-                        <span>Uji Upload Gambar</span>
+                        <span>Uji Upload ke R2</span>
                         <input
                           type="file"
                           accept="image/*"
@@ -4687,22 +5611,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             const file = e.target.files?.[0];
                             if (!file) return;
                             setR2Busy(true);
-                            setR2Status('Mengunggah file uji coba...');
+                            setR2Status('Mengunggah file uji coba langsung ke Cloudflare R2...');
                             try {
                               const uploaded = await uploadMediaAsset(file, {
                                 folder: 'misc',
                                 authToken,
                               });
                               setR2Status(
-                                `Berhasil upload ke ${
-                                  uploaded.storage === 'cloudflare_r2'
-                                    ? 'Cloudflare R2'
-                                    : 'Server Storage (Fallback)'
-                                }: ${uploaded.url}`
+                                `Berhasil upload langsung ke Cloudflare R2: ${uploaded.url}`
                               );
                             } catch (err: unknown) {
                               setR2Status(
-                                err instanceof Error ? err.message : 'Gagal upload gambar uji coba.'
+                                err instanceof Error ? err.message : 'Gagal upload gambar ke Cloudflare R2.'
                               );
                             } finally {
                               setR2Busy(false);
@@ -4714,7 +5634,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
 
                     {r2Status && (
-                      <p className="text-[11px] text-stone-700 font-medium p-2.5 bg-stone-50 border border-stone-200 rounded-lg break-all">
+                      <p className="text-[11px] text-[#595959] font-medium p-2.5 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg break-all">
                         Status: {r2Status}
                       </p>
                     )}
@@ -4761,49 +5681,86 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               )}
 
               {/* CLIENT PORTAL: PESANAN SAYA */}
-              {effectiveTab === 'client-bookings' && isClientRole && (
-                <div className="max-w-4xl space-y-6">
-                  <div className="bg-white p-6 rounded-xl border border-stone-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <h3 className="font-serif text-lg font-normal text-stone-900">
-                        Halo, {currentUser.name}
-                      </h3>
-                      <p className="text-xs text-stone-500 mt-1">
-                        Pantau jadwal rias Anda yang terdaftar dengan email <strong className="text-stone-700">{currentUser.email}</strong>.
-                      </p>
-                    </div>
-                    <a
-                      href="/"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        handleBackToPublic();
-                      }}
-                      className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-medium whitespace-nowrap self-start sm:self-auto"
-                    >
-                      Buat Booking Baru
-                    </a>
-                  </div>
+              {effectiveTab === 'client-bookings' && isClientRole && (() => {
+                const cbQ = clientBookingSearch.trim().toLowerCase();
+                const filteredClientBookings = clientPersonalBookings.filter((b) => {
+                  if (clientBookingStatusFilter !== 'all' && b.status !== clientBookingStatusFilter) return false;
+                  if (!matchesDateRange(b.eventDate, tableDateFrom, tableDateTo)) return false;
+                  if (cbQ) {
+                    const matchService = b.serviceName.toLowerCase().includes(cbQ);
+                    const matchCode = b.bookingCode.toLowerCase().includes(cbQ);
+                    const matchLoc = (b.eventLocation || '').toLowerCase().includes(cbQ);
+                    if (!matchService && !matchCode && !matchLoc) return false;
+                  }
+                  return true;
+                });
+                const hasCbFilters = Boolean(
+                  tableDateFrom || tableDateTo || clientBookingSearch.trim() || clientBookingStatusFilter !== 'all'
+                );
 
-                  <div className="bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
-                    <div className="p-4 border-b border-stone-200">
-                      <h4 className="text-xs font-semibold text-stone-800 uppercase tracking-wider">
-                        Riwayat &amp; Jadwal Pesanan Anda ({clientPersonalBookings.length})
-                      </h4>
-                    </div>
-                    <div className="divide-y divide-stone-100 text-xs">
-                      {clientPersonalBookings.map((b) => (
+                return (
+                <div className="max-w-5xl space-y-4">
+                  <AdminFilterToolbar
+                    showDateRange
+                    dateLabel="Rentang Tgl Acara"
+                    dateFrom={tableDateFrom}
+                    dateTo={tableDateTo}
+                    onDateFromChange={setTableDateFrom}
+                    onDateToChange={setTableDateTo}
+                    searchValue={clientBookingSearch}
+                    onSearchChange={setClientBookingSearch}
+                    searchPlaceholder="Cari kode booking, layanan, atau lokasi..."
+                    filters={
+                      <select
+                        value={clientBookingStatusFilter}
+                        onChange={(e) => setClientBookingStatusFilter(e.target.value)}
+                        className={ADMIN_SELECT_CLS}
+                        aria-label="Filter Status Pesanan"
+                      >
+                        <option value="all">Semua Status</option>
+                        <option value="pending">Menunggu DP</option>
+                        <option value="confirmed">Dikonfirmasi</option>
+                        <option value="completed">Selesai</option>
+                        <option value="cancelled">Dibatalkan</option>
+                      </select>
+                    }
+                    hasActiveFilters={hasCbFilters}
+                    onReset={() => {
+                      setTableDateFrom('');
+                      setTableDateTo('');
+                      setClientBookingSearch('');
+                      setClientBookingStatusFilter('all');
+                    }}
+                    actions={
+                      <a
+                        href="/"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          handleBackToPublic();
+                        }}
+                        className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium whitespace-nowrap inline-flex items-center gap-1.5 shadow-xs transition-colors"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Buat Booking Baru</span>
+                      </a>
+                    }
+                  />
+
+                  <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
+                    <div className="divide-y divide-[#F0F0F0] text-xs">
+                      {filteredClientBookings.map((b) => (
                         <div
                           key={b.id}
                           className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                         >
                           <div>
                             <div className="flex items-center gap-2">
-                              <span className="font-semibold text-stone-900">{b.serviceName}</span>
-                              <span className="font-mono text-[11px] text-stone-400">
+                              <span className="font-semibold text-[#262626]">{b.serviceName}</span>
+                              <span className="font-mono text-[11px] text-[#8C8C8C]">
                                 #{b.bookingCode}
                               </span>
                             </div>
-                            <p className="text-stone-600 mt-1">
+                            <p className="text-slate-600 mt-1">
                               {formatIndonesianDate(b.eventDate)} · Pukul {b.eventTime} WIB · {b.eventLocation}
                             </p>
                           </div>
@@ -4811,31 +5768,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <button
                               type="button"
                               onClick={() => setSelectedInvoiceBooking(b)}
-                              className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors"
+                              className="px-2.5 py-1 bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors"
                               title="Lihat & cetak kwitansi resmi"
                             >
-                              <FileText className="w-3.5 h-3.5 text-stone-600" />
+                              <FileText className="w-3.5 h-3.5 text-slate-600" />
                               <span>Kwitansi</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => setSelectedRundownBooking(b)}
-                              className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors"
+                              className="px-2.5 py-1 bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors"
                               title="Lihat alur waktu rias Hari-H"
                             >
-                              <Clock className="w-3.5 h-3.5 text-stone-600" />
+                              <Clock className="w-3.5 h-3.5 text-slate-600" />
                               <span>Rundown</span>
                             </button>
-                            <span className="font-serif font-bold text-stone-900 tabular-nums">
+                            <span className="financial-amount font-semibold text-[#262626]">
                               {formatRupiah(b.totalPrice)}
                             </span>
                             <span
                               className={`px-2.5 py-1 rounded text-[11px] font-medium capitalize ${
                                 b.status === 'confirmed'
-                                  ? 'bg-emerald-100 text-emerald-800'
+                                  ? 'bg-[#F6FFED] text-[#389E0D]'
                                   : b.status === 'pending'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-stone-100 text-stone-700'
+                                  ? 'bg-[#FFFBE6] text-[#D48806]'
+                                  : 'bg-[#F5F5F5] text-[#595959]'
                               }`}
                             >
                               {b.status === 'confirmed' ? 'Dikonfirmasi' : b.status === 'pending' ? 'Menunggu DP' : b.status}
@@ -4843,26 +5800,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                         </div>
                       ))}
-                      {clientPersonalBookings.length === 0 && (
-                        <div className="p-8 text-center text-stone-500">
-                          Belum ada pesanan yang terhubung dengan akun Anda. Gunakan email yang sama saat melakukan pemesanan di halaman beranda.
+                      {filteredClientBookings.length === 0 && (
+                        <div className="p-8 text-center text-[#8C8C8C]">
+                          {hasCbFilters
+                            ? 'Tidak ada pesanan yang cocok dengan filter.'
+                            : 'Belum ada pesanan yang terhubung dengan akun Anda. Gunakan email yang sama saat melakukan pemesanan di halaman beranda.'}
                         </div>
                       )}
                     </div>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* CLIENT PORTAL: ULASAN SAYA */}
               {effectiveTab === 'client-reviews' && isClientRole && (
-                <div className="max-w-4xl space-y-6">
+                <div className="max-w-4xl space-y-4">
                   {onSubmitReview && (
-                    <div className="bg-white p-6 rounded-xl border border-stone-200 shadow-xs space-y-4">
-                      <h3 className="font-serif text-lg font-normal text-stone-900">
+                    <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
+                      <h3 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
                         Bagikan Pengalaman Rias Anda
                       </h3>
                       {clientReviewNotice && (
-                        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+                        <div className="p-3 rounded-lg bg-[#F6FFED] border border-[#B7EB8F] text-xs text-[#389E0D]">
                           {clientReviewNotice}
                         </div>
                       )}
@@ -4885,13 +5845,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       >
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
-                            <label className="block font-semibold text-stone-700 mb-1">
+                            <label className="block font-semibold text-[#595959] mb-1">
                               Jenis Acara
                             </label>
                             <select
                               value={clientReviewEvent}
                               onChange={(e) => setClientReviewEvent(e.target.value)}
-                              className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white text-stone-900"
+                              className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg bg-white text-[#262626]"
                             >
                               {eventTypes
                                 .filter((ev) => ev.isActive)
@@ -4908,13 +5868,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </select>
                           </div>
                           <div>
-                            <label className="block font-semibold text-stone-700 mb-1">
+                            <label className="block font-semibold text-[#595959] mb-1">
                               Penilaian (1 - 5 Bintang)
                             </label>
                             <select
                               value={clientReviewRating}
                               onChange={(e) => setClientReviewRating(Number(e.target.value))}
-                              className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white text-stone-900"
+                              className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg bg-white text-[#262626]"
                             >
                               {[5, 4, 3, 2, 1].map((n) => (
                                 <option key={n} value={n}>
@@ -4925,7 +5885,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                         </div>
                         <div>
-                          <label className="block font-semibold text-stone-700 mb-1">
+                          <label className="block font-semibold text-[#595959] mb-1">
                             Cerita &amp; Testimoni Anda *
                           </label>
                           <textarea
@@ -4934,12 +5894,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             placeholder="Ceritakan hasil riasan, ketahanan makeup, dan pelayanan tim kami..."
                             value={clientReviewComment}
                             onChange={(e) => setClientReviewComment(e.target.value)}
-                            className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                            className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                           ></textarea>
                         </div>
                         <button
                           type="submit"
-                          className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg font-medium"
+                          className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium"
                         >
                           Kirim Ulasan
                         </button>
@@ -4953,16 +5913,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       .map((rev) => (
                         <div
                           key={rev.id}
-                          className="bg-white p-4 rounded-xl border border-stone-200 shadow-xs space-y-1.5 text-xs"
+                          className="bg-white p-4 rounded-xl border border-[#E6EBF1] shadow-xs space-y-1.5 text-xs"
                         >
                           <div className="flex items-center gap-2">
-                            <span className="font-semibold text-stone-900">{rev.clientName}</span>
-                            <span className="text-amber-500">{'★'.repeat(rev.rating)}</span>
-                            <span className="text-stone-400">({rev.eventType})</span>
+                            <span className="font-semibold text-[#262626]">{rev.clientName}</span>
+                            <span className="text-[#FAAD14]">{'★'.repeat(rev.rating)}</span>
+                            <span className="text-[#8C8C8C]">({rev.eventType})</span>
                           </div>
-                          <p className="text-stone-700 italic">"{rev.comment}"</p>
+                          <p className="text-[#595959] italic">"{rev.comment}"</p>
                           {rev.adminReply && (
-                            <p className="text-[11px] text-stone-500 pt-1">
+                            <p className="text-[11px] text-[#8C8C8C] pt-1">
                               Balasan Atelier: {rev.adminReply}
                             </p>
                           )}
@@ -4976,29 +5936,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* DISPATCH REMINDER MODAL */}
       {reminderModalBooking && (
-        <div className="fixed inset-0 z-60 bg-stone-950/80 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-stone-200 space-y-4 text-xs">
-            <div className="flex items-center justify-between pb-3 border-b border-stone-100">
-              <div>
-                <span className="text-[10px] uppercase font-semibold text-stone-500">
+        <div className="fixed inset-0 z-60 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl max-w-2xl w-full shadow-2xl border border-[#E6EBF1] overflow-hidden my-auto max-h-[90vh] flex flex-col text-xs">
+            <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase tracking-wider font-semibold text-[#1677FF] block">
                   Kirim Pesan Template Otomatis · 1-Klik
                 </span>
-                <h4 className="font-serif text-xl font-normal text-stone-900">
+                <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626] leading-snug truncate">
                   Kirim Pesan ke {reminderModalBooking.clientName}
                 </h4>
               </div>
               <button
                 type="button"
                 onClick={() => setReminderModalBooking(null)}
-                className="p-1 rounded-md text-stone-400 hover:text-stone-700 text-lg leading-none"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                aria-label="Tutup modal pesan"
               >
-                &times;
+                <X className="w-4 h-4" />
               </button>
             </div>
+            <div className="p-6 overflow-y-auto flex-1 space-y-4">
 
             {/* Selector: All 12 Message Templates */}
             <div className="space-y-2.5">
-              <label className="block font-semibold text-stone-700">
+              <label className="block font-semibold text-[#595959]">
                 Pilih Template Pesan ({MESSAGE_TEMPLATE_DEFINITIONS.length} tersedia):
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -5012,14 +5974,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     }}
                     className={`px-2.5 py-2 text-left font-medium rounded-lg border transition-colors ${
                       selectedReminderType === tplDef.key
-                        ? 'bg-stone-900 text-white border-stone-900 shadow-2xs'
-                        : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                        ? 'bg-[#1677FF] text-white border-[#1677FF] shadow-2xs'
+                        : 'bg-[#FAFAFA] text-[#595959] border-[#E6EBF1] hover:bg-[#F5F5F5]'
                     }`}
                   >
                     <span className="block text-[11px] truncate">{tplDef.shortLabel}</span>
                     <span
                       className={`block text-[9px] truncate mt-0.5 ${
-                        selectedReminderType === tplDef.key ? 'text-stone-300' : 'text-stone-400'
+                        selectedReminderType === tplDef.key ? 'text-[#BFBFBF]' : 'text-[#8C8C8C]'
                       }`}
                     >
                       {tplDef.category === 'orders'
@@ -5035,10 +5997,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             {/* Preview of Generated Message */}
             <div>
-              <label className="block font-semibold text-stone-700 mb-1">
+              <label className="block font-semibold text-[#595959] mb-1">
                 Pratinjau Pesan yang Akan Dikirim:
               </label>
-              <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl max-h-56 overflow-y-auto text-stone-700 font-mono text-[11px] whitespace-pre-wrap leading-relaxed">
+              <div className="p-3.5 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl max-h-56 overflow-y-auto text-[#595959] font-mono text-[11px] whitespace-pre-wrap leading-relaxed">
                 {(() => {
                   const overdueDays = computeBookingOverdueDays(reminderModalBooking);
                   return generateTemplateMessage(
@@ -5056,20 +6018,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             {/* Status Feedback */}
             {reminderDispatchStatus && (
-              <div className="p-3 bg-stone-100 rounded-lg text-stone-800 text-[11px]">
+              <div className="p-3 bg-[#E6F4FF] border border-[#91CAFF] rounded-lg text-[#0958D9] text-[11px] font-medium">
                 {reminderDispatchStatus}
               </div>
             )}
+            </div>
 
             {/* Actions */}
-            <div className="pt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="px-6 py-3.5 bg-[#FAFAFA] border-t border-[#F0F0F0] grid grid-cols-1 sm:grid-cols-2 gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => handleDispatchReminder(true)}
                 disabled={isSendingFonnte}
-                className="w-full py-2.5 px-4 bg-stone-900 hover:bg-stone-800 disabled:opacity-60 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
+                className="w-full py-2 px-4 bg-[#1677FF] hover:bg-[#0958D9] disabled:bg-[#D9D9D9] text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
               >
-                <Send className="w-3.5 h-3.5 text-stone-900" />
+                <Send className="w-3.5 h-3.5" />
                 <span>
                   {isSendingFonnte
                     ? 'Mengirim via Fonnte...'
@@ -5080,7 +6043,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => handleDispatchReminder(false)}
-                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
+                className="w-full py-2 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
                 <span>Buka WhatsApp Langsung (1-Klik)</span>
@@ -5092,16 +6055,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* PACKAGE EDIT / ADD MODAL */}
       {packageModalOpen && (
-        <div className="fixed inset-0 z-60 bg-stone-950/80 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] flex flex-col shadow-2xl border border-stone-200 text-xs overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-stone-100 shrink-0">
-              <h4 className="font-serif text-xl font-normal text-stone-900">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl max-w-lg w-full max-h-[90vh] flex flex-col shadow-2xl border border-[#E6EBF1] text-xs overflow-hidden my-auto">
+            <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-[#F0F0F0] shrink-0">
+              <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
                 {editingPkg ? 'Edit Paket Layanan' : 'Tambah Paket Baru'}
               </h4>
               <button
                 type="button"
                 onClick={() => setPackageModalOpen(false)}
-                className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                aria-label="Tutup modal paket"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -5110,9 +6074,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <form onSubmit={handleSavePackage} className="p-6 space-y-4 overflow-y-auto">
               {/* Foto Paket / Layanan */}
               <div className="space-y-2">
-                <label className="block font-semibold text-stone-700">Foto Paket / Layanan</label>
+                <label className="block font-semibold text-[#595959]">Foto Paket / Layanan</label>
                 <div className="flex flex-col sm:flex-row gap-3 items-start">
-                  <div className="w-full sm:w-36 aspect-16/9 rounded-lg border border-stone-200 bg-stone-50 overflow-hidden flex items-center justify-center shrink-0">
+                  <div className="w-full sm:w-36 aspect-16/9 rounded-lg border border-[#E6EBF1] bg-[#FAFAFA] overflow-hidden flex items-center justify-center shrink-0">
                     {pkgImage ? (
                       <img
                         src={pkgImage}
@@ -5120,8 +6084,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <div className="flex flex-col items-center gap-1 text-stone-400">
-                        <ImageIcon className="w-5 h-5 text-stone-300" />
+                      <div className="flex flex-col items-center gap-1 text-[#8C8C8C]">
+                        <ImageIcon className="w-5 h-5 text-[#BFBFBF]" />
                         <span className="text-[10px]">Belum ada foto</span>
                       </div>
                     )}
@@ -5129,7 +6093,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                   <div className="flex-1 w-full space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <label className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg text-[11px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors">
+                      <label className="px-3 py-1.5 bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg text-[11px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors">
                         <Upload className="w-3.5 h-3.5" />
                         <span>Upload Foto</span>
                         <input
@@ -5139,12 +6103,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
                             if (!file) return;
+                            setPkgUploadError('');
                             try {
                               const uploaded = await uploadMediaAsset(file, {
                                 folder: 'packages',
                                 authToken,
                               });
                               setPkgImage(uploaded.url);
+                            } catch (err: unknown) {
+                              setPkgUploadError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Gagal mengunggah foto paket ke Cloudflare R2.'
+                              );
                             } finally {
                               e.target.value = '';
                             }
@@ -5155,7 +6126,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <button
                           type="button"
                           onClick={() => setPkgImage('')}
-                          className="px-2.5 py-1.5 text-[11px] text-rose-600 hover:bg-rose-50 rounded-lg font-medium transition-colors"
+                          className="px-2.5 py-1.5 text-[11px] text-[#CF1322] hover:bg-[#FFF1F0] rounded-lg font-medium transition-colors"
                         >
                           Hapus Foto
                         </button>
@@ -5166,31 +6137,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="Atau tempel URL foto paket..."
                       value={pkgImage.startsWith('data:') ? '' : pkgImage}
                       onChange={(e) => setPkgImage(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-stone-200 rounded-lg text-[11px] text-stone-800"
+                      className="w-full px-2.5 py-1.5 border border-[#E6EBF1] rounded-lg text-[11px] text-slate-800"
                     />
+                    {pkgUploadError && (
+                      <p className="text-[11px] text-[#CF1322] bg-[#FFF1F0] border border-[#FFA39E] rounded-lg px-2.5 py-1.5">
+                        {pkgUploadError}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">Nama Paket *</label>
+                <label className="block font-semibold text-[#595959] mb-1">Nama Paket *</label>
                 <input
                   type="text"
                   required
                   placeholder="Contoh: Akad & Resepsi Signature"
                   value={pkgName}
                   onChange={(e) => setPkgName(e.target.value)}
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Kategori Layanan</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Kategori Layanan</label>
                   <select
                     value={pkgDivision}
                     onChange={(e) => setPkgDivision(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 bg-white"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] bg-white"
                   >
                     {serviceCategories.map((cat) => (
                       <option key={cat.id} value={cat.id}>
@@ -5201,11 +6177,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Jenis Acara</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Jenis Acara</label>
                   <select
                     value={pkgCategory}
                     onChange={(e) => setPkgCategory(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 bg-white"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] bg-white"
                   >
                     {eventTypes.map((ev) => (
                       <option key={ev.id} value={ev.id}>
@@ -5218,7 +6194,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Harga (IDR) *</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Harga (IDR) *</label>
                   <input
                     type="number"
                     required
@@ -5226,25 +6202,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     step="50000"
                     value={pkgPrice}
                     onChange={(e) => setPkgPrice(Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono tabular-nums"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Durasi (Jam)</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Durasi (Jam)</label>
                   <input
                     type="number"
                     min={1}
                     max={24}
                     value={pkgDuration}
                     onChange={(e) => setPkgDuration(Math.max(1, Number(e.target.value)))}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono tabular-nums"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Deskripsi Singkat *
                 </label>
                 <textarea
@@ -5252,17 +6228,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   rows={2}
                   value={pkgDescription}
                   onChange={(e) => setPkgDescription(e.target.value)}
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                 ></textarea>
               </div>
 
               {/* Fasilitas / Layanan Repeater */}
               <div className="space-y-2.5 pt-1">
                 <div>
-                  <label className="block font-semibold text-stone-700">
+                  <label className="block font-semibold text-[#595959]">
                     Fasilitas / Layanan Termasuk ({pkgInclusions.length})
                   </label>
-                  <span className="text-[11px] text-stone-400">
+                  <span className="text-[11px] text-[#8C8C8C]">
                     Tambahkan item fasilitas satu per satu menggunakan tombol Tambah Fasilitas / Layanan di bawah.
                   </span>
                 </div>
@@ -5271,9 +6247,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {pkgInclusions.map((item, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center gap-2 bg-stone-50 p-1.5 rounded-lg border border-stone-200/80"
+                      className="flex items-center gap-2 bg-[#FAFAFA] p-1.5 rounded-lg border border-[#E6EBF1]"
                     >
-                      <span className="w-6 h-6 rounded-md bg-white border border-stone-200 text-[10px] font-semibold text-stone-500 flex items-center justify-center shrink-0 tabular-nums">
+                      <span className="w-6 h-6 rounded-md bg-white border border-[#E6EBF1] text-[10px] font-semibold text-[#8C8C8C] flex items-center justify-center shrink-0 tabular-nums">
                         {idx + 1}
                       </span>
                       <input
@@ -5292,7 +6268,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             prev.map((row, rowIdx) => (rowIdx === idx ? val : row))
                           );
                         }}
-                        className="flex-1 px-2.5 py-1.5 bg-white border border-stone-200 rounded-md text-stone-900 focus:outline-none focus:border-stone-400"
+                        className="flex-1 px-2.5 py-1.5 bg-white border border-[#E6EBF1] rounded-md text-[#262626] focus:outline-none focus:border-[#1677FF]"
                       />
                       <button
                         type="button"
@@ -5302,7 +6278,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             return prev.filter((_, rowIdx) => rowIdx !== idx);
                           });
                         }}
-                        className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors shrink-0"
+                        className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0] rounded-md transition-colors shrink-0"
                         title={pkgInclusions.length <= 1 ? 'Kosongkan baris' : 'Hapus fasilitas ini'}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -5314,24 +6290,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => setPkgInclusions((prev) => [...prev, ''])}
-                  className="w-full py-2 border border-dashed border-stone-300 hover:border-stone-400 hover:bg-stone-50 text-stone-700 rounded-lg font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full py-2 border border-dashed border-[#D9D9D9] hover:border-[#91CAFF] hover:bg-[#FAFAFA] text-[#595959] rounded-lg font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Tambah Fasilitas / Layanan</span>
                 </button>
               </div>
 
-              <div className="pt-3 border-t border-stone-100 flex justify-end gap-2">
+              <div className="pt-3 border-t border-[#F0F0F0] flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setPackageModalOpen(false)}
-                  className="px-4 py-2 text-stone-600 hover:text-stone-900"
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-stone-900 text-white rounded-lg hover:bg-stone-800 font-medium"
+                  className="px-4 py-2 bg-[#1677FF] text-white rounded-lg hover:bg-[#0958D9] font-medium transition-colors"
                 >
                   Simpan Paket
                 </button>
@@ -5343,40 +6319,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* PORTFOLIO ADD MODAL */}
       {portfolioModalOpen && (
-        <div className="fixed inset-0 z-60 bg-stone-950/80 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-stone-200 space-y-4 text-xs">
-            <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-              <h4 className="font-serif text-xl font-normal text-stone-900">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl max-w-md w-full shadow-2xl border border-[#E6EBF1] overflow-hidden my-auto max-h-[90vh] flex flex-col text-xs">
+            <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between shrink-0">
+              <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
                 Tambah Dokumentasi Portofolio
               </h4>
               <button
+                type="button"
                 onClick={() => setPortfolioModalOpen(false)}
-                className="p-1 rounded-md text-stone-400 hover:text-stone-700"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                aria-label="Tutup modal portofolio"
               >
-                &times;
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSavePortfolio} className="space-y-3">
+            <form onSubmit={handleSavePortfolio} className="p-6 overflow-y-auto space-y-3.5">
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">Judul Riasan *</label>
+                <label className="block font-semibold text-[#595959] mb-1">Judul Riasan *</label>
                 <input
                   type="text"
                   required
                   placeholder="Contoh: Modern Sundanese Siger Glow"
                   value={portTitle}
                   onChange={(e) => setPortTitle(e.target.value)}
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Kategori</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Kategori</label>
                   <select
                     value={portCategory}
                     onChange={(e) => setPortCategory(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                   >
                     {eventTypes
                       .filter((ev) => ev.isActive)
@@ -5388,23 +6366,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Nama Klien</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Nama Klien</label>
                   <input
                     type="text"
                     placeholder="Nadia S."
                     value={portClient}
                     onChange={(e) => setPortClient(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Foto Setelah Rias (After) *
                   </label>
-                  <label className="w-full mb-1.5 py-1.5 px-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg text-[11px] font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-colors">
+                  <label className="w-full mb-1.5 py-1.5 px-2.5 bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg text-[11px] font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-colors">
                     <Upload className="w-3 h-3" />
                     <span>Upload Foto After</span>
                     <input
@@ -5414,12 +6392,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
+                        setPortUploadError('');
                         try {
                           const uploaded = await uploadMediaAsset(file, {
                             folder: 'portfolio',
                             authToken,
                           });
                           setPortImage(uploaded.url);
+                        } catch (err: unknown) {
+                          setPortUploadError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Gagal mengunggah foto portofolio ke Cloudflare R2.'
+                          );
                         } finally {
                           e.target.value = '';
                         }
@@ -5432,15 +6417,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={portImage}
                     onChange={(e) => setPortImage(e.target.value)}
                     placeholder="URL / Upload foto After"
-                    className="w-full px-3 py-1.5 border border-stone-200 rounded-lg text-stone-900 font-mono text-[11px]"
+                    className="w-full px-3 py-1.5 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans text-[11px]"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Foto Sebelum Rias (Before)
                   </label>
-                  <label className="w-full mb-1.5 py-1.5 px-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg text-[11px] font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-colors">
+                  <label className="w-full mb-1.5 py-1.5 px-2.5 bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg text-[11px] font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-colors">
                     <Upload className="w-3 h-3" />
                     <span>Upload Foto Before</span>
                     <input
@@ -5450,12 +6435,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
+                        setPortUploadError('');
                         try {
                           const uploaded = await uploadMediaAsset(file, {
                             folder: 'portfolio',
                             authToken,
                           });
                           setPortBeforeImage(uploaded.url);
+                        } catch (err: unknown) {
+                          setPortUploadError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Gagal mengunggah foto Before ke Cloudflare R2.'
+                          );
                         } finally {
                           e.target.value = '';
                         }
@@ -5467,43 +6459,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={portBeforeImage}
                     onChange={(e) => setPortBeforeImage(e.target.value)}
                     placeholder="Opsional (URL / Upload Before)"
-                    className="w-full px-3 py-1.5 border border-stone-200 rounded-lg text-stone-900 font-mono text-[11px]"
+                    className="w-full px-3 py-1.5 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans text-[11px]"
                   />
                 </div>
               </div>
+              {portUploadError && (
+                <p className="text-[11px] text-[#CF1322] bg-[#FFF1F0] border border-[#FFA39E] rounded-lg px-2.5 py-1.5">
+                  {portUploadError}
+                </p>
+              )}
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">Look / Konsep Rias</label>
+                <label className="block font-semibold text-[#595959] mb-1">Look / Konsep Rias</label>
                 <input
                   type="text"
                   placeholder="Flawless Velvet Skin & Nude Terracotta Lip"
                   value={portLook}
                   onChange={(e) => setPortLook(e.target.value)}
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">Keterangan / Cerita</label>
+                <label className="block font-semibold text-[#595959] mb-1">Keterangan / Cerita</label>
                 <textarea
                   rows={2}
                   value={portDesc}
                   onChange={(e) => setPortDesc(e.target.value)}
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                 ></textarea>
               </div>
 
-              <div className="pt-2 flex justify-end gap-2">
+              <div className="pt-3 border-t border-[#F0F0F0] flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setPortfolioModalOpen(false)}
-                  className="px-4 py-2 text-stone-600 hover:text-stone-900"
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-stone-900 text-white rounded-lg hover:bg-stone-800 font-medium"
+                  className="px-4 py-2 bg-[#1677FF] text-white rounded-lg hover:bg-[#0958D9] font-medium transition-colors"
                 >
                   Simpan Portofolio
                 </button>
@@ -5526,6 +6523,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         promotions={promotions}
         serviceCategories={serviceCategories}
         eventTypes={eventTypes}
+        variant="admin"
         onBookingCreated={(newBooking) => {
           if (onBookingCreated) {
             onBookingCreated(newBooking);
@@ -5543,24 +6541,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* DETAIL PENJUALAN BARU (SALES ORDER / SO) MODAL */}
       {selectedSalesOrderDetail && (() => {
         const soCat = resolveBookingCategory(selectedSalesOrderDetail);
+        const soCatLabel = resolveDynamicBookingCategoryLabel(
+          selectedSalesOrderDetail,
+          serviceCategories
+        );
         const soBreak = getBookingCategoryBreakdown(selectedSalesOrderDetail);
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/70 backdrop-blur-xs overflow-y-auto">
-            <div className="bg-white rounded-2xl max-w-lg w-full p-6 border border-stone-200 shadow-2xl space-y-4 text-xs my-auto">
-              <div className="flex items-start justify-between pb-3 border-b border-stone-200">
-                <div>
-                  <span className="text-[11px] uppercase tracking-wider font-bold text-stone-600 block">
-                    Detail Sales Order · {getBookingCategoryLabel(soCat)}
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
+            <div className="bg-white rounded-xl max-w-lg w-full border border-[#E6EBF1] shadow-2xl overflow-hidden text-xs my-auto max-h-[90vh] flex flex-col">
+              <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3 shrink-0">
+                <div className="min-w-0">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-[#1677FF] block">
+                    Detail Sales Order{soCatLabel ? ` · ${soCatLabel}` : ''}
                   </span>
-                  <h4 className="font-serif text-xl font-normal text-stone-900 mt-0.5">
+                  <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626] mt-0.5 truncate">
                     {selectedSalesOrderDetail.soCode || selectedSalesOrderDetail.bookingCode}
                   </h4>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => setEditingBookingData({ ...selectedSalesOrderDetail })}
-                    className="px-2.5 py-1.5 text-[11px] font-medium bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg inline-flex items-center gap-1"
+                    className="px-2.5 py-1.5 text-[11px] font-medium bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg inline-flex items-center gap-1 transition-colors"
                   >
                     <Edit className="w-3.5 h-3.5" />
                     <span>Edit Form</span>
@@ -5568,111 +6570,117 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedSalesOrderDetail(null)}
-                    className="p-1.5 text-stone-400 hover:text-stone-900 rounded-lg hover:bg-stone-100"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                    aria-label="Tutup detail Sales Order"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
               </div>
+              <div className="p-6 overflow-y-auto flex-1 space-y-4">
 
-              <div className="grid grid-cols-2 gap-3 p-3.5 bg-stone-50 rounded-xl border border-stone-200/80">
+              <div className="grid grid-cols-2 gap-3 p-3.5 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1]">
                 <div>
-                  <span className="text-[10px] text-stone-400 uppercase block">Kode Client</span>
-                  <span className="font-mono font-semibold text-stone-900">
+                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Kode Client</span>
+                  <span className="font-mono font-semibold text-[#262626]">
                     {selectedSalesOrderDetail.clientCode || '-'}
                   </span>
                 </div>
+                {soCatLabel && (
+                  <div>
+                    <span className="text-[10px] text-[#8C8C8C] uppercase block">Kategori</span>
+                    <span className="font-semibold text-[#262626]">{soCatLabel}</span>
+                  </div>
+                )}
                 <div>
-                  <span className="text-[10px] text-stone-400 uppercase block">Kategori</span>
-                  <span className="font-semibold text-stone-900">
-                    {getBookingCategoryLabel(soCat)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-stone-400 uppercase block">Nama</span>
-                  <span className="font-semibold text-stone-900">
+                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Nama</span>
+                  <span className="font-semibold text-[#262626]">
                     {selectedSalesOrderDetail.clientName}
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] text-stone-400 uppercase block">Nama Pasangan</span>
-                  <span className="text-stone-800">
+                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Nama Pasangan</span>
+                  <span className="text-slate-800">
                     {selectedSalesOrderDetail.partnerName || '-'}
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] text-stone-400 uppercase block">Nama Orang Tua / Wali</span>
-                  <span className="text-stone-800">
+                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Nama Orang Tua / Wali</span>
+                  <span className="text-slate-800">
                     {selectedSalesOrderDetail.parentsName || '-'}
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] text-stone-400 uppercase block">No. Telepon &amp; Media Sosial</span>
-                  <span className="text-stone-800 block">+{selectedSalesOrderDetail.clientPhone}</span>
+                  <span className="text-[10px] text-[#8C8C8C] uppercase block">No. Telepon &amp; Media Sosial</span>
+                  <span className="text-slate-800 block">+{selectedSalesOrderDetail.clientPhone}</span>
                   {selectedSalesOrderDetail.socialMediaHandle && (
-                    <span className="text-[11px] text-stone-500">{selectedSalesOrderDetail.socialMediaHandle}</span>
+                    <span className="text-[11px] text-[#8C8C8C]">{selectedSalesOrderDetail.socialMediaHandle}</span>
                   )}
                 </div>
               </div>
 
-              <div className="space-y-2 border-t border-b border-stone-100 py-3">
+              <div className="space-y-2 border-t border-b border-[#F0F0F0] py-3">
                 <div className="flex justify-between gap-2">
-                  <span className="text-stone-500">Paket Layanan</span>
-                  <span className="font-semibold text-stone-900 text-right">{selectedSalesOrderDetail.serviceName}</span>
+                  <span className="text-[#8C8C8C]">Paket Layanan</span>
+                  <span className="font-semibold text-[#262626] text-right">{selectedSalesOrderDetail.serviceName}</span>
                 </div>
-                {(soCat === 'decor' || soCat === 'both') && (
+                {(selectedSalesOrderDetail.decorEventType || selectedSalesOrderDetail.decorWidthMeters) && (
                   <>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-stone-500">Jenis Acara Dekorasi</span>
-                      <span className="font-medium text-stone-900">
-                        {selectedSalesOrderDetail.decorEventType || '-'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-stone-500">Lebar Area Dekorasi Pelaminan</span>
-                      <span className="font-medium text-stone-900">
-                        {selectedSalesOrderDetail.decorWidthMeters ? `${selectedSalesOrderDetail.decorWidthMeters} meter` : '-'}
-                      </span>
-                    </div>
+                    {selectedSalesOrderDetail.decorEventType && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#8C8C8C]">Jenis Acara Dekorasi</span>
+                        <span className="font-medium text-[#262626]">
+                          {selectedSalesOrderDetail.decorEventType}
+                        </span>
+                      </div>
+                    )}
+                    {selectedSalesOrderDetail.decorWidthMeters && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#8C8C8C]">Lebar Area Dekorasi Pelaminan</span>
+                        <span className="font-medium text-[#262626]">
+                          {selectedSalesOrderDetail.decorWidthMeters} meter
+                        </span>
+                      </div>
+                    )}
                   </>
                 )}
                 <div className="flex justify-between gap-2">
-                  <span className="text-stone-500">Hari dan Tanggal Acara</span>
-                  <span className="text-stone-800">
+                  <span className="text-[#8C8C8C]">Hari dan Tanggal Acara</span>
+                  <span className="text-slate-800">
                     {formatIndonesianDate(selectedSalesOrderDetail.eventDate)}
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-stone-500">Waktu Akad &amp; Kedatangan Tim</span>
-                  <span className="text-stone-800">
+                  <span className="text-[#8C8C8C]">Waktu Akad &amp; Kedatangan Tim</span>
+                  <span className="text-slate-800">
                     Akad {selectedSalesOrderDetail.akadTime || '-'} WIB · Kedatangan Tim {selectedSalesOrderDetail.eventTime} WIB
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-stone-500">Layanan Rias Tambahan</span>
-                  <span className="text-stone-800">{soBreak.extraMakeupCount} orang</span>
+                  <span className="text-[#8C8C8C]">Layanan Tambahan</span>
+                  <span className="text-slate-800">{soBreak.extraMakeupCount} orang</span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-stone-500">Alamat Lokasi Acara</span>
-                  <span className="text-stone-800 text-right max-w-xs">{selectedSalesOrderDetail.eventLocation}</span>
+                  <span className="text-[#8C8C8C]">Alamat Lokasi Acara</span>
+                  <span className="text-slate-800 text-right max-w-xs">{selectedSalesOrderDetail.eventLocation}</span>
                 </div>
-                {soCat === 'both' && (
-                  <div className="flex justify-between gap-2 text-[11px] text-stone-600 pt-1">
+                {soCatLabel && soCat === 'both' && soBreak.decorAmount > 0 && soBreak.makeupAmount > 0 && (
+                  <div className="flex justify-between gap-2 text-[11px] text-slate-600 pt-1">
                     <span>Rincian Kategori</span>
                     <span className="tabular-nums">
                       Decor {formatRupiah(soBreak.decorAmount)} · Makeup {formatRupiah(soBreak.makeupAmount)}
                     </span>
                   </div>
                 )}
-                <div className="flex justify-between pt-2 border-t border-stone-100 font-semibold text-stone-900">
+                <div className="flex justify-between pt-2 border-t border-[#F0F0F0] font-semibold text-[#262626]">
                   <span>Total Nilai Penjualan</span>
                   <span className="tabular-nums">{formatRupiah(selectedSalesOrderDetail.totalPrice)}</span>
                 </div>
               </div>
 
               {selectedSalesOrderDetail.blCode ? (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-emerald-800">
+                <div className="p-3 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-[#389E0D]">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span>
                       Sudah terkonfirmasi ke Booking List:{' '}
@@ -5686,7 +6694,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       setOpenMenuGroup('sales');
                       setActiveTab('bookings');
                     }}
-                    className="text-emerald-900 font-semibold hover:underline"
+                    className="text-[#237804] font-semibold hover:underline"
                   >
                     Buka BL &rarr;
                   </button>
@@ -5696,15 +6704,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => handleConfirmSOToBookingList(selectedSalesOrderDetail)}
-                    className="flex-1 py-2.5 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
+                    className="flex-1 py-2.5 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
                   >
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <CheckCircle2 className="w-4 h-4" />
                     <span>Konfirmasi ke Booking List (Buat Kode BL)</span>
                   </button>
                 </div>
               )}
+              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="px-6 py-3.5 bg-[#FAFAFA] border-t border-[#F0F0F0] flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -5714,7 +6723,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     );
                     setReminderDispatchStatus('');
                   }}
-                  className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-medium inline-flex items-center gap-1.5"
+                  className="px-3.5 py-2 bg-[#F6FFED] hover:bg-[#D9F7BE] text-[#389E0D] border border-[#B7EB8F] rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>Kirim Pesan WA</span>
@@ -5722,7 +6731,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedSalesOrderDetail(null)}
-                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg font-medium"
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
                 >
                   Tutup
                 </button>
@@ -5735,33 +6744,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* DETAIL BOOKING LIST (BL) MODAL */}
       {selectedBookingListDetail && (() => {
         const blCat = resolveBookingCategory(selectedBookingListDetail);
+        const blCatLabel = resolveDynamicBookingCategoryLabel(
+          selectedBookingListDetail,
+          serviceCategories
+        );
         const blBreak = getBookingCategoryBreakdown(selectedBookingListDetail);
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/70 backdrop-blur-xs overflow-y-auto">
-            <div className="bg-white rounded-2xl max-w-xl w-full p-6 border border-stone-200 shadow-2xl space-y-4 text-xs my-auto">
-              <div className="flex items-start justify-between pb-3 border-b border-stone-200">
-                <div>
-                  <span className="text-[11px] uppercase tracking-wider font-bold text-stone-600 block">
-                    Detail Booking List · {getBookingCategoryLabel(blCat)}
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
+            <div className="bg-white rounded-xl max-w-xl w-full border border-[#E6EBF1] shadow-2xl overflow-hidden text-xs my-auto max-h-[90vh] flex flex-col">
+              <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3 shrink-0">
+                <div className="min-w-0">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-[#1677FF] block">
+                    Detail Booking List{blCatLabel ? ` · ${blCatLabel}` : ''}
                   </span>
-                  <h4 className="font-serif text-xl font-normal text-stone-900 mt-0.5">
+                  <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626] mt-0.5 truncate">
                     {selectedBookingListDetail.blCode}
                   </h4>
-                  <p className="text-[11px] text-stone-500 mt-0.5">
-                    Kode Client: <span className="font-mono font-semibold text-stone-800">{selectedBookingListDetail.clientCode}</span>
+                  <p className="text-[11px] text-[#8C8C8C] mt-0.5 truncate">
+                    Kode Client: <span className="font-mono font-semibold text-[#262626]">{selectedBookingListDetail.clientCode}</span>
                     {selectedBookingListDetail.soCode && (
                       <>
                         <span className="mx-1.5">·</span>
-                        Kode SO: <span className="font-mono font-semibold text-stone-800">{selectedBookingListDetail.soCode}</span>
+                        Kode SO: <span className="font-mono font-semibold text-[#262626]">{selectedBookingListDetail.soCode}</span>
                       </>
                     )}
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => setEditingBookingData({ ...selectedBookingListDetail })}
-                    className="px-2.5 py-1.5 text-[11px] font-medium bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg inline-flex items-center gap-1"
+                    className="px-2.5 py-1.5 text-[11px] font-medium bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg inline-flex items-center gap-1 transition-colors"
                   >
                     <Edit className="w-3.5 h-3.5" />
                     <span>Edit Form</span>
@@ -5769,72 +6782,74 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedBookingListDetail(null)}
-                    className="p-1.5 text-stone-400 hover:text-stone-900 rounded-lg hover:bg-stone-100"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                    aria-label="Tutup detail Booking List"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
               </div>
+              <div className="p-6 overflow-y-auto flex-1 space-y-4">
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-stone-50 rounded-xl border border-stone-200/80">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1]">
                 <div>
-                  <span className="text-[10px] text-stone-400 uppercase block">Klien, Pasangan &amp; Ortu</span>
-                  <span className="font-semibold text-stone-900 block">
+                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Klien, Pasangan &amp; Ortu</span>
+                  <span className="font-semibold text-[#262626] block">
                     {selectedBookingListDetail.clientName}
                     {selectedBookingListDetail.partnerName ? ` & ${selectedBookingListDetail.partnerName}` : ''}
                   </span>
                   {selectedBookingListDetail.parentsName && (
-                    <span className="text-stone-600 block">Ortu: {selectedBookingListDetail.parentsName}</span>
+                    <span className="text-slate-600 block">Ortu: {selectedBookingListDetail.parentsName}</span>
                   )}
                   <a
                     href={`https://wa.me/${selectedBookingListDetail.clientPhone}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-emerald-700 hover:underline block"
+                    className="text-[#389E0D] hover:underline block"
                   >
                     +{selectedBookingListDetail.clientPhone}
                   </a>
                   {selectedBookingListDetail.socialMediaHandle && (
-                    <span className="text-[11px] text-stone-500 block">
+                    <span className="text-[11px] text-[#8C8C8C] block">
                       Media Sosial: {selectedBookingListDetail.socialMediaHandle}
                     </span>
                   )}
                 </div>
                 <div>
-                  <span className="text-[10px] text-stone-400 uppercase block">Jadwal, Waktu Akad &amp; Lokasi Acara</span>
-                  <span className="font-semibold text-stone-900 block">
+                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Jadwal, Waktu Akad &amp; Lokasi Acara</span>
+                  <span className="font-semibold text-[#262626] block">
                     {formatIndonesianDate(selectedBookingListDetail.eventDate)}
                   </span>
-                  <span className="text-stone-700 block">
+                  <span className="text-[#595959] block">
                     {selectedBookingListDetail.akadTime ? `Akad Nikah: ${selectedBookingListDetail.akadTime} WIB · ` : ''}
                     Kedatangan Tim: {selectedBookingListDetail.eventTime} WIB
                   </span>
-                  <span className="text-stone-600 block">{selectedBookingListDetail.eventLocation}</span>
+                  <span className="text-slate-600 block">{selectedBookingListDetail.eventLocation}</span>
                 </div>
               </div>
 
-              <div className="p-3.5 bg-white rounded-xl border border-stone-200 space-y-2">
+              <div className="p-3.5 bg-white rounded-xl border border-[#E6EBF1] space-y-2">
                 <div className="flex justify-between gap-2">
-                  <span className="text-stone-500">Kategori &amp; Paket</span>
-                  <span className="font-semibold text-stone-900 text-right">
-                    {getBookingCategoryLabel(blCat)} · {selectedBookingListDetail.serviceName}
+                  <span className="text-[#8C8C8C]">{blCatLabel ? 'Kategori & Paket' : 'Paket Layanan'}</span>
+                  <span className="font-semibold text-[#262626] text-right">
+                    {blCatLabel ? `${blCatLabel} · ` : ''}{selectedBookingListDetail.serviceName}
                   </span>
                 </div>
-                {(blCat === 'decor' || blCat === 'both') && (
+                {(selectedBookingListDetail.decorEventType || selectedBookingListDetail.decorWidthMeters) && (
                   <div className="flex justify-between gap-2">
-                    <span className="text-stone-500">Dekorasi &amp; Lebar</span>
-                    <span className="font-medium text-stone-900">
+                    <span className="text-[#8C8C8C]">Dekorasi &amp; Lebar</span>
+                    <span className="font-medium text-[#262626]">
                       {selectedBookingListDetail.decorEventType || '-'}
                       {selectedBookingListDetail.decorWidthMeters ? ` · ${selectedBookingListDetail.decorWidthMeters} meter` : ''}
                     </span>
                   </div>
                 )}
                 <div className="flex justify-between gap-2">
-                  <span className="text-stone-500">Layanan Rias Tambahan</span>
-                  <span className="text-stone-900">{blBreak.extraMakeupCount} orang</span>
+                  <span className="text-[#8C8C8C]">Layanan Tambahan</span>
+                  <span className="text-[#262626]">{blBreak.extraMakeupCount} orang</span>
                 </div>
-                {blCat === 'both' && (
-                  <div className="flex justify-between gap-2 text-[11px] text-stone-600">
+                {blCatLabel && blCat === 'both' && blBreak.decorAmount > 0 && blBreak.makeupAmount > 0 && (
+                  <div className="flex justify-between gap-2 text-[11px] text-slate-600">
                     <span>Rincian Kategori</span>
                     <span className="tabular-nums">
                       Decor {formatRupiah(blBreak.decorAmount)} · Makeup {formatRupiah(blBreak.makeupAmount)}
@@ -5842,14 +6857,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span className="text-stone-500">Total Nilai Penjualan (Netto)</span>
-                  <span className="font-semibold text-stone-900 tabular-nums">
+                  <span className="text-[#8C8C8C]">Total Nilai Penjualan (Netto)</span>
+                  <span className="font-semibold text-[#262626] tabular-nums">
                     {formatRupiah(selectedBookingListDetail.totalPrice)}
                   </span>
                 </div>
 
-                <div className="pt-2 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] text-stone-500">
+                <div className="pt-2 border-t border-[#F0F0F0] flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#8C8C8C]">
                     Status Jadwal Booking List
                   </span>
 
@@ -5860,7 +6875,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onUpdateBookingStatus(selectedBookingListDetail.id, nextStatus);
                       setSelectedBookingListDetail({ ...selectedBookingListDetail, status: nextStatus });
                     }}
-                    className="px-2 py-1 text-xs border border-stone-200 rounded-md bg-stone-50 text-stone-800"
+                    className="px-2 py-1 text-xs border border-[#E6EBF1] rounded-md bg-[#FAFAFA] text-slate-800"
                   >
                     <option value="confirmed">Terkonfirmasi</option>
                     <option value="reminder_sent">Reminder Terkirim</option>
@@ -5875,7 +6890,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedRundownBooking(selectedBookingListDetail)}
-                  className="px-3 py-2 text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg inline-flex items-center gap-1.5"
+                  className="px-3 py-2 text-xs font-medium text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] rounded-lg inline-flex items-center gap-1.5"
                 >
                   <Clock className="w-3.5 h-3.5" />
                   <span>Atur Rundown Hari-H</span>
@@ -5887,7 +6902,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setSelectedReminderType('reminder_h3');
                     setReminderDispatchStatus('');
                   }}
-                  className="px-3 py-2 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1.5"
+                  className="px-3 py-2 text-xs font-medium text-[#389E0D] bg-[#F6FFED] hover:bg-[#D9F7BE] border border-[#B7EB8F] rounded-lg inline-flex items-center gap-1.5"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>Kirim Pengingat WA</span>
@@ -5896,8 +6911,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               {/* Invoice Generation / Confirmation Action */}
               {selectedBookingListDetail.inCode ? (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-emerald-800">
+                <div className="p-3 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[#389E0D]">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span>
                       Invoice telah terbit:{' '}
@@ -5908,7 +6923,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedInvoiceBooking(selectedBookingListDetail)}
-                      className="px-3 py-1.5 bg-stone-900 hover:bg-stone-800 text-white rounded-lg font-medium inline-flex items-center gap-1"
+                      className="px-3 py-1.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium inline-flex items-center gap-1"
                     >
                       <Printer className="w-3.5 h-3.5" />
                       <span>Print Faktur</span>
@@ -5919,18 +6934,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => handleConfirmBookingToInvoice(selectedBookingListDetail)}
-                  className="w-full py-2.5 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
+                  className="w-full py-2.5 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
                 >
-                  <FileText className="w-4 h-4 text-stone-900" />
+                  <FileText className="w-4 h-4" />
                   <span>Konfirmasi &amp; Buat Invoice (Terbitkan Kode IN)</span>
                 </button>
               )}
+              </div>
 
-              <div className="flex justify-end pt-1">
+              <div className="px-6 py-3.5 bg-[#FAFAFA] border-t border-[#F0F0F0] flex justify-end shrink-0">
                 <button
                   type="button"
                   onClick={() => setSelectedBookingListDetail(null)}
-                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg font-medium"
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
                 >
                   Tutup
                 </button>
@@ -5940,21 +6956,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         );
       })()}
 
-      {/* EDIT BOOKING / KATEGORI DECOR & MAKEUP MODAL */}
-      {editingBookingData && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-stone-950/75 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 border border-stone-200 shadow-2xl space-y-4 text-xs my-auto max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-stone-200">
+      {/* EDIT BOOKING MODAL */}
+      {editingBookingData && (() => {
+        const editCategoryOptions = getDynamicCategoryOptions(serviceCategories).filter(
+          (o) => o.id !== 'all'
+        );
+        const hasEditCategories = editCategoryOptions.length > 0;
+        const hasDecorActive = serviceCategories.some((c) => c.isActive && c.id === 'decor');
+        const hasMakeupActive = serviceCategories.some((c) => c.isActive && c.id === 'makeup');
+        return (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-xl max-w-lg w-full border border-[#E6EBF1] shadow-2xl overflow-hidden text-xs my-auto max-h-[90vh] flex flex-col">
+            <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3 shrink-0">
               <div>
-                <h4 className="font-serif text-xl font-normal text-stone-900">Edit Data Formulir Penjualan</h4>
-                <p className="text-[11px] text-stone-500">
-                  Sesuaikan kategori (Decor / Makeup / Decor &amp; Makeup) dan kelengkapan data.
+                <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">Edit Data Formulir Penjualan</h4>
+                <p className="text-[11px] text-[#8C8C8C] mt-0.5">
+                  {hasEditCategories
+                    ? 'Sesuaikan kategori layanan dan kelengkapan data reservasi.'
+                    : 'Sesuaikan kelengkapan data reservasi klien.'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setEditingBookingData(null)}
-                className="p-1.5 text-stone-400 hover:text-stone-900 rounded-lg hover:bg-stone-100"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                aria-label="Tutup form edit"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -5965,8 +6991,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 e.preventDefault();
                 const cat = resolveBookingCategory(editingBookingData);
                 const extraCount = Math.max(0, editingBookingData.additionalMakeupCount ?? 0);
-                const decorAmt = cat === 'makeup' ? 0 : Math.max(0, editingBookingData.decorPrice || 0);
-                const makeupAmt = cat === 'decor' ? 0 : Math.max(0, editingBookingData.makeupPrice || 0);
+                const decorAmt = hasDecorActive && cat === 'makeup' ? 0 : Math.max(0, editingBookingData.decorPrice || 0);
+                const makeupAmt = hasMakeupActive && cat === 'decor' ? 0 : Math.max(0, editingBookingData.makeupPrice || 0);
                 const extraAmt = extraCount * EXTRA_MAKEUP_FEE_PER_PERSON;
                 const recomputedTotal =
                   decorAmt + makeupAmt > 0
@@ -5975,7 +7001,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 const finalUpdated: Booking = {
                   ...editingBookingData,
-                  bookingCategory: cat,
+                  bookingCategory: editingBookingData.bookingCategory || cat,
                   decorPrice: decorAmt,
                   makeupPrice: makeupAmt,
                   additionalMakeupCount: extraCount,
@@ -5995,66 +7021,70 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }
                 setEditingBookingData(null);
               }}
-              className="space-y-3"
+              className="p-6 overflow-y-auto flex-1 space-y-3"
             >
-              <div>
-                <label className="block font-semibold text-stone-700 mb-1">Kategori</label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['decor', 'makeup', 'both'] as BookingCategory[]).map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() =>
-                        setEditingBookingData((prev) =>
-                          prev ? { ...prev, bookingCategory: cat } : null
-                        )
+              {hasEditCategories && (
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1">Kategori</label>
+                  <div className={`grid gap-1.5 ${editCategoryOptions.length >= 3 ? 'grid-cols-3' : editCategoryOptions.length === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                    {editCategoryOptions.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setEditingBookingData((prev) =>
+                            prev ? { ...prev, bookingCategory: opt.id as BookingCategory } : null
+                          )
+                        }
+                        className={`py-2 px-2 rounded-lg border font-medium ${
+                          (editingBookingData.bookingCategory || resolveBookingCategory(editingBookingData)) === opt.id
+                            ? 'bg-[#1677FF] text-white border-[#1677FF]'
+                            : 'bg-white text-[#595959] border-[#E6EBF1] hover:bg-[#FAFAFA]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(hasDecorActive || editingBookingData.decorEventType || editingBookingData.decorWidthMeters) && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-semibold text-[#595959] mb-1">Jenis Acara Dekorasi</label>
+                    <input
+                      type="text"
+                      value={editingBookingData.decorEventType || ''}
+                      onChange={(e) =>
+                        setEditingBookingData({ ...editingBookingData, decorEventType: e.target.value })
                       }
-                      className={`py-2 px-2 rounded-lg border font-medium ${
-                        resolveBookingCategory(editingBookingData) === cat
-                          ? 'bg-stone-900 text-white border-stone-900'
-                          : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
-                      }`}
-                    >
-                      {getBookingCategoryLabel(cat)}
-                    </button>
-                  ))}
+                      placeholder="Pernikahan / Lamaran / Syukuran"
+                      className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-[#595959] mb-1">Lebar Area Dekorasi Pelaminan (Meter)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={editingBookingData.decorWidthMeters ?? ''}
+                      onChange={(e) =>
+                        setEditingBookingData({
+                          ...editingBookingData,
+                          decorWidthMeters: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] tabular-nums"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Jenis Acara Dekorasi</label>
-                  <input
-                    type="text"
-                    value={editingBookingData.decorEventType || ''}
-                    onChange={(e) =>
-                      setEditingBookingData({ ...editingBookingData, decorEventType: e.target.value })
-                    }
-                    placeholder="Pernikahan / Lamaran / Syukuran"
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Lebar Area Dekorasi Pelaminan (Meter)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0"
-                    value={editingBookingData.decorWidthMeters ?? ''}
-                    onChange={(e) =>
-                      setEditingBookingData({
-                        ...editingBookingData,
-                        decorWidthMeters: e.target.value ? Number(e.target.value) : undefined,
-                      })
-                    }
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 tabular-nums"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Nama Lengkap Calon Pengantin *</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Nama Lengkap Calon Pengantin *</label>
                   <input
                     type="text"
                     required
@@ -6062,36 +7092,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onChange={(e) =>
                       setEditingBookingData({ ...editingBookingData, clientName: e.target.value })
                     }
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Nama Calon Pasangan</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Nama Calon Pasangan</label>
                   <input
                     type="text"
                     value={editingBookingData.partnerName || ''}
                     onChange={(e) =>
                       setEditingBookingData({ ...editingBookingData, partnerName: e.target.value })
                     }
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">Nama Orang Tua / Wali Pengantin</label>
+                <label className="block font-semibold text-[#595959] mb-1">Nama Orang Tua / Wali Pengantin</label>
                 <input
                   type="text"
                   value={editingBookingData.parentsName || ''}
                   onChange={(e) =>
                     setEditingBookingData({ ...editingBookingData, parentsName: e.target.value })
                   }
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">Alamat Lengkap Lokasi Acara *</label>
+                <label className="block font-semibold text-[#595959] mb-1">Alamat Lengkap Lokasi Acara *</label>
                 <input
                   type="text"
                   required
@@ -6099,13 +7129,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onChange={(e) =>
                     setEditingBookingData({ ...editingBookingData, eventLocation: e.target.value })
                   }
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                 />
               </div>
 
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Hari &amp; Tanggal Acara</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Hari &amp; Tanggal Acara</label>
                   <input
                     type="date"
                     required
@@ -6113,22 +7143,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onChange={(e) =>
                       setEditingBookingData({ ...editingBookingData, eventDate: e.target.value })
                     }
-                    className="w-full px-2.5 py-2 border border-stone-200 rounded-lg text-stone-900"
+                    className="w-full px-2.5 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Waktu Akad Nikah</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Waktu Akad Nikah</label>
                   <input
                     type="time"
                     value={editingBookingData.akadTime || ''}
                     onChange={(e) =>
                       setEditingBookingData({ ...editingBookingData, akadTime: e.target.value })
                     }
-                    className="w-full px-2.5 py-2 border border-stone-200 rounded-lg text-stone-900"
+                    className="w-full px-2.5 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Layanan Rias Tambahan</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Layanan Rias Tambahan</label>
                   <input
                     type="number"
                     min="0"
@@ -6139,14 +7169,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         additionalMakeupCount: Math.max(0, Number(e.target.value) || 0),
                       })
                     }
-                    className="w-full px-2.5 py-2 border border-stone-200 rounded-lg text-stone-900 tabular-nums"
+                    className="w-full px-2.5 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] tabular-nums"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Nomor Telepon / WhatsApp Aktif *</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Nomor Telepon / WhatsApp Aktif *</label>
                   <input
                     type="text"
                     required
@@ -6154,11 +7184,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onChange={(e) =>
                       setEditingBookingData({ ...editingBookingData, clientPhone: e.target.value })
                     }
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Akun Media Sosial</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Akun Media Sosial</label>
                   <input
                     type="text"
                     value={editingBookingData.socialMediaHandle || ''}
@@ -6168,57 +7198,80 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         socialMediaHandle: e.target.value,
                       })
                     }
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              {hasDecorActive || hasMakeupActive ? (
+                <div className={`grid gap-2.5 ${hasDecorActive && hasMakeupActive ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                  {hasDecorActive && (
+                    <div>
+                      <label className="block font-semibold text-[#595959] mb-1">Biaya Layanan Dekorasi (IDR)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="50000"
+                        value={editingBookingData.decorPrice ?? 0}
+                        onChange={(e) =>
+                          setEditingBookingData({
+                            ...editingBookingData,
+                            decorPrice: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
+                      />
+                    </div>
+                  )}
+                  {hasMakeupActive && (
+                    <div>
+                      <label className="block font-semibold text-[#595959] mb-1">Biaya Paket Tata Rias (IDR)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="50000"
+                        value={editingBookingData.makeupPrice ?? 0}
+                        onChange={(e) =>
+                          setEditingBookingData({
+                            ...editingBookingData,
+                            makeupPrice: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : (
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Biaya Layanan Dekorasi (IDR)</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Total Biaya Layanan (IDR)</label>
                   <input
                     type="number"
                     min="0"
                     step="50000"
-                    value={editingBookingData.decorPrice ?? 0}
+                    value={editingBookingData.totalPrice ?? 0}
                     onChange={(e) =>
                       setEditingBookingData({
                         ...editingBookingData,
-                        decorPrice: Math.max(0, Number(e.target.value) || 0),
+                        totalPrice: Math.max(0, Number(e.target.value) || 0),
                       })
                     }
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono tabular-nums"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
                   />
                 </div>
-                <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Biaya Paket Tata Rias (IDR)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="50000"
-                    value={editingBookingData.makeupPrice ?? 0}
-                    onChange={(e) =>
-                      setEditingBookingData({
-                        ...editingBookingData,
-                        makeupPrice: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono tabular-nums"
-                  />
-                </div>
-              </div>
+              )}
 
-              <div className="pt-3 border-t border-stone-100 flex justify-end gap-2">
+              <div className="pt-3 border-t border-[#F0F0F0] flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setEditingBookingData(null)}
-                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg font-medium"
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg font-medium"
+                  className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors"
                 >
                   Simpan Perubahan
                 </button>
@@ -6226,7 +7279,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* CREATE INVOICE FROM CONFIRMED BOOKING LIST MODAL */}
       {createInvoiceModalOpen && (() => {
@@ -6234,35 +7288,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           (b) => Boolean(b.blCode) && !b.inCode && b.status !== 'cancelled'
         );
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/70 backdrop-blur-xs overflow-y-auto">
-            <div className="bg-white rounded-2xl max-w-lg w-full p-6 border border-stone-200 shadow-2xl space-y-4 text-xs my-auto">
-              <div className="flex items-start justify-between pb-3 border-b border-stone-200">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
+            <div className="bg-white rounded-xl max-w-lg w-full border border-[#E6EBF1] shadow-2xl overflow-hidden text-xs my-auto max-h-[90vh] flex flex-col">
+              <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3 shrink-0">
                 <div>
-                  <h4 className="font-serif text-xl font-normal text-stone-900">
+                  <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
                     Pembuatan Invoice dari Booking List
                   </h4>
-                  <p className="text-xs text-stone-500 mt-0.5">
-                    Pilih data Booking List (BL) terkonfirmasi untuk menerbitkan Invoice resmi (Kode IN).
+                  <p className="text-[11px] text-[#8C8C8C] mt-0.5">
+                    Pilih Booking List (BL) terkonfirmasi untuk menerbitkan Invoice resmi (Kode IN).
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setCreateInvoiceModalOpen(false)}
-                  className="p-1.5 text-stone-400 hover:text-stone-900 rounded-lg hover:bg-stone-100"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                  aria-label="Tutup modal pembuatan invoice"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="divide-y divide-stone-100 max-h-80 overflow-y-auto">
+              <div className="px-6 py-3 divide-y divide-[#F0F0F0] max-h-80 overflow-y-auto flex-1">
                 {eligibleBookings.map((b) => (
                   <div key={b.id} className="py-3 flex items-center justify-between gap-3">
                     <div>
-                      <span className="font-mono font-semibold text-stone-900">{b.blCode}</span>
-                      <span className="mx-1.5 text-stone-300">·</span>
-                      <span className="font-mono text-stone-500">{b.clientCode}</span>
-                      <p className="font-semibold text-stone-900 mt-0.5">{b.clientName}</p>
-                      <p className="text-stone-500">
+                      <span className="font-mono font-semibold text-[#262626]">{b.blCode}</span>
+                      <span className="mx-1.5 text-[#BFBFBF]">·</span>
+                      <span className="font-mono text-[#8C8C8C]">{b.clientCode}</span>
+                      <p className="font-semibold text-[#262626] mt-0.5">{b.clientName}</p>
+                      <p className="text-[#8C8C8C]">
                         {b.serviceName} · {formatRupiah(b.totalPrice)}
                       </p>
                     </div>
@@ -6272,24 +7327,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         handleConfirmBookingToInvoice(b);
                         setCreateInvoiceModalOpen(false);
                       }}
-                      className="px-3 py-1.5 bg-stone-900 hover:bg-stone-800 text-white rounded-lg font-medium whitespace-nowrap"
+                      className="px-3 py-1.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium whitespace-nowrap transition-colors"
                     >
                       Terbitkan IN
                     </button>
                   </div>
                 ))}
                 {eligibleBookings.length === 0 && (
-                  <p className="py-6 text-center text-stone-500">
+                  <p className="py-6 text-center text-[#8C8C8C]">
                     Semua Booking List terkonfirmasi sudah memiliki Invoice.
                   </p>
                 )}
               </div>
 
-              <div className="flex justify-end pt-2 border-t border-stone-100">
+              <div className="px-6 py-3.5 bg-[#FAFAFA] border-t border-[#F0F0F0] flex justify-end shrink-0">
                 <button
                   type="button"
                   onClick={() => setCreateInvoiceModalOpen(false)}
-                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg font-medium"
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
                 >
                   Tutup
                 </button>
@@ -6306,6 +7361,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         booking={selectedInvoiceBooking}
         profile={profile}
         canEdit={!isClientRole}
+        variant="admin"
+        serviceCategories={serviceCategories}
         onUpdateBooking={(updated) => {
           if (onUpdateBooking) {
             onUpdateBooking(updated);
@@ -6326,30 +7383,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* BUKTI TRANSFER IMAGE VIEWER MODAL */}
       {viewingReceiptUrl && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/70 backdrop-blur-xs">
-          <div className="relative max-w-lg w-full bg-white rounded-2xl p-4 border border-stone-200 shadow-2xl space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-stone-200">
-              <span className="font-semibold text-xs text-stone-800">Foto Bukti Transfer Klien</span>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
+          <div className="relative max-w-lg w-full bg-white rounded-xl border border-[#E6EBF1] shadow-2xl overflow-hidden text-xs my-auto">
+            <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between">
+              <span className="font-sans text-base font-semibold tracking-tight text-[#262626]">Foto Bukti Transfer Klien</span>
               <button
                 type="button"
                 onClick={() => setViewingReceiptUrl(null)}
-                className="p-1 text-stone-400 hover:text-stone-900 rounded-lg hover:bg-stone-100"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                aria-label="Tutup foto bukti transfer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="max-h-[75vh] overflow-auto rounded-lg bg-stone-100 flex items-center justify-center p-2">
-              <img
-                src={viewingReceiptUrl}
-                alt="Bukti Transfer Pembayaran"
-                className="max-h-[70vh] w-auto object-contain rounded"
-              />
+            <div className="p-6">
+              <div className="max-h-[70vh] overflow-auto rounded-lg bg-[#F5F5F5] border border-[#E6EBF1] flex items-center justify-center p-2">
+                <img
+                  src={viewingReceiptUrl}
+                  alt="Bukti Transfer Pembayaran"
+                  className="max-h-[65vh] w-auto object-contain rounded"
+                />
+              </div>
             </div>
-            <div className="flex justify-end pt-2">
+            <div className="px-6 py-3.5 bg-[#FAFAFA] border-t border-[#F0F0F0] flex justify-end">
               <button
                 type="button"
                 onClick={() => setViewingReceiptUrl(null)}
-                className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-medium"
+                className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg text-xs font-medium transition-colors"
               >
                 Tutup
               </button>

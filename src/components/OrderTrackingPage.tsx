@@ -169,9 +169,10 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
     setUploadStatus({ type: null, message: '' });
 
     try {
-      const compressedDataUrl = await readAndCompressImage(file, 1400, 0.85, false);
-      const mimeMatch = compressedDataUrl.match(/^data:([^;]+);base64,/i);
-      const contentType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+      const webpDataUrl = await readAndCompressImage(file, 1400, 0.85, true);
+      if (!webpDataUrl.startsWith('data:image/webp;base64,')) {
+        throw new Error('Gambar bukti transfer wajib terkonversi ke WebP sebelum diunggah.');
+      }
 
       const targetCode = activeBooking.soCode || activeBooking.bookingCode;
       const targetPhone = phoneInput.trim() || activeBooking.clientPhone;
@@ -179,8 +180,8 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
       const res = await uploadPublicOrderReceipt({
         orderCode: targetCode,
         phone: targetPhone,
-        contentType,
-        base64Data: compressedDataUrl,
+        contentType: 'image/webp',
+        base64Data: webpDataUrl,
         paymentSenderName: senderName.trim() || undefined,
         selectedBankName: selectedBankLabel || activeBooking.selectedBankName || undefined,
       });
@@ -356,7 +357,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                   placeholder="Contoh: 081234567890"
                   value={phoneInput}
                   onChange={(e) => setPhoneInput(e.target.value)}
-                  className="w-full h-9 px-3 text-xs font-mono border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                  className="w-full h-9 px-3 text-xs font-sans tabular-nums border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
                 />
               </div>
 
@@ -406,7 +407,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                           {item.serviceName}
                         </p>
                       </div>
-                      <span className="font-mono text-xs font-semibold text-stone-900 tabular-nums shrink-0">
+                      <span className="financial-amount text-xs font-semibold text-stone-900 shrink-0">
                         {formatRupiah(item.totalPrice)}
                       </span>
                     </button>
@@ -514,7 +515,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                           ? 'Target Pembayaran Lunas (100%)'
                           : `Nominal Uang Muka / DP (${dpPercentage}%)`}
                       </span>
-                      <p className="font-serif text-2xl font-bold text-stone-900 tabular-nums">
+                      <p className="financial-amount text-2xl font-semibold text-stone-900">
                         {formatRupiah(
                           activeBooking.dpPaid > 0
                             ? paymentSummary.remaining
@@ -694,7 +695,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                                   {catName} · {item.quantity} x {formatRupiah(item.unitPrice)}
                                 </p>
                               </div>
-                              <span className="font-mono text-sm font-semibold text-stone-900 tabular-nums shrink-0">
+                              <span className="financial-amount text-sm font-semibold text-stone-900 shrink-0">
                                 {formatRupiah(item.subtotal)}
                               </span>
                             </div>
@@ -703,8 +704,8 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                                 {item.addons.map((addon) => (
                                   <li key={addon.id} className="flex justify-between gap-2">
                                     <span>+ {addon.name}</span>
-                                    <span className="font-mono tabular-nums">
-                                      +{formatRupiah(addon.price)}
+                                    <span className="financial-amount">
+                                    +{formatRupiah(addon.price)}
                                     </span>
                                   </li>
                                 ))}
@@ -721,7 +722,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                           </p>
                           <p className="text-stone-500 mt-0.5">Paket Layanan Studio</p>
                         </div>
-                        <span className="font-mono text-sm font-semibold text-stone-900 tabular-nums">
+                        <span className="financial-amount text-sm font-semibold text-stone-900">
                           {formatRupiah(
                             activeBooking.subtotalPrice || activeBooking.totalPrice
                           )}
@@ -740,7 +741,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                             {formatRupiah(EXTRA_MAKEUP_FEE_PER_PERSON)}
                           </p>
                         </div>
-                        <span className="font-mono font-semibold text-stone-900 tabular-nums">
+                        <span className="financial-amount font-semibold text-stone-900">
                           {formatRupiah(
                             (activeBooking.additionalMakeupCount || 0) *
                               EXTRA_MAKEUP_FEE_PER_PERSON
@@ -756,15 +757,15 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                         <span>
                           Potongan Kupon {activeBooking.promoCode ? `(${activeBooking.promoCode})` : ''}
                         </span>
-                        <span className="font-mono tabular-nums">
-                          - {formatRupiah(activeBooking.discount)}
+                        <span className="financial-amount">
+                        - {formatRupiah(activeBooking.discount)}
                         </span>
                       </div>
                     ) : null}
 
                     <div className="flex justify-between items-center pt-1 text-sm font-semibold text-stone-900">
                       <span>Total Tagihan</span>
-                      <span className="font-serif text-lg font-bold tabular-nums">
+                      <span className="financial-amount text-lg font-semibold">
                         {formatRupiah(activeBooking.totalPrice)}
                       </span>
                     </div>
@@ -789,7 +790,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
 
                     <div className="flex justify-between text-stone-600">
                       <span>Sudah Diverifikasi Admin</span>
-                      <span className="font-mono font-semibold text-emerald-700 tabular-nums">
+                      <span className="financial-amount font-semibold text-emerald-700">
                         {formatRupiah(activeBooking.dpPaid || 0)}
                       </span>
                     </div>
@@ -820,7 +821,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                     <Phone className="w-4 h-4 text-stone-500 mt-0.5 shrink-0" />
                     <div>
                       <span className="text-stone-500 block">Kontak Pemesan</span>
-                      <span className="font-semibold text-stone-900 font-mono">
+                      <span className="font-semibold text-stone-900 font-sans tabular-nums">
                         +{activeBooking.clientPhone}
                       </span>
                     </div>

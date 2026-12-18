@@ -43,28 +43,12 @@ const BASE_URL = 'https://www.emsifa.com/api-wilayah-indonesia/v2';
 const memoryCache = new Map<string, any>();
 
 async function fetchWithCache<T>(endpoint: string): Promise<T> {
-  const cacheKey = `wilayah_cache_${endpoint}`;
-
   // 1. Check in-memory cache
   if (memoryCache.has(endpoint)) {
     return memoryCache.get(endpoint) as T;
   }
 
-  // 2. Check localStorage cache
-  if (typeof window !== 'undefined') {
-    try {
-      const stored = localStorage.getItem(cacheKey);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        memoryCache.set(endpoint, parsed);
-        return parsed as T;
-      }
-    } catch {
-      // Ignore localStorage read errors
-    }
-  }
-
-  // 3. Fetch from API
+  // 2. Fetch from API
   const response = await fetch(`${BASE_URL}${endpoint}`);
   if (!response.ok) {
     throw new Error(`Gagal memuat data wilayah: HTTP ${response.status}`);
@@ -73,15 +57,8 @@ async function fetchWithCache<T>(endpoint: string): Promise<T> {
   const json = await response.json();
   const data = (json && json.data) ? json.data : json;
 
-  // Save to caches
+  // Save to runtime memory cache
   memoryCache.set(endpoint, data);
-  if (typeof window !== 'undefined') {
-    try {
-      localStorage.setItem(cacheKey, JSON.stringify(data));
-    } catch {
-      // Ignore quota exceeded errors
-    }
-  }
 
   return data as T;
 }

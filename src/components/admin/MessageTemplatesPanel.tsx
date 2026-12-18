@@ -64,13 +64,13 @@ function renderWhatsAppFormattedLine(line: string, lineIdx: number): React.React
     const raw = match[0];
     if (raw.startsWith('*') && raw.endsWith('*')) {
       tokens.push(
-        <strong key={`${lineIdx}-${partIdx++}`} className="font-semibold text-stone-950">
+        <strong key={`${lineIdx}-${partIdx++}`} className="font-semibold text-[#262626]">
           {raw.slice(1, -1)}
         </strong>
       );
     } else if (raw.startsWith('_') && raw.endsWith('_')) {
       tokens.push(
-        <em key={`${lineIdx}-${partIdx++}`} className="italic text-stone-700">
+        <em key={`${lineIdx}-${partIdx++}`} className="italic text-[#595959]">
           {raw.slice(1, -1)}
         </em>
       );
@@ -325,8 +325,10 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
       if (authToken) {
         const res = await fetch('/api/integrations/config', {
           method: 'PUT',
+          credentials: 'same-origin',
           headers: {
             'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
             Authorization: `Bearer ${authToken}`,
           },
           body: JSON.stringify({
@@ -397,7 +399,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
       }
     } else {
       const waUrl = createDirectWhatsAppUrl(item.booking.clientPhone, message);
-      window.open(waUrl, '_blank');
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
       onAddReminderLog(item.booking.id, {
         id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         timestamp: new Date().toISOString(),
@@ -451,35 +453,27 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Header Bar */}
-      <div className="bg-white p-5 rounded-xl border border-stone-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-stone-600">
-            <span className="font-semibold text-stone-700">Otomasi WhatsApp Fonnte</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">{enabledCount} dari {MESSAGE_TEMPLATE_DEFINITIONS.length} template aktif</span>
-            <span aria-hidden="true">·</span>
-            <span className={hasFonnteToken ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
-              {hasFonnteToken ? 'Fonnte Gateway Siap' : 'Mode Kirim Manual WA'}
-            </span>
-          </div>
-          <h3 className="font-serif text-xl font-normal text-stone-950 mt-1">
-            Pengaturan Template Pesan Otomatis
-          </h3>
-          <p className="text-xs text-stone-600 mt-0.5">
-            Atur isi pesan untuk pesanan baru, konfirmasi, pembayaran, tagihan terlambat (3–30 hari), pengingat acara (H-7 s.d. H-0), hingga permintaan ulasan.
-          </p>
+      {/* Compact Action & Status Bar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[#595959]">
+          <span className="tabular-nums font-medium">
+            <strong className="text-[#262626]">{enabledCount}</strong> / {MESSAGE_TEMPLATE_DEFINITIONS.length} template aktif
+          </span>
+          <span className="text-[#D9D9D9]" aria-hidden="true">•</span>
+          <span className={hasFonnteToken ? 'text-[#389E0D] font-semibold' : 'text-[#D48806] font-semibold'}>
+            {hasFonnteToken ? 'Fonnte Gateway Siap' : 'Mode Kirim Manual WA'}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="inline-flex items-center p-1 bg-stone-100 rounded-lg text-xs">
+          <div className="inline-flex items-center p-1 bg-[#F5F5F5] rounded-lg text-xs">
             <button
               type="button"
               onClick={() => setSubView('editor')}
               className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
                 subView === 'editor'
-                  ? 'bg-white text-stone-900 shadow-2xs'
-                  : 'text-stone-600 hover:text-stone-900'
+                  ? 'bg-white text-[#262626] shadow-2xs'
+                  : 'text-slate-600 hover:text-[#1677FF]'
               }`}
             >
               Editor Template
@@ -489,13 +483,13 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
               onClick={() => setSubView('queue')}
               className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
                 subView === 'queue'
-                  ? 'bg-white text-stone-900 shadow-2xs'
-                  : 'text-stone-600 hover:text-stone-900'
+                  ? 'bg-white text-[#262626] shadow-2xs'
+                  : 'text-slate-600 hover:text-[#1677FF]'
               }`}
             >
               <span>Antrean Siap Kirim</span>
               {pendingQueueCount > 0 && (
-                <span className="font-mono text-[10px] font-bold px-1.5 py-0.2 rounded bg-stone-900 text-white tabular-nums">
+                <span className="font-mono text-[10px] font-bold px-1.5 py-0.2 rounded bg-[#1677FF] text-white tabular-nums">
                   {pendingQueueCount}
                 </span>
               )}
@@ -506,9 +500,9 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
             type="button"
             disabled={isSaving}
             onClick={handleSaveAll}
-            className="h-9 px-4 bg-stone-900 hover:bg-stone-800 disabled:opacity-60 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-60 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
-            <Save className="w-3.5 h-3.5 text-amber-200" />
+            <Save className="w-3.5 h-3.5 text-white" />
             <span>{isSaving ? 'Menyimpan...' : hasUnsavedChanges ? 'Simpan Perubahan *' : 'Simpan Template'}</span>
           </button>
         </div>
@@ -518,14 +512,14 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
         <div
           className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
             saveFeedback.type === 'ok'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-rose-50 border-rose-200 text-rose-900'
+              ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#237804]'
+              : 'bg-[#FFF1F0] border-[#FFA39E] text-[#A8071A]'
           }`}
         >
           {saveFeedback.type === 'ok' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-[#389E0D] shrink-0" />
           ) : (
-            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-[#CF1322] shrink-0" />
           )}
           <span>{saveFeedback.text}</span>
         </div>
@@ -534,12 +528,12 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
       {subView === 'editor' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* LEFT RAIL: Daftar 12 Template Terkelompok */}
-          <div className="lg:col-span-4 bg-white rounded-xl border border-stone-200 shadow-xs divide-y divide-stone-100 overflow-hidden">
+          <div className="lg:col-span-4 bg-white rounded-xl border border-[#E6EBF1] shadow-xs divide-y divide-[#F0F0F0] overflow-hidden">
             {CATEGORY_GROUPS.map((group) => {
               const items = MESSAGE_TEMPLATE_DEFINITIONS.filter((d) => d.category === group.id);
               return (
                 <div key={group.id} className="p-3 space-y-1">
-                  <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-stone-600">
+                  <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-600">
                     {group.label}
                   </div>
                   {items.map((item) => {
@@ -553,15 +547,15 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                         onClick={() => setSelectedKey(item.key)}
                         className={`w-full text-left px-3 py-2.5 rounded-lg transition-colors flex items-center justify-between gap-2 ${
                           isSelected
-                            ? 'bg-stone-900 text-white'
-                            : 'hover:bg-stone-50 text-stone-800'
+                            ? 'bg-[#1677FF] text-white'
+                            : 'hover:bg-[#FAFAFA] text-slate-800'
                         }`}
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-medium truncate">{item.label}</div>
                           <div
                             className={`text-[10px] truncate mt-0.5 ${
-                              isSelected ? 'text-stone-300' : 'text-stone-500'
+                              isSelected ? 'text-[#BFBFBF]' : 'text-[#8C8C8C]'
                             }`}
                           >
                             {item.shortLabel}
@@ -572,10 +566,10 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                             isSelected
                               ? isEnabled
                                 ? 'text-emerald-300'
-                                : 'text-stone-400'
+                                : 'text-[#8C8C8C]'
                               : isEnabled
-                              ? 'text-emerald-700'
-                              : 'text-stone-400'
+                              ? 'text-[#389E0D]'
+                              : 'text-[#8C8C8C]'
                           }`}
                         >
                           {isEnabled ? 'Aktif' : 'Nonaktif'}
@@ -589,16 +583,16 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
           </div>
 
           {/* RIGHT WORKSPACE: Editor + Sisip Variabel + Live Preview */}
-          <div className="lg:col-span-8 space-y-5">
+          <div className="lg:col-span-8 space-y-4">
             {/* Editor Panel */}
-            <div className="bg-white p-5 rounded-xl border border-stone-200 shadow-xs space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-3.5 border-b border-stone-100">
+            <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-3 border-b border-[#F0F0F0]">
                 <div>
-                  <div className="text-[11px] text-stone-600 font-semibold">
+                  <div className="text-[11px] text-slate-600 font-semibold">
                     {activeDef.categoryLabel}
                   </div>
-                  <h4 className="font-serif text-lg font-normal text-stone-950 mt-0.5">{activeDef.label}</h4>
-                  <p className="text-xs text-stone-600 mt-0.5">{activeDef.triggerDescription}</p>
+                  <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626] mt-0.5">{activeDef.label}</h4>
+                  <p className="text-xs text-slate-600 mt-0.5">{activeDef.triggerDescription}</p>
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0">
@@ -607,11 +601,11 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                     role="switch"
                     aria-checked={activeTemplate.enabled}
                     onClick={() => handleToggleTemplate(selectedKey, !activeTemplate.enabled)}
-                    className="inline-flex items-center gap-2 text-xs font-medium text-stone-700 select-none cursor-pointer"
+                    className="inline-flex items-center gap-2 text-xs font-medium text-[#595959] select-none cursor-pointer"
                   >
                     <span
                       className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ${
-                        activeTemplate.enabled ? 'bg-emerald-600' : 'bg-stone-300'
+                        activeTemplate.enabled ? 'bg-emerald-600' : 'bg-[#D9D9D9]'
                       }`}
                     >
                       <span
@@ -629,7 +623,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                     type="button"
                     onClick={handleResetSingle}
                     title="Kembalikan isi template bawaan"
-                    className="h-8 px-2.5 text-xs font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-100 rounded-lg border border-stone-200 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                    className="h-8 px-2.5 text-xs font-medium text-slate-600 hover:text-[#1677FF] hover:bg-[#F5F5F5] rounded-lg border border-[#E6EBF1] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Reset Default</span>
@@ -640,10 +634,10 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
               {/* Sisip Variabel Cepat */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-stone-700">
+                  <span className="text-[11px] font-semibold text-[#595959]">
                     Sisip Variabel Cepat (klik untuk menambahkan ke posisi kursor)
                   </span>
-                  <span className="text-[10px] text-stone-400">
+                  <span className="text-[10px] text-[#8C8C8C]">
                     Gunakan *teks* untuk tebal, _teks_ untuk miring
                   </span>
                 </div>
@@ -658,8 +652,8 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                         title={`Sisipkan ${v.label} (contoh: ${v.example})`}
                         className={`px-2 py-1 rounded-md text-[11px] font-mono transition-colors inline-flex items-center gap-1 border whitespace-nowrap ${
                           isSuggested
-                            ? 'bg-amber-50/80 border-amber-200 text-amber-950 hover:bg-amber-100'
-                            : 'bg-stone-50 border-stone-200 text-stone-700 hover:bg-stone-100'
+                            ? 'bg-[#FFFBE6] border-[#FFE58F] text-[#AD6800] hover:bg-[#FFF1B8]'
+                            : 'bg-[#FAFAFA] border-[#E6EBF1] text-[#595959] hover:bg-[#F5F5F5]'
                         }`}
                       >
                         <Plus className="w-2.5 h-2.5 opacity-70" />
@@ -672,8 +666,8 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
 
               {/* Message Textarea */}
               <div>
-                <div className="flex items-center justify-between text-[11px] text-stone-500 mb-1.5">
-                  <label htmlFor="message-template-editor" className="font-semibold text-stone-700">
+                <div className="flex items-center justify-between text-[11px] text-[#8C8C8C] mb-1.5">
+                  <label htmlFor="message-template-editor" className="font-semibold text-[#595959]">
                     Isi Template Pesan WhatsApp
                   </label>
                   <span className="font-mono tabular-nums">
@@ -686,30 +680,30 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                   rows={10}
                   value={activeTemplate.content}
                   onChange={(e) => handleContentChange(e.target.value)}
-                  className="w-full p-3.5 text-xs font-mono leading-relaxed border border-stone-200 rounded-xl bg-stone-50/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-900/15 text-stone-900"
+                  className="w-full p-3.5 text-xs font-mono leading-relaxed border border-[#E6EBF1] rounded-xl bg-[#FAFAFA] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1677FF]/20 focus:border-[#1677FF] text-[#262626]"
                   placeholder="Tulis pesan template dengan placeholder seperti {clientName}..."
                 />
               </div>
             </div>
 
             {/* Live Preview Panel */}
-            <div className="bg-white p-5 rounded-xl border border-stone-200 shadow-xs space-y-3.5">
+            <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <Eye className="w-4 h-4 text-stone-600" />
-                  <h4 className="font-serif text-base font-semibold text-stone-950">
+                  <Eye className="w-4 h-4 text-slate-600" />
+                  <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
                     Preview Live Pesan WhatsApp
                   </h4>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <label className="text-[11px] text-stone-500 whitespace-nowrap">
+                  <label className="text-[11px] text-[#8C8C8C] whitespace-nowrap">
                     Data Simulasi:
                   </label>
                   <select
                     value={previewBookingId}
                     onChange={(e) => setPreviewBookingId(e.target.value)}
-                    className="h-8 px-2.5 text-xs border border-stone-200 rounded-lg bg-white text-stone-800 max-w-[230px]"
+                    className="h-8 px-2.5 text-xs border border-[#E6EBF1] rounded-lg bg-white text-slate-800 max-w-[230px]"
                   >
                     <option value="sample">Contoh Data Simulasi (Nadia)</option>
                     {bookings.slice(0, 15).map((b) => (
@@ -722,17 +716,17 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
               </div>
 
               {/* WhatsApp-style clean preview container */}
-              <div className="p-4 sm:p-5 rounded-xl bg-[#EFEAE2] border border-stone-200/80">
-                <div className="max-w-lg bg-white rounded-xl rounded-tl-xs p-4 shadow-2xs border border-stone-200/60 space-y-1 text-[13px] text-stone-800 leading-relaxed">
+              <div className="p-4 sm:p-5 rounded-xl bg-[#EFEAE2] border border-[#E6EBF1]">
+                <div className="max-w-lg bg-white rounded-xl rounded-tl-xs p-4 shadow-2xs border border-[#E6EBF1] space-y-1 text-[13px] text-slate-800 leading-relaxed">
                   {renderedPreview.split('\n').map((line, i) => (
                     <div key={i} className="break-words">
                       {renderWhatsAppFormattedLine(line, i)}
                     </div>
                   ))}
-                  <div className="pt-1.5 flex items-center justify-end gap-1 text-[10px] text-stone-400 font-mono tabular-nums">
+                  <div className="pt-1.5 flex items-center justify-end gap-1 text-[10px] text-[#8C8C8C] font-mono tabular-nums">
                     <span>{profile.atelierName}</span>
                     <span>·</span>
-                    <Check className="w-3 h-3 text-emerald-600" />
+                    <Check className="w-3 h-3 text-[#389E0D]" />
                   </div>
                 </div>
               </div>
@@ -740,8 +734,8 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
               {/* Quick 1-click test action on real selected booking */}
               {previewBooking.id !== 'sample-preview' && (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-                  <span className="text-stone-500">
-                    Tujuan pratinjau: <strong className="text-stone-800">{previewBooking.clientName}</strong> (+{previewBooking.clientPhone})
+                  <span className="text-[#8C8C8C]">
+                    Tujuan pratinjau: <strong className="text-slate-800">{previewBooking.clientName}</strong> (+{previewBooking.clientPhone})
                   </span>
                   <div className="flex items-center gap-2">
                     <a
@@ -761,13 +755,13 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
         </div>
       ) : (
         /* SUB-VIEW 2: ANTREAN PENGINGAT & JATUH TEMPO HARI INI */
-        <div className="bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
-          <div className="p-5 border-b border-stone-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden">
+          <div className="p-4 border-b border-[#F0F0F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h4 className="font-serif text-lg font-normal text-stone-950">
+              <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
                 Antrean Pengingat Acara &amp; Pembayaran Terlambat
               </h4>
-              <p className="text-xs text-stone-600 mt-0.5">
+              <p className="text-xs text-slate-600 mt-0.5">
                 Daftar pesanan yang hari ini memenuhi jadwal H-7, H-3, H-1, Hari-H, selesai acara, atau keterlambatan pembayaran 3–30 hari.
               </p>
             </div>
@@ -775,9 +769,9 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
               type="button"
               disabled={!hasFonnteToken || !authToken || isBatchSending || pendingQueueCount === 0}
               onClick={handleSendAllPending}
-              className="h-9 px-4 bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors shrink-0"
+              className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-50 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors shrink-0"
             >
-              <Send className="w-3.5 h-3.5 text-amber-200" />
+              <Send className="w-3.5 h-3.5 text-white" />
               <span>
                 {isBatchSending
                   ? 'Mengirim Batch...'
@@ -787,14 +781,14 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
           </div>
 
           {queueFeedback && (
-            <div className="mx-5 mt-4 p-3 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-800">
+            <div className="mx-5 mt-4 p-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg text-xs text-slate-800">
               {queueFeedback}
             </div>
           )}
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-[13px] text-stone-800">
-              <thead className="bg-stone-100/90 border-b border-stone-200 text-stone-700 font-bold uppercase tracking-wider text-[11px]">
+            <table className="w-full text-left text-[13px] text-slate-800">
+              <thead className="bg-[#FAFAFA] border-b border-[#E6EBF1] text-[#595959] font-bold uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="p-3.5">Pesanan &amp; Client</th>
                   <th className="p-3.5">Template Pemicu</th>
@@ -803,36 +797,36 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                   <th className="p-3.5 text-right">Kirim 1-Klik</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-stone-100">
+              <tbody className="divide-y divide-[#F0F0F0]">
                 {dueQueueItems.map((item) => {
                   const rowId = `${item.booking.id}-${item.templateKey}`;
                   const isBusy = dispatchingId === rowId;
                   const isTplActive = Boolean(draftTemplates[item.templateKey]?.enabled);
                   return (
-                    <tr key={rowId} className="hover:bg-stone-50/70 transition-colors">
+                    <tr key={rowId} className="hover:bg-[#FAFAFA] transition-colors">
                       <td className="p-3.5">
-                        <div className="font-semibold text-stone-900">
+                        <div className="font-semibold text-[#262626]">
                           {item.booking.clientName}
                         </div>
-                        <div className="text-[11px] font-mono text-stone-500 tabular-nums">
+                        <div className="text-[11px] font-mono text-[#8C8C8C] tabular-nums">
                           {item.booking.soCode || item.booking.bookingCode} · +{item.booking.clientPhone}
                         </div>
                       </td>
                       <td className="p-3.5">
-                        <div className="font-medium text-stone-900">{item.templateLabel}</div>
-                        <div className="text-[11px] text-stone-500">
+                        <div className="font-medium text-[#262626]">{item.templateLabel}</div>
+                        <div className="text-[11px] text-[#8C8C8C]">
                           {isTplActive ? 'Template aktif' : 'Template nonaktif'}
                         </div>
                       </td>
-                      <td className="p-3.5 text-stone-600 tabular-nums">{item.reason}</td>
+                      <td className="p-3.5 text-slate-600 tabular-nums">{item.reason}</td>
                       <td className="p-3.5">
                         {item.alreadySent ? (
-                          <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
+                          <span className="text-[#389E0D] font-medium inline-flex items-center gap-1">
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>Sudah Dikirim</span>
                           </span>
                         ) : (
-                          <span className="text-amber-700 font-medium inline-flex items-center gap-1">
+                          <span className="text-[#D48806] font-medium inline-flex items-center gap-1">
                             <Clock className="w-3.5 h-3.5" />
                             <span>Siap Dikirim</span>
                           </span>
@@ -849,9 +843,9 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                                 ? 'Kirim otomatis via Fonnte Gateway'
                                 : 'Token Fonnte belum aktif di Secrets server'
                             }
-                            className="h-8 px-2.5 bg-stone-900 hover:bg-stone-800 disabled:opacity-45 text-white rounded-lg text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                            className="h-8 px-2.5 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-45 text-white rounded-lg text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap transition-colors"
                           >
-                            <Sparkles className="w-3 h-3 text-amber-200" />
+                            <Sparkles className="w-3 h-3 text-white" />
                             <span>{isBusy ? 'Mengirim...' : 'Fonnte'}</span>
                           </button>
                           <button
@@ -869,7 +863,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                 })}
                 {dueQueueItems.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="p-8 text-center text-stone-500">
+                    <td colSpan={5} className="p-8 text-center text-[#8C8C8C]">
                       Tidak ada pesanan yang jatuh tempo terlambat (3–30 hari) maupun masuk jadwal H-7 / H-3 / H-1 / Hari-H hari ini.
                     </td>
                   </tr>

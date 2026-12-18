@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { MUAProfile, HomepageConfig } from '../types/mua';
 import { INITIAL_HOMEPAGE_CONFIG } from '../data/initialData';
+import { getAuthUser, subscribeAuthSession, restoreAuthSession } from '../lib/authSession';
 import { User, Menu, X } from 'lucide-react';
 
 interface NavbarProps {
@@ -26,28 +27,20 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<{ name: string; role: string } | null>(() => {
-    if (typeof window === 'undefined') return null;
-    try {
-      const token = localStorage.getItem('aura_auth_token');
-      const raw = localStorage.getItem('aura_auth_user');
-      return token && raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
+    const u = getAuthUser();
+    return u ? { name: u.name, role: u.role } : null;
   });
 
   useEffect(() => {
     const syncUser = () => {
-      try {
-        const token = localStorage.getItem('aura_auth_token');
-        const raw = localStorage.getItem('aura_auth_user');
-        setCurrentUser(token && raw ? JSON.parse(raw) : null);
-      } catch {
-        setCurrentUser(null);
-      }
+      const u = getAuthUser();
+      setCurrentUser(u ? { name: u.name, role: u.role } : null);
     };
-    window.addEventListener('storage', syncUser);
-    return () => window.removeEventListener('storage', syncUser);
+    const unsubscribe = subscribeAuthSession(syncUser);
+    restoreAuthSession().then((u) => {
+      setCurrentUser(u ? { name: u.name, role: u.role } : null);
+    });
+    return unsubscribe;
   }, []);
 
   const showPricingLink = homepageConfig?.pricing?.visible !== false;

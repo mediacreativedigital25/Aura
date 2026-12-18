@@ -8,6 +8,7 @@
 }
 
 @layer base {
+  html,
   body {
     font-family: var(--font-sans);
     color: #1c1917;
@@ -15,26 +16,32 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+
+  input,
+  button,
+  select,
+  textarea {
+    font-family: inherit;
+  }
 }
 
-/* Professional corporate / editorial typography refinements */
+/* Professional corporate typography for Dashboard & Admin */
 .dashboard-font {
   font-family: var(--font-sans);
   letter-spacing: -0.011em;
 }
 
 .dashboard-title {
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   letter-spacing: -0.02em;
-  font-weight: 500;
+  font-weight: 600;
 }
 
-/* Professional financial number display for card nominals */
+/* Standardized financial & KPI number display across cards, catalogs, and transactions */
 .financial-amount {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums lining-nums;
-  letter-spacing: -0.03em;
-  font-weight: 600;
+  letter-spacing: -0.025em;
 }
 
 /* Custom subtle scrollbar */

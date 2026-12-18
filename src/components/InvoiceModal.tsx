@@ -1,5 +1,5 @@
 import React from 'react';
-import { Booking, MUAProfile } from '../types/mua';
+import { Booking, MUAProfile, ServiceCategoryItem } from '../types/mua';
 import { store } from '../lib/store';
 import { formatRupiah, formatIndonesianDate } from '../lib/fonnte';
 import {
@@ -17,6 +17,8 @@ interface InvoiceModalProps {
   profile: MUAProfile;
   canEdit?: boolean;
   onUpdateBooking?: (booking: Booking) => void;
+  variant?: 'public' | 'admin';
+  serviceCategories?: ServiceCategoryItem[];
 }
 
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({
@@ -26,7 +28,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   profile,
   canEdit = false,
   onUpdateBooking,
+  variant = 'public',
+  serviceCategories,
 }) => {
+  const isAdmin = variant === 'admin';
   const [copied, setCopied] = React.useState(false);
 
   if (!isOpen || !booking) return null;
@@ -39,7 +44,33 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     `IN${new Date(booking.createdAt).getFullYear()}${String(new Date(booking.createdAt).getMonth() + 1).padStart(2, '0')}${booking.bookingCode.replace(/[^0-9]/g, '').slice(-4) || '0001'}`;
 
   const category = resolveBookingCategory(booking);
-  const categoryLabel = getBookingCategoryLabel(category);
+  const activeServiceCategories = Array.isArray(serviceCategories)
+    ? serviceCategories.filter((c) => c.isActive)
+    : null;
+  const categoryLabel = (() => {
+    if (activeServiceCategories === null) {
+      return getBookingCategoryLabel(category);
+    }
+    if (activeServiceCategories.length === 0) {
+      return '';
+    }
+    const decorCatObj = activeServiceCategories.find((c) => c.id === 'decor');
+    const makeupCatObj = activeServiceCategories.find((c) => c.id === 'makeup');
+    if (category === 'both' && decorCatObj && makeupCatObj) {
+      return `${decorCatObj.name} & ${makeupCatObj.name}`;
+    }
+    const exactMatch = activeServiceCategories.find(
+      (c) =>
+        c.id === booking.bookingCategory ||
+        (booking.cartItems || []).some(
+          (item) => item.division === c.id || item.name.toLowerCase().includes(c.name.toLowerCase())
+        )
+    );
+    if (exactMatch) return exactMatch.name;
+    if (category === 'decor' && decorCatObj) return decorCatObj.name;
+    if (category === 'makeup' && makeupCatObj) return makeupCatObj.name;
+    return '';
+  })();
   const breakdown = getBookingCategoryBreakdown(booking);
   const extraGuests = breakdown.extraMakeupCount;
   const extraGuestTotal = breakdown.extraMakeupAmount;
@@ -166,8 +197,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
 *${profile.atelierName}*
 ----------------------------------------
 Nomor Faktur: ${invoiceNumber}
-Kategori    : ${categoryLabel}
-${booking.clientCode ? `Nomor Identitas Klien : ${booking.clientCode}\n` : ''}${booking.soCode ? `Nomor Pesanan (SO)    : ${booking.soCode}\n` : ''}${booking.blCode ? `Nomor Booking List    : ${booking.blCode}\n` : ''}Kode Reservasi        : ${booking.bookingCode}
+${categoryLabel ? `Kategori    : ${categoryLabel}\n` : ''}${booking.clientCode ? `Nomor Identitas Klien : ${booking.clientCode}\n` : ''}${booking.soCode ? `Nomor Pesanan (SO)    : ${booking.soCode}\n` : ''}${booking.blCode ? `Nomor Booking List    : ${booking.blCode}\n` : ''}Kode Reservasi        : ${booking.bookingCode}
 Nama Pemesan: ${booking.clientName}
 ${booking.partnerName ? `Pasangan    : ${booking.partnerName}\n` : ''}${booking.parentsName ? `Orang Tua / Wali: ${booking.parentsName}\n` : ''}No. Telepon / WhatsApp: +${booking.clientPhone}
 ${booking.socialMediaHandle ? `Media Sosial: ${booking.socialMediaHandle}\n` : ''}Jadwal Acara: ${formatIndonesianDate(booking.eventDate)} · Akad ${booking.akadTime || '-'} WIB · Kedatangan Tim ${booking.eventTime} WIB
@@ -192,11 +222,10 @@ Terima kasih telah mempercayakan momen berharga Anda pada ${profile.atelierName}
   };
 
   const handleSendWhatsApp = () => {
-    const text = `Halo Kak ${booking.clientName}, berikut kami lampirkan ringkasan *Faktur Penjualan Resmi* (${categoryLabel}) untuk jadwal ${booking.serviceName} pada tanggal ${formatIndonesianDate(booking.eventDate)}:
+    const text = `Halo Kak ${booking.clientName}, berikut kami lampirkan ringkasan *Faktur Penjualan Resmi*${categoryLabel ? ` (${categoryLabel})` : ''} untuk jadwal ${booking.serviceName} pada tanggal ${formatIndonesianDate(booking.eventDate)}:
 
 *Nomor Invoice:* ${invoiceNumber}
-*Kategori:* ${categoryLabel}
-*Kode Client:* ${booking.clientCode || '-'}
+${categoryLabel ? `*Kategori:* ${categoryLabel}\n` : ''}*Kode Client:* ${booking.clientCode || '-'}
 *Total:* ${formatRupiah(grossTotal)}
 *Diskon:* ${formatRupiah(discount)}
 *Netto:* ${formatRupiah(netto)}
@@ -205,23 +234,67 @@ Silakan simpan faktur ini sebagai bukti transaksi resmi ${profile.atelierName}. 
 
     const cleanPhone = booking.clientPhone.replace(/[^0-9]/g, '');
     const finalPhone = cleanPhone.startsWith('0') ? `62${cleanPhone.slice(1)}` : cleanPhone;
-    window.open(`https://wa.me/${finalPhone}?text=${encodeURIComponent(text)}`, '_blank');
+    window.open(
+      `https://wa.me/${finalPhone}?text=${encodeURIComponent(text)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-950/60 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-white print:static">
-      <div className="relative w-full max-w-2xl bg-white rounded-2xl border border-stone-200/90 shadow-2xl overflow-hidden my-auto print:border-none print:shadow-none print:rounded-none print:w-full">
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-white print:static ${
+        isAdmin ? 'bg-slate-900/50' : 'bg-stone-950/60'
+      }`}
+    >
+      <div
+        className={`relative w-full max-w-2xl bg-white shadow-2xl overflow-hidden my-auto flex flex-col max-h-[92vh] print:max-h-none print:border-none print:shadow-none print:rounded-none print:w-full ${
+          isAdmin ? 'rounded-xl border border-[#E6EBF1]' : 'rounded-2xl border border-stone-200/90'
+        }`}
+      >
         {/* Top Control Bar (Hidden when printing) */}
-        <div className="p-4 bg-stone-900 text-white flex items-center justify-between gap-3 print:hidden">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-amber-300" />
-            <span className="text-xs font-semibold tracking-wide">Faktur Penjualan &amp; Dokumen Resmi Studio</span>
+        <div
+          className={`flex items-center justify-between gap-3 shrink-0 print:hidden ${
+            isAdmin
+              ? 'px-6 py-4 bg-white border-b border-[#F0F0F0] text-[#262626]'
+              : 'p-4 bg-stone-900 text-white'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {isAdmin ? (
+              <div className="w-8 h-8 rounded-lg bg-[#E6F4FF] text-[#1677FF] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+            ) : (
+              <ShieldCheck className="w-4 h-4 text-amber-300 shrink-0" />
+            )}
+            <div className="min-w-0">
+              <span
+                className={`block truncate ${
+                  isAdmin
+                    ? 'font-sans text-base font-semibold tracking-tight text-[#262626] leading-snug'
+                    : 'text-xs font-semibold tracking-wide'
+                }`}
+              >
+                {isAdmin ? 'Faktur Penjualan & Dokumen Resmi' : 'Faktur Penjualan & Dokumen Resmi Studio'}
+              </span>
+              {isAdmin && (
+                <span className="text-[11px] text-[#8C8C8C] block truncate">
+                  {invoiceNumber} · {booking.clientName}
+                </span>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={handlePrint}
-              className="px-3 py-1.5 bg-stone-800 hover:bg-stone-700 text-stone-100 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                isAdmin
+                  ? 'bg-[#1677FF] hover:bg-[#0958D9] text-white'
+                  : 'bg-stone-800 hover:bg-stone-700 text-stone-100'
+              }`}
               title="Cetak atau simpan sebagai file PDF"
             >
               <Printer className="w-3.5 h-3.5" />
@@ -229,8 +302,13 @@ Silakan simpan faktur ini sebagai bukti transaksi resmi ${profile.atelierName}. 
             </button>
 
             <button
+              type="button"
               onClick={handleCopyText}
-              className="px-3 py-1.5 bg-stone-800 hover:bg-stone-700 text-stone-100 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                isAdmin
+                  ? 'bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959]'
+                  : 'bg-stone-800 hover:bg-stone-700 text-stone-100'
+              }`}
               title="Salin ringkasan faktur ke clipboard"
             >
               <Copy className="w-3.5 h-3.5" />
@@ -238,8 +316,13 @@ Silakan simpan faktur ini sebagai bukti transaksi resmi ${profile.atelierName}. 
             </button>
 
             <button
+              type="button"
               onClick={handleSendWhatsApp}
-              className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                isAdmin
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-emerald-700 hover:bg-emerald-600 text-white'
+              }`}
               title="Kirim faktur ini ke WhatsApp klien"
             >
               <MessageCircle className="w-3.5 h-3.5" />
@@ -247,8 +330,13 @@ Silakan simpan faktur ini sebagai bukti transaksi resmi ${profile.atelierName}. 
             </button>
 
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 text-stone-400 hover:text-white rounded-lg hover:bg-stone-800 transition-colors"
+              className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+                isAdmin
+                  ? 'text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5]'
+                  : 'p-1.5 text-stone-400 hover:text-white hover:bg-stone-800'
+              }`}
               aria-label="Tutup Faktur"
             >
               <X className="w-4 h-4" />
@@ -257,9 +345,17 @@ Silakan simpan faktur ini sebagai bukti transaksi resmi ${profile.atelierName}. 
         </div>
 
         {/* PRINTABLE INVOICE BODY */}
-        <div className="p-6 sm:p-10 font-sans text-stone-800 bg-white selection:bg-stone-200">
+        <div
+          className={`p-6 sm:p-8 font-sans bg-white overflow-y-auto flex-1 print:overflow-visible ${
+            isAdmin ? 'text-[#262626] selection:bg-[#E6F4FF]' : 'text-stone-800 selection:bg-stone-200'
+          }`}
+        >
           {/* Letterhead */}
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6 pb-6 border-b border-stone-200">
+          <div
+            className={`flex flex-col sm:flex-row sm:items-start justify-between gap-6 pb-6 border-b ${
+              isAdmin ? 'border-[#E6EBF1]' : 'border-stone-200'
+            }`}
+          >
             <div className="flex items-start gap-3">
               {profile.brandLogo && (
                 <img
@@ -286,7 +382,7 @@ Silakan simpan faktur ini sebagai bukti transaksi resmi ${profile.atelierName}. 
 
             <div className="text-left sm:text-right">
               <span className="inline-block px-3 py-1 bg-stone-100 text-stone-900 text-[10px] uppercase tracking-widest font-bold rounded">
-                FAKTUR PENJUALAN · {categoryLabel.toUpperCase()}
+                {categoryLabel ? `FAKTUR PENJUALAN · ${categoryLabel.toUpperCase()}` : 'FAKTUR PENJUALAN'}
               </span>
               <p className="font-mono text-sm font-bold text-stone-900 mt-2">
                 {invoiceNumber}
@@ -377,7 +473,7 @@ Silakan simpan faktur ini sebagai bukti transaksi resmi ${profile.atelierName}. 
           <div className="py-6 border-b border-stone-200">
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs uppercase font-bold text-stone-900 tracking-wider">
-                Faktur Penjualan ({categoryLabel})
+                {categoryLabel ? `Faktur Penjualan (${categoryLabel})` : 'Faktur Penjualan'}
               </span>
               <span className="text-[11px] font-mono text-stone-500">
                 {invoiceNumber}
@@ -442,7 +538,7 @@ Silakan simpan faktur ini sebagai bukti transaksi resmi ${profile.atelierName}. 
                         step={50000}
                         value={discount}
                         onChange={(e) => handleDiscountChange(e.target.value)}
-                        className="w-24 text-right bg-transparent font-mono text-xs text-stone-900 focus:outline-none tabular-nums"
+                        className="w-24 text-right bg-transparent font-sans text-xs text-stone-900 focus:outline-none tabular-nums"
                         aria-label="Diskon"
                       />
                     </div>
@@ -517,10 +613,21 @@ Silakan simpan faktur ini sebagai bukti transaksi resmi ${profile.atelierName}. 
         </div>
 
         {/* Bottom Close Button (Hidden when printing) */}
-        <div className="p-4 bg-stone-50 border-t border-stone-200 flex justify-end print:hidden">
+        <div
+          className={`flex justify-end shrink-0 print:hidden ${
+            isAdmin
+              ? 'px-6 py-3.5 bg-[#FAFAFA] border-t border-[#F0F0F0]'
+              : 'p-4 bg-stone-50 border-t border-stone-200'
+          }`}
+        >
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-medium transition-colors"
+            className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors ${
+              isAdmin
+                ? 'bg-white border border-[#D9D9D9] text-[#595959] hover:border-[#1677FF] hover:text-[#1677FF]'
+                : 'bg-stone-900 hover:bg-stone-800 text-white'
+            }`}
           >
             Tutup
           </button>

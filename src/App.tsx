@@ -103,6 +103,7 @@ export default function App() {
     eventTypes,
     cart,
     recentOrders,
+    expenses,
     store,
   } = useMUAStore();
 
@@ -247,7 +248,7 @@ export default function App() {
   };
 
   const handleBookingCreated = (newBooking: Booking) => {
-    store.addBooking(newBooking);
+    return store.addBooking(newBooking);
   };
 
   const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -306,6 +307,10 @@ export default function App() {
         eventTypes={eventTypes}
         onSaveServiceCategories={(cats) => store.saveServiceCategories(cats)}
         onSaveEventTypes={(evts) => store.saveEventTypes(evts)}
+        expenses={expenses}
+        onAddExpense={(exp) => store.addExpense(exp)}
+        onUpdateExpense={(exp) => store.updateExpense(exp)}
+        onDeleteExpense={(id) => store.deleteExpense(id)}
       />
     );
   }
@@ -335,9 +340,7 @@ export default function App() {
           onAddPackageToCart={(pkg) => store.addToCart(pkg, 1)}
           onClearCart={() => store.clearCart()}
           onNavigateHome={navigateToPublic}
-          onBookingCreated={(newBooking) => {
-            store.addBooking(newBooking);
-          }}
+          onBookingCreated={(newBooking) => store.addBooking(newBooking)}
           onOrderCompleted={(booking) => navigateToOrderDetail(booking)}
         />
         <InvoiceModal
@@ -437,7 +440,7 @@ export default function App() {
             config={homepageConfig.reviews}
             eventTypes={eventTypes}
             onSubmitReview={(newRev) => {
-              store.addReview({
+              return store.addReview({
                 ...newRev,
                 id: `rev-${Date.now()}`,
                 createdAt: new Date().toISOString(),
@@ -563,6 +566,7 @@ export default function App() {
         onClose={() => setInvoiceModalBooking(null)}
         booking={invoiceModalBooking}
         profile={profile}
+        serviceCategories={serviceCategories}
       />
     </div>
   );

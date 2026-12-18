@@ -65,41 +65,27 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
   };
 
   const inputClass =
-    'w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400';
-  const labelClass = 'block text-xs font-semibold text-stone-700 mb-1';
+    'w-full px-3 py-2 text-xs border border-[#E6EBF1] rounded-lg bg-white text-[#262626] focus:outline-none focus:ring-1 focus:ring-[#1677FF]/25 focus:border-[#1677FF]';
+  const labelClass = 'block text-xs font-semibold text-[#595959] mb-1';
 
   return (
     <div className="space-y-5">
-      {/* Top Header */}
-      <div className="bg-white p-4 sm:p-5 rounded-xl border border-stone-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-100 text-amber-800 font-bold text-xs">
-              00
-            </span>
-            <h3 className="font-serif text-lg sm:text-xl font-normal text-stone-950">
-              Profil &amp; Alamat Studio (Owner)
-            </h3>
-          </div>
-          <p className="text-xs text-stone-600 mt-1">
-            Kelola identitas atelier, wilayah administratif (Provinsi hingga Desa), koordinat GPS, WhatsApp notifikasi Fonnte, dan jam operasional.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+      {/* Top Action Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={handleReset}
-            className="px-3 py-2 text-xs font-medium text-stone-600 hover:text-stone-900 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            onClick={handleSave}
+            className="h-9 px-4 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Batalkan</span>
+            <Save className="w-3.5 h-3.5 text-white" />
+            <span>Simpan Perubahan Profil</span>
           </button>
 
           <button
             type="button"
             onClick={onPreviewHomepage}
-            className="px-3 py-2 text-xs font-medium text-stone-700 hover:text-stone-950 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="h-9 px-3.5 text-xs font-medium text-[#595959] hover:text-[#1677FF] bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <ExternalLink className="w-3.5 h-3.5" />
             <span>Lihat Website</span>
@@ -107,34 +93,34 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
 
           <button
             type="button"
-            onClick={handleSave}
-            className="px-4 py-2 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
+            onClick={handleReset}
+            className="h-9 px-3.5 text-xs font-medium text-[#595959] hover:text-[#1677FF] bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <Save className="w-3.5 h-3.5 text-amber-200" />
-            <span>Simpan Perubahan Profil</span>
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Batalkan</span>
           </button>
         </div>
       </div>
 
       {savedNotice && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-medium flex items-center gap-2 shadow-xs">
-          <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+        <div className="p-3 bg-[#F6FFED] border border-[#B7EB8F] text-[#237804] rounded-xl text-xs font-medium flex items-center gap-2 shadow-xs">
+          <Sparkles className="w-4 h-4 text-[#389E0D] shrink-0" />
           <span>{savedNotice}</span>
         </div>
       )}
 
       {uploadError && (
-        <div className="p-3 bg-rose-50 border border-rose-200 text-rose-900 rounded-xl text-xs font-medium">
+        <div className="p-3 bg-[#FFF1F0] border border-[#FFA39E] text-[#A8071A] rounded-xl text-xs font-medium">
           {uploadError}
         </div>
       )}
 
       {/* Form Body */}
-      <div className="bg-white p-5 sm:p-6 rounded-xl border border-stone-200/90 shadow-xs space-y-6">
+      <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-5">
         {/* Identitas Atelier */}
         <div>
-          <h4 className="font-serif text-base font-semibold text-stone-950 mb-3 pb-2 border-b border-stone-200/80 flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-amber-700" />
+          <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626] mb-3 pb-2 border-b border-[#E6EBF1] flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-[#D48806]" />
             <span>Identitas &amp; Informasi Utama Studio</span>
           </h4>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -181,12 +167,12 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
 
         {/* Alamat Administratif Lengkap */}
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-stone-200/80">
-            <h4 className="font-serif text-base font-semibold text-stone-950 flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-amber-700" />
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[#E6EBF1]">
+            <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626] flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-[#D48806]" />
               <span>Alamat Administratif &amp; Titik Koordinat GPS</span>
             </h4>
-            <span className="text-[11px] text-stone-600">
+            <span className="text-[11px] text-slate-600">
               Terintegrasi dengan SKILL Database Wilayah Indonesia (Kemendagri / Emsifa)
             </span>
           </div>
@@ -277,7 +263,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                   placeholder="-6.2250"
                   value={draftProfile.latitude || ''}
                   onChange={(e) => setDraftProfile({ ...draftProfile, latitude: e.target.value })}
-                  className={`${inputClass} font-mono`}
+                  className={`${inputClass} font-sans tabular-nums`}
                 />
               </div>
               <div>
@@ -287,12 +273,12 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                   placeholder="106.8000"
                   value={draftProfile.longitude || ''}
                   onChange={(e) => setDraftProfile({ ...draftProfile, longitude: e.target.value })}
-                  className={`${inputClass} font-mono`}
+                  className={`${inputClass} font-sans tabular-nums`}
                 />
               </div>
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-stone-700">Tautan Google Maps</label>
+                  <label className="text-xs font-semibold text-[#595959]">Tautan Google Maps</label>
                   {draftProfile.latitude && draftProfile.longitude && (
                     <button
                       type="button"
@@ -300,7 +286,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                         const generated = generateGoogleMapsUrl(draftProfile.latitude, draftProfile.longitude);
                         setDraftProfile({ ...draftProfile, mapsUrl: generated });
                       }}
-                      className="text-[11px] text-amber-700 hover:underline"
+                      className="text-[11px] text-[#D48806] hover:underline"
                     >
                       Perbarui URL
                     </button>
@@ -312,7 +298,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                     placeholder="https://maps.google.com/?q=..."
                     value={draftProfile.mapsUrl || ''}
                     onChange={(e) => setDraftProfile({ ...draftProfile, mapsUrl: e.target.value })}
-                    className={`${inputClass} font-mono flex-1`}
+                    className={`${inputClass} font-sans flex-1`}
                   />
                   {draftProfile.mapsUrl && (
                     <a
@@ -320,7 +306,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                       target="_blank"
                       rel="noreferrer"
                       title="Buka di Google Maps"
-                      className="p-2 text-stone-500 hover:text-stone-900 border border-stone-200 rounded-lg hover:bg-stone-50 shrink-0"
+                      className="p-2 text-[#8C8C8C] hover:text-[#1677FF] border border-[#E6EBF1] rounded-lg hover:bg-[#FAFAFA] shrink-0"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
@@ -333,8 +319,8 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
 
         {/* Komunikasi & Operasional */}
         <div>
-          <h4 className="font-serif text-base font-semibold text-stone-950 mb-3 pb-2 border-b border-stone-200/80 flex items-center gap-2">
-            <Phone className="w-4 h-4 text-amber-700" />
+          <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626] mb-3 pb-2 border-b border-[#E6EBF1] flex items-center gap-2">
+            <Phone className="w-4 h-4 text-[#D48806]" />
             <span>Kontak WhatsApp (Fonnte), Media Sosial &amp; Operasional</span>
           </h4>
 
@@ -346,7 +332,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                 placeholder="6281234567890"
                 value={draftProfile.whatsappNumber}
                 onChange={(e) => setDraftProfile({ ...draftProfile, whatsappNumber: e.target.value })}
-                className={`${inputClass} font-mono`}
+                className={`${inputClass} font-sans tabular-nums`}
               />
             </div>
             <div>
@@ -356,7 +342,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                 placeholder="6281234567890"
                 value={draftProfile.ownerNotificationPhone || ''}
                 onChange={(e) => setDraftProfile({ ...draftProfile, ownerNotificationPhone: e.target.value })}
-                className={`${inputClass} font-mono`}
+                className={`${inputClass} font-sans tabular-nums`}
               />
             </div>
             <div>
@@ -399,8 +385,8 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
 
         {/* Foto Profil & Hero Utama */}
         <div>
-          <h4 className="font-serif text-base font-semibold text-stone-950 mb-3 pb-2 border-b border-stone-200/80 flex items-center gap-2">
-            <Upload className="w-4 h-4 text-amber-700" />
+          <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626] mb-3 pb-2 border-b border-[#E6EBF1] flex items-center gap-2">
+            <Upload className="w-4 h-4 text-[#D48806]" />
             <span>Foto &amp; Aset Visual Utama Studio</span>
           </h4>
 
@@ -411,16 +397,16 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                 <img
                   src={draftProfile.portraitImage}
                   alt="Portrait"
-                  className="w-16 h-16 rounded-lg object-cover border border-stone-200 shrink-0"
+                  className="w-16 h-16 rounded-lg object-cover border border-[#E6EBF1] shrink-0"
                 />
                 <div className="space-y-1.5 flex-1">
                   <input
                     type="file"
                     accept="image/*"
                     onChange={(e) => handleFileUpload(e, 'portraitImage')}
-                    className="text-xs text-stone-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-stone-900 file:text-white hover:file:bg-stone-800"
+                    className="text-xs text-[#8C8C8C] file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-[#1677FF] file:text-white hover:file:bg-[#0958D9]"
                   />
-                  {isUploadingPortrait && <p className="text-xs text-amber-700">Mengunggah...</p>}
+                  {isUploadingPortrait && <p className="text-xs text-[#D48806]">Mengunggah...</p>}
                 </div>
               </div>
             </div>
@@ -431,16 +417,16 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                 <img
                   src={draftProfile.heroImage}
                   alt="Hero"
-                  className="w-24 h-16 rounded-lg object-cover border border-stone-200 shrink-0"
+                  className="w-24 h-16 rounded-lg object-cover border border-[#E6EBF1] shrink-0"
                 />
                 <div className="space-y-1.5 flex-1">
                   <input
                     type="file"
                     accept="image/*"
                     onChange={(e) => handleFileUpload(e, 'heroImage')}
-                    className="text-xs text-stone-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-stone-900 file:text-white hover:file:bg-stone-800"
+                    className="text-xs text-[#8C8C8C] file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-[#1677FF] file:text-white hover:file:bg-[#0958D9]"
                   />
-                  {isUploadingHero && <p className="text-xs text-amber-700">Mengunggah...</p>}
+                  {isUploadingHero && <p className="text-xs text-[#D48806]">Mengunggah...</p>}
                 </div>
               </div>
             </div>
@@ -448,13 +434,13 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
         </div>
 
         {/* Footer Save Action */}
-        <div className="pt-4 border-t border-stone-100 flex justify-end">
+        <div className="pt-4 border-t border-[#F0F0F0] flex justify-end">
           <button
             type="button"
             onClick={handleSave}
-            className="px-5 py-2.5 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 rounded-lg transition-colors inline-flex items-center gap-2 shadow-xs"
+            className="px-5 py-2.5 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors inline-flex items-center gap-2 shadow-xs"
           >
-            <Save className="w-4 h-4 text-amber-200" />
+            <Save className="w-4 h-4 text-white" />
             <span>Simpan Perubahan Profil &amp; Alamat Studio</span>
           </button>
         </div>

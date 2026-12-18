@@ -180,36 +180,27 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
   };
 
   const inputClass =
-    'w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400';
-  const labelClass = 'block text-xs font-semibold text-stone-700 mb-1';
+    'w-full px-3 py-2 text-xs border border-[#E6EBF1] rounded-lg bg-white text-[#262626] focus:outline-none focus:ring-1 focus:ring-[#1677FF]/25 focus:border-[#1677FF]';
+  const labelClass = 'block text-xs font-semibold text-[#595959] mb-1';
 
   return (
     <div className="space-y-5">
-      {/* Top Action Header */}
-      <div className="bg-white p-4 sm:p-5 rounded-xl border border-stone-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h3 className="font-serif text-lg sm:text-xl font-normal text-stone-950">
-            Pengaturan Tampilan Beranda Per Section
-          </h3>
-          <p className="text-xs text-stone-600 mt-1">
-            Kelola visibilitas, judul, teks, gambar, dan konten setiap bagian beranda dari urutan pertama hingga akhir.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+      {/* Top Action Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={handleReset}
-            className="px-3 py-2 text-xs font-medium text-stone-600 hover:text-stone-900 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            onClick={handleSave}
+            className="h-9 px-4 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Default</span>
+            <Save className="w-3.5 h-3.5 text-white" />
+            <span>Simpan Perubahan</span>
           </button>
 
           <button
             type="button"
             onClick={onPreviewHomepage}
-            className="px-3 py-2 text-xs font-medium text-stone-700 hover:text-stone-950 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="h-9 px-3.5 text-xs font-medium text-[#595959] hover:text-[#1677FF] bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <ExternalLink className="w-3.5 h-3.5" />
             <span>Lihat Beranda</span>
@@ -217,33 +208,33 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
 
           <button
             type="button"
-            onClick={handleSave}
-            className="px-4 py-2 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
+            onClick={handleReset}
+            className="h-9 px-3.5 text-xs font-medium text-[#595959] hover:text-[#1677FF] bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <Save className="w-3.5 h-3.5 text-amber-200" />
-            <span>Simpan Perubahan</span>
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Default</span>
           </button>
         </div>
       </div>
 
       {/* Saved Toast */}
       {savedNotice && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+        <div className="p-3.5 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl text-[#389E0D] text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-[#389E0D] shrink-0" />
           <span>{savedNotice}</span>
         </div>
       )}
 
       {/* 2-Column Layout: Left Ordered Section Outline (1-9), Right Form Editor */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* LEFT COLUMN: Ordered Section List (Hero -> Footer) */}
-        <div className="lg:col-span-4 bg-white rounded-xl border border-stone-200/90 shadow-xs overflow-hidden">
-          <div className="px-4 py-3 border-b border-stone-200/80 bg-stone-100/70">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-700">
+        <div className="lg:col-span-4 bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#E6EBF1] bg-[#FAFAFA]">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#595959]">
               Urutan Section Beranda (1 – 9)
             </span>
           </div>
-          <div className="divide-y divide-stone-100">
+          <div className="divide-y divide-[#F0F0F0]">
             {SECTION_ORDER.map((sec) => {
               const isActive = activeSection === sec.key;
               const isVisible = draftConfig[sec.key].visible;
@@ -252,7 +243,9 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                 <div
                   key={sec.key}
                   className={`flex items-center justify-between gap-2 px-3.5 py-3 transition-colors ${
-                    isActive ? 'bg-stone-900 text-white' : 'hover:bg-stone-50 text-stone-800'
+                    isActive
+                      ? 'bg-[#E6F4FF] text-[#1677FF] border-r-3 border-[#1677FF]'
+                      : 'hover:bg-[#FAFAFA] text-slate-800'
                   }`}
                 >
                   <button
@@ -261,8 +254,8 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                     className="flex items-start gap-2.5 text-left flex-1 min-w-0"
                   >
                     <span
-                      className={`font-mono text-[11px] mt-0.5 shrink-0 ${
-                        isActive ? 'text-amber-200' : 'text-stone-400'
+                      className={`font-mono text-[11px] mt-0.5 shrink-0 font-semibold ${
+                        isActive ? 'text-[#1677FF]' : 'text-[#8C8C8C]'
                       }`}
                     >
                       {sec.number}
@@ -271,7 +264,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                       <p className="text-xs font-semibold truncate">{sec.label}</p>
                       <p
                         className={`text-[11px] truncate ${
-                          isActive ? 'text-stone-300' : 'text-stone-500'
+                          isActive ? 'text-[#0958D9]/80' : 'text-[#8C8C8C]'
                         }`}
                       >
                         {sec.desc}
@@ -290,8 +283,8 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                         title="Section ini memiliki gaya visual kustom"
                         className={`p-1.5 rounded-md transition-colors ${
                           isActive
-                            ? 'text-amber-300 hover:bg-stone-800'
-                            : 'text-amber-700 hover:bg-amber-50'
+                            ? 'text-[#1677FF] hover:bg-[#BAE0FF]/60'
+                            : 'text-[#D48806] hover:bg-[#FFFBE6]'
                         }`}
                       >
                         <Palette className="w-3.5 h-3.5" />
@@ -305,11 +298,11 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                       className={`p-1.5 rounded-md transition-colors shrink-0 ${
                         isActive
                           ? isVisible
-                            ? 'text-emerald-300 hover:bg-stone-800'
-                            : 'text-stone-400 hover:bg-stone-800'
+                            ? 'text-[#1677FF] hover:bg-[#BAE0FF]/60'
+                            : 'text-[#8C8C8C] hover:bg-[#BAE0FF]/40'
                           : isVisible
-                          ? 'text-emerald-700 hover:bg-emerald-50'
-                          : 'text-stone-400 hover:bg-stone-100'
+                          ? 'text-[#389E0D] hover:bg-[#F6FFED]'
+                          : 'text-[#8C8C8C] hover:bg-[#F5F5F5]'
                       }`}
                     >
                       {isVisible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
@@ -322,19 +315,19 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
         </div>
 
         {/* RIGHT COLUMN: Section Form Editor */}
-        <div className="lg:col-span-8 bg-white rounded-xl border border-stone-200/90 shadow-xs overflow-hidden">
+        <div className="lg:col-span-8 bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden">
           {/* Active Section Header */}
-          <div className="px-5 py-4 border-b border-stone-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-stone-50/60">
+          <div className="px-4 py-3.5 border-b border-[#E6EBF1] flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FAFAFA]">
             <div>
-              <span className="text-[11px] font-mono font-semibold text-stone-600 uppercase tracking-wider">
+              <span className="text-[11px] font-mono font-semibold text-slate-600 uppercase tracking-wider">
                 Section {currentMeta.number} dari 09
               </span>
-              <h4 className="font-serif text-xl font-normal text-stone-950">
+              <h4 className="font-sans text-base sm:text-lg font-semibold tracking-tight text-[#262626]">
                 {currentMeta.label}
               </h4>
             </div>
 
-            <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-stone-700 bg-white px-3 py-1.5 rounded-lg border border-stone-200">
+            <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-[#595959] bg-white px-3 py-1.5 rounded-lg border border-[#E6EBF1]">
               <input
                 type="checkbox"
                 checked={draftConfig[activeSection]?.visible ?? true}
@@ -347,7 +340,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                     },
                   })
                 }
-                className="rounded border-stone-300 text-stone-900 focus:ring-stone-400"
+                className="rounded border-[#D9D9D9] text-[#262626] focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
               />
               <span>
                 {draftConfig[activeSection]?.visible ? 'Tampil di Beranda' : 'Disembunyikan'}
@@ -356,15 +349,15 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
           </div>
 
           {/* Section Mode Switcher: Isi & Konten vs Font, Warna & Ukuran */}
-          <div className="px-5 py-2.5 border-b border-stone-200/80 bg-white flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
+          <div className="px-5 py-2.5 border-b border-[#E6EBF1] bg-white flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1 p-1 bg-[#F5F5F5] rounded-lg">
               <button
                 type="button"
                 onClick={() => setEditorTab('content')}
                 className={`h-8 px-3 text-xs font-medium rounded-md transition-all inline-flex items-center gap-1.5 whitespace-nowrap ${
                   editorTab === 'content'
-                    ? 'bg-stone-900 text-white shadow-xs'
-                    : 'text-stone-700 hover:text-stone-900'
+                    ? 'bg-[#1677FF] text-white shadow-xs'
+                    : 'text-[#595959] hover:text-[#1677FF]'
                 }`}
               >
                 <FileText className="w-3.5 h-3.5 shrink-0" />
@@ -375,19 +368,19 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                 onClick={() => setEditorTab('style')}
                 className={`h-8 px-3 text-xs font-medium rounded-md transition-all inline-flex items-center gap-1.5 whitespace-nowrap ${
                   editorTab === 'style'
-                    ? 'bg-stone-900 text-white shadow-xs'
-                    : 'text-stone-700 hover:text-stone-900'
+                    ? 'bg-[#1677FF] text-white shadow-xs'
+                    : 'text-[#595959] hover:text-[#1677FF]'
                 }`}
               >
                 <Palette className="w-3.5 h-3.5 shrink-0" />
                 <span>Font, Warna &amp; Ukuran</span>
                 {isSectionStyleCustomized(draftConfig[activeSection]?.style) && (
-                  <span className="text-[10px] font-semibold text-amber-300">· Kustom</span>
+                  <span className={`text-[10px] font-semibold ${editorTab === 'style' ? 'text-blue-100' : 'text-[#1677FF]'}`}>· Kustom</span>
                 )}
               </button>
             </div>
 
-            <span className="text-[11px] text-stone-500">
+            <span className="text-[11px] text-[#8C8C8C]">
               {editorTab === 'style'
                 ? `Mengatur gaya visual khusus section ${currentMeta.label}`
                 : `Mengatur teks, gambar & daftar isi section ${currentMeta.label}`}
@@ -395,7 +388,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
           </div>
 
           {/* Section Specific Forms or Style Editor */}
-          <div className="p-5 sm:p-6 space-y-5">
+          <div className="p-4 sm:p-5 space-y-4">
             {editorTab === 'style' && (
               <SectionStyleEditor
                 sectionKey={activeSection}
@@ -431,13 +424,13 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                 </div>
 
                 {/* LOGO BRAND UPLOAD */}
-                <div className="p-4 rounded-xl bg-stone-50 border border-stone-200/90 space-y-3">
+                <div className="p-4 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1] space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <span className="text-xs font-semibold text-stone-800 block">
+                      <span className="text-xs font-semibold text-slate-800 block">
                         Logo Brand (Navbar, Footer, Dashboard &amp; Faktur)
                       </span>
-                      <span className="text-[11px] text-stone-500">
+                      <span className="text-[11px] text-[#8C8C8C]">
                         Unggah gambar logo (PNG transparan, SVG, JPG, WebP) atau tempel URL gambar logo.
                       </span>
                     </div>
@@ -445,7 +438,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                       <button
                         type="button"
                         onClick={() => setDraftProfile({ ...draftProfile, brandLogo: '' })}
-                        className="text-[11px] text-rose-600 hover:underline font-medium shrink-0"
+                        className="text-[11px] text-[#CF1322] hover:underline font-medium shrink-0"
                       >
                         Hapus Logo
                       </button>
@@ -453,11 +446,11 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   </div>
 
                   {uploadError && (
-                    <p className="text-xs text-rose-600 font-medium">{uploadError}</p>
+                    <p className="text-xs text-[#CF1322] font-medium">{uploadError}</p>
                   )}
 
                   <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                    <div className="w-20 h-20 rounded-xl border border-stone-200 bg-white flex items-center justify-center p-2 shrink-0 overflow-hidden">
+                    <div className="w-20 h-20 rounded-xl border border-[#E6EBF1] bg-white flex items-center justify-center p-2 shrink-0 overflow-hidden">
                       {draftProfile.brandLogo ? (
                         <img
                           src={draftProfile.brandLogo}
@@ -465,7 +458,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                           className="max-w-full max-h-full object-contain"
                         />
                       ) : (
-                        <span className="text-[10px] text-stone-400 text-center leading-tight">
+                        <span className="text-[10px] text-[#8C8C8C] text-center leading-tight">
                           Belum ada logo
                         </span>
                       )}
@@ -473,8 +466,8 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
 
                     <div className="flex-1 w-full space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <label className="px-3.5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors">
-                          <Upload className="w-3.5 h-3.5 text-amber-200" />
+                        <label className="px-3.5 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors">
+                          <Upload className="w-3.5 h-3.5 text-white" />
                           <span>{draftProfile.brandLogo ? 'Ganti Gambar Logo' : 'Upload Gambar Logo'}</span>
                           <input
                             type="file"
@@ -514,7 +507,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                         value={draftProfile.brandLogo || ''}
                         placeholder="Atau tempel URL gambar logo (https://...)"
                         onChange={(e) => setDraftProfile({ ...draftProfile, brandLogo: e.target.value })}
-                        className={`${inputClass} font-mono text-[11px]`}
+                        className={`${inputClass} font-sans text-xs`}
                       />
                     </div>
                   </div>
@@ -617,7 +610,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                       type="text"
                       value={draftProfile.heroImage}
                       onChange={(e) => setDraftProfile({ ...draftProfile, heroImage: e.target.value })}
-                      className={`${inputClass} font-mono`}
+                      className={`${inputClass} font-sans`}
                     />
                   </div>
                   <div>
@@ -626,7 +619,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                       type="text"
                       value={draftProfile.portraitImage}
                       onChange={(e) => setDraftProfile({ ...draftProfile, portraitImage: e.target.value })}
-                      className={`${inputClass} font-mono`}
+                      className={`${inputClass} font-sans`}
                     />
                   </div>
                 </div>
@@ -663,8 +656,8 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                 </div>
 
                 {/* Date Checker & Proof Bar controls */}
-                <div className="p-4 bg-stone-50 rounded-xl border border-stone-200/80 space-y-3">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-stone-800 cursor-pointer">
+                <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1] space-y-3">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={draftConfig.hero.showDateChecker}
@@ -695,8 +688,8 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   )}
                 </div>
 
-                <div className="p-4 bg-stone-50 rounded-xl border border-stone-200/80 space-y-3">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-stone-800 cursor-pointer">
+                <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1] space-y-3">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={draftConfig.hero.showProofBar}
@@ -713,7 +706,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   {draftConfig.hero.showProofBar && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                       {draftConfig.hero.proofItems.map((item, idx) => (
-                        <div key={idx} className="p-3 bg-white rounded-lg border border-stone-200 space-y-2">
+                        <div key={idx} className="p-3 bg-white rounded-lg border border-[#E6EBF1] space-y-2">
                           <input
                             type="text"
                             value={item.title}
@@ -796,8 +789,8 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   />
                 </div>
 
-                <div className="p-4 bg-stone-50 rounded-xl border border-stone-200/80 space-y-4">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-stone-800 cursor-pointer">
+                <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1] space-y-4">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={draftConfig.portfolio.showBeforeAfterSlider}
@@ -864,15 +857,15 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                       </div>
 
                       {uploadError && (
-                        <p className="text-xs text-rose-600 font-medium">{uploadError}</p>
+                        <p className="text-xs text-[#CF1322] font-medium">{uploadError}</p>
                       )}
 
                       {/* Upload Gambar Before & After Side-by-Side */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         {/* BEFORE IMAGE UPLOAD */}
-                        <div className="bg-white p-3.5 rounded-xl border border-stone-200 space-y-2.5">
+                        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] space-y-2.5">
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-stone-800">
+                            <span className="text-xs font-semibold text-slate-800">
                               Gambar Sebelum Rias (Before)
                             </span>
                             {draftConfig.portfolio.sliderBeforeImage && (
@@ -887,14 +880,14 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                                     },
                                   })
                                 }
-                                className="text-[11px] text-rose-600 hover:underline"
+                                className="text-[11px] text-[#CF1322] hover:underline"
                               >
                                 Hapus
                               </button>
                             )}
                           </div>
 
-                          <div className="aspect-4/3 rounded-lg overflow-hidden bg-stone-100 border border-stone-200 flex items-center justify-center">
+                          <div className="aspect-4/3 rounded-lg overflow-hidden bg-[#F5F5F5] border border-[#E6EBF1] flex items-center justify-center">
                             {draftConfig.portfolio.sliderBeforeImage ? (
                               <img
                                 src={draftConfig.portfolio.sliderBeforeImage}
@@ -902,12 +895,12 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                                 className="w-full h-full object-cover"
                               />
                             ) : (
-                              <span className="text-[11px] text-stone-400">Belum ada gambar Before</span>
+                              <span className="text-[11px] text-[#8C8C8C]">Belum ada gambar Before</span>
                             )}
                           </div>
 
-                          <label className="w-full py-2 px-3 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-colors">
-                            <Upload className="w-3.5 h-3.5 text-amber-200" />
+                          <label className="w-full py-2 px-3 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-colors">
+                            <Upload className="w-3.5 h-3.5 text-white" />
                             <span>Upload Gambar Before</span>
                             <input
                               type="file"
@@ -954,14 +947,14 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                                 },
                               })
                             }
-                            className={`${inputClass} font-mono text-[11px]`}
+                            className={`${inputClass} font-sans text-xs`}
                           />
                         </div>
 
                         {/* AFTER IMAGE UPLOAD */}
-                        <div className="bg-white p-3.5 rounded-xl border border-stone-200 space-y-2.5">
+                        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] space-y-2.5">
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-stone-800">
+                            <span className="text-xs font-semibold text-slate-800">
                               Gambar Setelah Rias (After)
                             </span>
                             {draftConfig.portfolio.sliderAfterImage && (
@@ -976,14 +969,14 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                                     },
                                   })
                                 }
-                                className="text-[11px] text-rose-600 hover:underline"
+                                className="text-[11px] text-[#CF1322] hover:underline"
                               >
                                 Hapus
                               </button>
                             )}
                           </div>
 
-                          <div className="aspect-4/3 rounded-lg overflow-hidden bg-stone-100 border border-stone-200 flex items-center justify-center">
+                          <div className="aspect-4/3 rounded-lg overflow-hidden bg-[#F5F5F5] border border-[#E6EBF1] flex items-center justify-center">
                             {draftConfig.portfolio.sliderAfterImage ? (
                               <img
                                 src={draftConfig.portfolio.sliderAfterImage}
@@ -991,12 +984,12 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                                 className="w-full h-full object-cover"
                               />
                             ) : (
-                              <span className="text-[11px] text-stone-400">Belum ada gambar After</span>
+                              <span className="text-[11px] text-[#8C8C8C]">Belum ada gambar After</span>
                             )}
                           </div>
 
-                          <label className="w-full py-2 px-3 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-colors">
-                            <Upload className="w-3.5 h-3.5 text-amber-200" />
+                          <label className="w-full py-2 px-3 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-colors">
+                            <Upload className="w-3.5 h-3.5 text-white" />
                             <span>Upload Gambar After</span>
                             <input
                               type="file"
@@ -1043,7 +1036,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                                 },
                               })
                             }
-                            className={`${inputClass} font-mono text-[11px]`}
+                            className={`${inputClass} font-sans text-xs`}
                           />
                         </div>
                       </div>
@@ -1051,16 +1044,16 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                       {/* Mini Live Interactive Slider Preview */}
                       {(draftConfig.portfolio.sliderBeforeImage || draftConfig.portfolio.sliderAfterImage) && (
                         <div className="pt-2 space-y-2">
-                          <span className="block text-[11px] font-semibold text-stone-600 uppercase tracking-wider">
+                          <span className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
                             Pratinjau Langsung Slider Before & After
                           </span>
-                          <div className="relative w-full max-w-md aspect-4/3 rounded-xl overflow-hidden border border-stone-200 select-none bg-stone-100">
+                          <div className="relative w-full max-w-md aspect-4/3 rounded-xl overflow-hidden border border-[#E6EBF1] select-none bg-[#F5F5F5]">
                             <img
                               src={draftConfig.portfolio.sliderAfterImage || draftConfig.portfolio.sliderBeforeImage}
                               alt="Pratinjau After"
                               className="absolute inset-0 w-full h-full object-cover"
                             />
-                            <div className="absolute top-2.5 right-2.5 bg-stone-900/80 text-white text-[10px] font-medium px-2 py-0.5 rounded z-10">
+                            <div className="absolute top-2.5 right-2.5 bg-slate-900/75 text-white text-[10px] font-medium px-2 py-0.5 rounded z-10">
                               After
                             </div>
                             <div
@@ -1072,7 +1065,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                                 alt="Pratinjau Before"
                                 className="absolute inset-0 w-full h-full object-cover"
                               />
-                              <div className="absolute top-2.5 left-2.5 bg-stone-900/80 text-white text-[10px] font-medium px-2 py-0.5 rounded z-10">
+                              <div className="absolute top-2.5 left-2.5 bg-slate-900/75 text-white text-[10px] font-medium px-2 py-0.5 rounded z-10">
                                 Before
                               </div>
                             </div>
@@ -1080,7 +1073,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                               className="absolute top-0 bottom-0 w-0.5 bg-white shadow pointer-events-none z-10"
                               style={{ left: `${previewSliderPos}%` }}
                             >
-                              <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-7 h-7 bg-white rounded-full shadow flex items-center justify-center text-stone-800 border border-stone-200">
+                              <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-7 h-7 bg-white rounded-full shadow flex items-center justify-center text-slate-800 border border-[#E6EBF1]">
                                 <SlidersHorizontal className="w-3 h-3" />
                               </div>
                             </div>
@@ -1150,7 +1143,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
 
                 <div className="space-y-3 pt-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-stone-800">
+                    <span className="text-xs font-semibold text-slate-800">
                       Daftar Poin Keunggulan ({draftConfig.whyChooseUs.items.length})
                     </span>
                     <button
@@ -1171,7 +1164,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                           },
                         })
                       }
-                      className="px-2.5 py-1.5 text-xs font-medium bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg inline-flex items-center gap-1"
+                      className="px-2.5 py-1.5 text-xs font-medium bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg inline-flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Tambah Poin</span>
@@ -1181,10 +1174,10 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   {draftConfig.whyChooseUs.items.map((item, idx) => (
                     <div
                       key={item.id || idx}
-                      className="p-3.5 bg-stone-50 rounded-xl border border-stone-200/80 space-y-2"
+                      className="p-3.5 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1] space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-mono text-stone-400">
+                        <span className="text-[11px] font-mono text-[#8C8C8C]">
                           Pilar #{idx + 1}
                         </span>
                         <button
@@ -1196,7 +1189,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                               whyChooseUs: { ...draftConfig.whyChooseUs, items: next },
                             });
                           }}
-                          className="p-1 text-stone-400 hover:text-rose-600 rounded"
+                          className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1283,7 +1276,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
 
                 <div className="space-y-3 pt-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-stone-800">
+                    <span className="text-xs font-semibold text-slate-800">
                       Daftar Kartu Layanan ({draftConfig.services.items.length})
                     </span>
                     <button
@@ -1306,7 +1299,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                           },
                         })
                       }
-                      className="px-2.5 py-1.5 text-xs font-medium bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg inline-flex items-center gap-1"
+                      className="px-2.5 py-1.5 text-xs font-medium bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg inline-flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Tambah Layanan</span>
@@ -1316,10 +1309,10 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   {draftConfig.services.items.map((srv, idx) => (
                     <div
                       key={srv.id || idx}
-                      className="p-3.5 bg-stone-50 rounded-xl border border-stone-200/80 space-y-2"
+                      className="p-3.5 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1] space-y-2"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-mono text-stone-400">
+                        <span className="text-[11px] font-mono text-[#8C8C8C]">
                           Layanan #{idx + 1}
                         </span>
                         <button
@@ -1331,7 +1324,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                               services: { ...draftConfig.services, items: next },
                             });
                           }}
-                          className="p-1 text-stone-400 hover:text-rose-600 rounded"
+                          className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1446,8 +1439,8 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   />
                 </div>
 
-                <div className="p-4 bg-stone-50 rounded-xl border border-stone-200/80">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-stone-800 cursor-pointer">
+                <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1]">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={draftConfig.reviews.allowSubmitReview}
@@ -1577,7 +1570,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
 
                 <div className="space-y-3 pt-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-stone-800">
+                    <span className="text-xs font-semibold text-slate-800">
                       Daftar Artikel Blog ({draftConfig.blog.posts.length})
                     </span>
                     <button
@@ -1603,7 +1596,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                           },
                         })
                       }
-                      className="px-2.5 py-1.5 text-xs font-medium bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg inline-flex items-center gap-1"
+                      className="px-2.5 py-1.5 text-xs font-medium bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg inline-flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Tambah Artikel</span>
@@ -1613,10 +1606,10 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   {draftConfig.blog.posts.map((post, idx) => (
                     <div
                       key={post.id || idx}
-                      className="p-4 bg-stone-50 rounded-xl border border-stone-200/80 space-y-2.5"
+                      className="p-4 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1] space-y-2.5"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-mono text-stone-400">
+                        <span className="text-[11px] font-mono text-[#8C8C8C]">
                           Artikel #{idx + 1}
                         </span>
                         <button
@@ -1628,7 +1621,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                               blog: { ...draftConfig.blog, posts: next },
                             });
                           }}
-                          className="p-1 text-stone-400 hover:text-rose-600 rounded"
+                          className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1706,7 +1699,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                             blog: { ...draftConfig.blog, posts: next },
                           });
                         }}
-                        className={`${inputClass} font-mono`}
+                        className={`${inputClass} font-sans`}
                       />
 
                       <textarea
@@ -1798,7 +1791,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
 
                 <div className="space-y-3 pt-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-stone-800">
+                    <span className="text-xs font-semibold text-slate-800">
                       Daftar Tanya Jawab ({draftConfig.faq.items.length})
                     </span>
                     <button
@@ -1819,7 +1812,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                           },
                         })
                       }
-                      className="px-2.5 py-1.5 text-xs font-medium bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg inline-flex items-center gap-1"
+                      className="px-2.5 py-1.5 text-xs font-medium bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg inline-flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Tambah FAQ</span>
@@ -1829,10 +1822,10 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   {draftConfig.faq.items.map((faq, idx) => (
                     <div
                       key={faq.id || idx}
-                      className="p-3.5 bg-stone-50 rounded-xl border border-stone-200/80 space-y-2"
+                      className="p-3.5 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1] space-y-2"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-mono text-stone-400">
+                        <span className="text-[11px] font-mono text-[#8C8C8C]">
                           FAQ #{idx + 1}
                         </span>
                         <button
@@ -1844,7 +1837,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                               faq: { ...draftConfig.faq, items: next },
                             });
                           }}
-                          className="p-1 text-stone-400 hover:text-rose-600 rounded"
+                          className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1881,8 +1874,8 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   ))}
                 </div>
 
-                <div className="p-4 bg-stone-50 rounded-xl border border-stone-200/80 space-y-3">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-stone-800 cursor-pointer">
+                <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1] space-y-3">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={draftConfig.faq.showWhatsappCta}
@@ -1991,22 +1984,22 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   />
                 </div>
 
-                <div className="pt-3 border-t border-stone-100 space-y-3">
-                  <div className="p-3.5 bg-amber-50/60 rounded-xl border border-amber-200/80 text-xs text-amber-900 space-y-1.5">
+                <div className="pt-3 border-t border-[#F0F0F0] space-y-3">
+                  <div className="p-3.5 bg-[#FFFBE6] rounded-xl border border-[#FFE58F] text-xs text-[#AD6800] space-y-1.5">
                     <div className="font-semibold flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-amber-600 inline-block"></span>
+                      <span className="w-2 h-2 rounded-full bg-[#FAAD14] inline-block"></span>
                       <span>Terhubung dengan Menu Profil &amp; Alamat (Owner)</span>
                     </div>
-                    <p className="text-amber-800 text-[11px] leading-relaxed">
+                    <p className="text-[#D48806] text-[11px] leading-relaxed">
                       Informasi identitas studio, nomor WhatsApp publik, Instagram, jam operasional, serta alamat lengkap (dari Provinsi, Kota, Kecamatan, Desa, hingga koordinat GPS) otomatis diambil dari menu <strong>Setting → Profil &amp; Alamat</strong> agar selalu konsisten di seluruh halaman.
                     </p>
-                    <div className="pt-1.5 border-t border-amber-200/60 text-[11px] font-mono text-stone-600 space-y-0.5">
-                      <p><span className="text-stone-400">Studio:</span> {draftProfile.atelierName} ({draftProfile.artistName})</p>
-                      <p><span className="text-stone-400">Alamat:</span> {[draftProfile.studioAddress, draftProfile.village ? `Kel. ${draftProfile.village}` : null, draftProfile.district ? `Kec. ${draftProfile.district}` : null, draftProfile.city, draftProfile.province].filter(Boolean).join(', ') || 'Belum diatur'}</p>
+                    <div className="pt-1.5 border-t border-[#FFE58F] text-[11px] font-mono text-slate-600 space-y-0.5">
+                      <p><span className="text-[#8C8C8C]">Studio:</span> {draftProfile.atelierName} ({draftProfile.artistName})</p>
+                      <p><span className="text-[#8C8C8C]">Alamat:</span> {[draftProfile.studioAddress, draftProfile.village ? `Kel. ${draftProfile.village}` : null, draftProfile.district ? `Kec. ${draftProfile.district}` : null, draftProfile.city, draftProfile.province].filter(Boolean).join(', ') || 'Belum diatur'}</p>
                       {draftProfile.latitude && draftProfile.longitude && (
-                        <p><span className="text-stone-400">GPS:</span> {draftProfile.latitude}, {draftProfile.longitude}</p>
+                        <p><span className="text-[#8C8C8C]">GPS:</span> {draftProfile.latitude}, {draftProfile.longitude}</p>
                       )}
-                      <p><span className="text-stone-400">WhatsApp:</span> +{draftProfile.whatsappNumber || '-'} | <span className="text-stone-400">Instagram:</span> {draftProfile.instagramHandle || '-'}</p>
+                      <p><span className="text-[#8C8C8C]">WhatsApp:</span> +{draftProfile.whatsappNumber || '-'} | <span className="text-[#8C8C8C]">Instagram:</span> {draftProfile.instagramHandle || '-'}</p>
                     </div>
                   </div>
                 </div>
@@ -2015,7 +2008,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
           </div>
 
           {/* Section Stepper Footer */}
-          <div className="px-5 py-4 border-t border-stone-100 bg-stone-50/70 flex flex-wrap items-center justify-between gap-3">
+          <div className="px-5 py-4 border-t border-[#F0F0F0] bg-[#FAFAFA] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -2023,7 +2016,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                 onClick={() =>
                   currentIdx > 0 && setActiveSection(SECTION_ORDER[currentIdx - 1].key)
                 }
-                className="px-3 py-1.5 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-100 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1"
+                className="px-3 py-1.5 text-xs font-medium text-[#595959] bg-white border border-[#E6EBF1] rounded-lg hover:bg-[#F5F5F5] disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
                 <span>Sebelumnya</span>
@@ -2036,7 +2029,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                   currentIdx < SECTION_ORDER.length - 1 &&
                   setActiveSection(SECTION_ORDER[currentIdx + 1].key)
                 }
-                className="px-3 py-1.5 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-100 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1"
+                className="px-3 py-1.5 text-xs font-medium text-[#595959] bg-white border border-[#E6EBF1] rounded-lg hover:bg-[#F5F5F5] disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1"
               >
                 <span>Selanjutnya</span>
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -2046,9 +2039,9 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
             <button
               type="button"
               onClick={handleSave}
-              className="px-4 py-2 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 rounded-lg transition-colors inline-flex items-center gap-1.5 shadow-xs"
+              className="px-4 py-2 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors inline-flex items-center gap-1.5 shadow-xs"
             >
-              <Save className="w-3.5 h-3.5 text-amber-200" />
+              <Save className="w-3.5 h-3.5 text-white" />
               <span>Simpan Perubahan</span>
             </button>
           </div>

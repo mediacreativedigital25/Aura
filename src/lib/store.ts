@@ -19,21 +19,12 @@ import {
   PackageAddon,
   RecentOrderSummary,
   SectionStyleConfig,
+  ExpenseItem,
 } from '../types/mua';
 import {
-  INITIAL_BOOKINGS,
-  INITIAL_PACKAGES,
-  INITIAL_PORTFOLIO,
   INITIAL_PROFILE,
-  INITIAL_REVIEWS,
-  INITIAL_SCHEDULE_BLOCKS,
   INITIAL_SETTINGS,
   INITIAL_HOMEPAGE_CONFIG,
-  INITIAL_CASH_ACCOUNTS,
-  INITIAL_PAYMENT_TRANSACTIONS,
-  INITIAL_PROMOTIONS,
-  INITIAL_SERVICE_CATEGORIES,
-  INITIAL_EVENT_TYPES,
 } from '../data/initialData';
 import {
   normalizeBookingsWithDocumentCodes,
@@ -42,86 +33,12 @@ import {
   isShortClientCode,
 } from './documentCodes';
 import { mergeMessageTemplates } from './messageTemplates';
+import { sanitizeChangelogEntries } from '../data/changelogData';
+import { buildAuthHeaders, getAuthToken } from './authSession';
 
-const STORAGE_KEYS = {
-  PACKAGES: 'aura_mua_packages',
-  PORTFOLIO: 'aura_mua_portfolio',
-  REVIEWS: 'aura_mua_reviews',
-  BOOKINGS: 'aura_mua_bookings',
-  SCHEDULE: 'aura_mua_schedule',
-  PROFILE: 'aura_mua_profile',
-  SETTINGS: 'aura_mua_settings',
-  HOMEPAGE: 'aura_mua_homepage',
-  CASH_ACCOUNTS: 'aura_mua_cash_accounts',
-  PAYMENT_TRANSACTIONS: 'aura_mua_payment_transactions',
-  PROMOTIONS: 'aura_mua_promotions',
-  SERVICE_CATEGORIES: 'aura_mua_service_categories',
-  EVENT_TYPES: 'aura_mua_event_types',
-  CART: 'aura_mua_cart',
-  RECENT_ORDERS: 'aura_mua_recent_orders',
-};
-
-function safeGet<T>(key: string, defaultValue: T): T {
-  try {
-    const val = localStorage.getItem(key);
-    if (!val) return defaultValue;
-    return JSON.parse(val);
-  } catch (e) {
-    console.error(`Failed to load ${key} from storage`, e);
-    return defaultValue;
-  }
-}
-
-function safeSet<T>(key: string, value: T): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-    window.dispatchEvent(new CustomEvent('aura_storage_updated', { detail: { key } }));
-  } catch (e) {
-    console.error(`Failed to save ${key} to storage`, e);
-  }
-}
-
-const LEGACY_DECOR_IMAGE_UPGRADES: Record<string, { legacyImage: string; nextImage: string }> = {
-  'pkg-decor-wedding': {
-    legacyImage: '/src/assets/images/mua_hero_bridal_1796544176700.jpg',
-    nextImage: '/src/assets/images/decor_wedding_pelaminan_1797433002385.jpg',
-  },
-  'pkg-decor-lamaran': {
-    legacyImage: '/src/assets/images/portfolio_soft_glam_engagement_1796544175916.jpg',
-    nextImage: '/src/assets/images/decor_lamaran_backdrop_1797433002723.jpg',
-  },
-  'pkg-decor-syukuran': {
-    legacyImage: '/src/assets/images/portfolio_flawless_sundanese_1796544175807.jpg',
-    nextImage: '/src/assets/images/decor_syukuran_pengajian_1797433003631.jpg',
-  },
-};
-
-function upgradePackages(pkgs: ServicePackage[]): ServicePackage[] {
-  return pkgs.map((pkg) => {
-    const upgrade = LEGACY_DECOR_IMAGE_UPGRADES[pkg.id];
-    if (upgrade && pkg.image === upgrade.legacyImage) {
-      return { ...pkg, image: upgrade.nextImage };
-    }
-    return pkg;
-  });
-}
-
-function upgradePortfolio(items: PortfolioItem[]): PortfolioItem[] {
-  const hasAnyDecor = items.some(
-    (item) =>
-      item.serviceDivision === 'decor' ||
-      /decor|dekorasi|pelaminan|backdrop|syukuran|pengajian/i.test(
-        `${item.title} ${item.makeupLook} ${item.complexionType}`
-      )
-  );
-  if (hasAnyDecor) return items;
-
-  const existingIds = new Set(items.map((item) => item.id));
-  const missingDecor = INITIAL_PORTFOLIO.filter(
-    (item) => item.serviceDivision === 'decor' && !existingIds.has(item.id)
-  );
-  if (missingDecor.length === 0) return items;
-  return [...items, ...missingDecor];
+function notifyStoreUpdated(key: string): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('aura_storage_updated', { detail: { key } }));
 }
 
 function mergeSectionWithStyle<T extends { style?: SectionStyleConfig }>(
@@ -212,8 +129,7 @@ function mergeHomepageConfig(saved: Partial<HomepageConfig> | null): HomepageCon
 
 function sanitizeSettings(raw: unknown): IntegrationSettings {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const hadLegacySecrets = 'fonnteToken' in obj || 'adminPin' in obj;
-  const cleaned: IntegrationSettings = {
+  return {
     ...INITIAL_SETTINGS,
     autoSendConfirmation:
       obj.autoSendConfirmation !== undefined
@@ -287,93 +203,146 @@ function sanitizeSettings(raw: unknown): IntegrationSettings {
           ? (obj.messageTemplates as IntegrationSettings['messageTemplates'])
           : undefined,
     }),
+    changelogs: sanitizeChangelogEntries(obj.changelogs),
   };
+}
 
-  if (hadLegacySecrets && typeof window !== 'undefined') {
+// Strict runtime-only state (100% hydrated from server Supabase database, zero browser storage)
+let currentPackages: ServicePackage[] = [];
+let currentPortfolio: PortfolioItem[] = [];
+let currentReviews: ClientReview[] = [];
+let currentBookings: Booking[] = [];
+let currentSchedule: ScheduleBlock[] = [];
+let currentProfile: MUAProfile = INITIAL_PROFILE;
+let currentSettings: IntegrationSettings = sanitizeSettings(INITIAL_SETTINGS);
+let currentHomepageConfig: HomepageConfig = INITIAL_HOMEPAGE_CONFIG;
+let currentCashAccounts: CashBankAccount[] = [];
+let currentPaymentTransactions: PaymentTransaction[] = [];
+let currentPromotions: Promotion[] = [];
+let currentServiceCategories: ServiceCategoryItem[] = [];
+let currentEventTypes: EventTypeItem[] = [];
+let currentCart: CartItem[] = [];
+let currentRecentOrders: RecentOrderSummary[] = [];
+let currentExpenses: ExpenseItem[] = [];
+let currentAppVersion: string = sanitizeChangelogEntries(INITIAL_SETTINGS.changelogs)[0]?.version || 'V1.0.7';
+
+let currentDatabaseConnected: boolean | null = null;
+let currentDbSyncError: string | null = null;
+let syncQueue: Promise<boolean> = Promise.resolve(true);
+
+async function syncToServerDirect(patch: Record<string, unknown>): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+
+  const task = syncQueue.then(async () => {
     try {
-      localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(cleaned));
-    } catch {
-      // ignore storage write failure
+      const token = getAuthToken();
+      const res = await fetch('/api/store/sync', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, token),
+        body: JSON.stringify(patch),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        currentDbSyncError = String(
+          json?.error || `Gagal menyimpan perubahan ke database (HTTP ${res.status}).`
+        );
+        if (res.status === 503) {
+          currentDatabaseConnected = false;
+        }
+        notifyStoreUpdated('db_sync_status');
+        await store.hydrateFromServer(undefined, true);
+        return false;
+      }
+      currentDatabaseConnected = true;
+      currentDbSyncError = null;
+      notifyStoreUpdated('db_sync_status');
+      return true;
+    } catch (err: unknown) {
+      currentDbSyncError =
+        err instanceof Error
+          ? err.message
+          : 'Koneksi ke server database terputus saat menyimpan perubahan.';
+      notifyStoreUpdated('db_sync_status');
+      await store.hydrateFromServer(undefined, true);
+      return false;
     }
-  }
-  return cleaned;
-}
-
-// In-memory current state cache
-let currentPackages: ServicePackage[] = upgradePackages(
-  safeGet(STORAGE_KEYS.PACKAGES, INITIAL_PACKAGES)
-);
-let currentPortfolio: PortfolioItem[] = upgradePortfolio(
-  safeGet(STORAGE_KEYS.PORTFOLIO, INITIAL_PORTFOLIO)
-);
-let currentReviews: ClientReview[] = safeGet(STORAGE_KEYS.REVIEWS, INITIAL_REVIEWS);
-let currentBookings: Booking[] = normalizeBookingsWithDocumentCodes(
-  safeGet(STORAGE_KEYS.BOOKINGS, INITIAL_BOOKINGS)
-);
-let currentSchedule: ScheduleBlock[] = safeGet(STORAGE_KEYS.SCHEDULE, INITIAL_SCHEDULE_BLOCKS);
-let currentProfile: MUAProfile = safeGet(STORAGE_KEYS.PROFILE, INITIAL_PROFILE);
-let currentSettings: IntegrationSettings = sanitizeSettings(
-  safeGet<unknown>(STORAGE_KEYS.SETTINGS, INITIAL_SETTINGS)
-);
-let currentHomepageConfig: HomepageConfig = mergeHomepageConfig(
-  safeGet<Partial<HomepageConfig> | null>(STORAGE_KEYS.HOMEPAGE, null)
-);
-let currentCashAccounts: CashBankAccount[] = safeGet(
-  STORAGE_KEYS.CASH_ACCOUNTS,
-  INITIAL_CASH_ACCOUNTS
-);
-let currentPaymentTransactions: PaymentTransaction[] = safeGet(
-  STORAGE_KEYS.PAYMENT_TRANSACTIONS,
-  INITIAL_PAYMENT_TRANSACTIONS
-);
-let currentPromotions: Promotion[] = safeGet(
-  STORAGE_KEYS.PROMOTIONS,
-  INITIAL_PROMOTIONS
-);
-let currentServiceCategories: ServiceCategoryItem[] = safeGet(
-  STORAGE_KEYS.SERVICE_CATEGORIES,
-  INITIAL_SERVICE_CATEGORIES
-);
-let currentEventTypes: EventTypeItem[] = safeGet(
-  STORAGE_KEYS.EVENT_TYPES,
-  INITIAL_EVENT_TYPES
-);
-let currentCart: CartItem[] = safeGet(STORAGE_KEYS.CART, []);
-let currentRecentOrders: RecentOrderSummary[] = safeGet(STORAGE_KEYS.RECENT_ORDERS, []);
-
-function syncToServerInBackground(patch: Record<string, unknown>): void {
-  if (typeof window === 'undefined') return;
-  const token = localStorage.getItem('aura_auth_token');
-  if (!token) return;
-
-  fetch('/api/store/sync', {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(patch),
-  }).catch(() => {
-    // Non-blocking fallback when offline or non-staff user
   });
+
+  syncQueue = task.catch(() => false);
+  return task;
 }
 
-function postPublicBookingToServer(booking: Booking): void {
-  if (typeof window === 'undefined') return;
-  fetch('/api/public/bookings', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ booking }),
-  }).catch(() => {});
+async function postPublicBookingToServer(booking: Booking): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  try {
+    const res = await fetch('/api/public/bookings', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: JSON.stringify({ booking }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      currentDbSyncError = String(
+        json?.error || `Gagal menyimpan pesanan ke database (HTTP ${res.status}).`
+      );
+      if (res.status === 503) currentDatabaseConnected = false;
+      notifyStoreUpdated('db_sync_status');
+      await store.hydrateFromServer(undefined, true);
+      return false;
+    }
+    currentDbSyncError = null;
+    currentDatabaseConnected = true;
+    notifyStoreUpdated('db_sync_status');
+    await store.hydrateFromServer(undefined, true);
+    return true;
+  } catch (err: unknown) {
+    currentDbSyncError =
+      err instanceof Error ? err.message : 'Gagal menghubungi server database pesanan.';
+    notifyStoreUpdated('db_sync_status');
+    await store.hydrateFromServer(undefined, true);
+    return false;
+  }
 }
 
-function postPublicReviewToServer(review: ClientReview): void {
-  if (typeof window === 'undefined') return;
-  fetch('/api/public/reviews', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ review }),
-  }).catch(() => {});
+async function postPublicReviewToServer(review: ClientReview): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  try {
+    const res = await fetch('/api/public/reviews', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: JSON.stringify({ review }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      currentDbSyncError = String(
+        json?.error || `Gagal menyimpan ulasan ke database (HTTP ${res.status}).`
+      );
+      if (res.status === 503) currentDatabaseConnected = false;
+      notifyStoreUpdated('db_sync_status');
+      await store.hydrateFromServer(undefined, true);
+      return false;
+    }
+    currentDbSyncError = null;
+    currentDatabaseConnected = true;
+    notifyStoreUpdated('db_sync_status');
+    await store.hydrateFromServer(undefined, true);
+    return true;
+  } catch (err: unknown) {
+    currentDbSyncError =
+      err instanceof Error ? err.message : 'Gagal menghubungi server database ulasan.';
+    notifyStoreUpdated('db_sync_status');
+    await store.hydrateFromServer(undefined, true);
+    return false;
+  }
 }
 
 export interface BookedSlotSummary {
@@ -397,6 +366,7 @@ export interface StoreSnapshot {
   promotions?: Promotion[];
   serviceCategories?: ServiceCategoryItem[];
   eventTypes?: EventTypeItem[];
+  expenses?: ExpenseItem[];
 }
 
 let currentBookedSlots: BookedSlotSummary[] | null = null;
@@ -418,66 +388,77 @@ export const store = {
     promotions: currentPromotions,
     serviceCategories: currentServiceCategories,
     eventTypes: currentEventTypes,
+    expenses: currentExpenses,
   }),
 
   getBookedSlots: () => currentBookedSlots,
 
+  getSyncStatus: () => ({
+    databaseConnected: currentDatabaseConnected,
+    dbSyncError: currentDbSyncError,
+  }),
+
+  clearDbSyncError: () => {
+    currentDbSyncError = null;
+    notifyStoreUpdated('db_sync_status');
+  },
+
   applyPulledSnapshot: (data: StoreSnapshot) => {
     if (Array.isArray(data.packages)) {
-      currentPackages = upgradePackages(data.packages);
-      safeSet(STORAGE_KEYS.PACKAGES, currentPackages);
+      currentPackages = data.packages;
+      notifyStoreUpdated('packages');
     }
     if (Array.isArray(data.portfolio)) {
-      currentPortfolio = upgradePortfolio(data.portfolio);
-      safeSet(STORAGE_KEYS.PORTFOLIO, currentPortfolio);
+      currentPortfolio = data.portfolio;
+      notifyStoreUpdated('portfolio');
     }
     if (Array.isArray(data.reviews)) {
       currentReviews = data.reviews;
-      safeSet(STORAGE_KEYS.REVIEWS, data.reviews);
+      notifyStoreUpdated('reviews');
     }
     if (Array.isArray(data.bookings)) {
       currentBookings = normalizeBookingsWithDocumentCodes(data.bookings);
-      safeSet(STORAGE_KEYS.BOOKINGS, currentBookings);
+      notifyStoreUpdated('bookings');
     }
     if (Array.isArray(data.bookedSlots)) {
       currentBookedSlots = data.bookedSlots;
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('aura_storage_updated', { detail: { key: 'bookedSlots' } })
-        );
-      }
+      notifyStoreUpdated('bookedSlots');
     }
     if (Array.isArray(data.schedule)) {
       currentSchedule = data.schedule;
-      safeSet(STORAGE_KEYS.SCHEDULE, data.schedule);
+      notifyStoreUpdated('schedule');
     }
     if (data.profile && typeof data.profile === 'object') {
       currentProfile = data.profile;
-      safeSet(STORAGE_KEYS.PROFILE, data.profile);
+      notifyStoreUpdated('profile');
     }
     if (data.homepageConfig && typeof data.homepageConfig === 'object') {
       currentHomepageConfig = mergeHomepageConfig(data.homepageConfig);
-      safeSet(STORAGE_KEYS.HOMEPAGE, currentHomepageConfig);
+      notifyStoreUpdated('homepage');
     }
     if (Array.isArray(data.cashAccounts)) {
       currentCashAccounts = data.cashAccounts;
-      safeSet(STORAGE_KEYS.CASH_ACCOUNTS, data.cashAccounts);
+      notifyStoreUpdated('cashAccounts');
     }
     if (Array.isArray(data.paymentTransactions)) {
       currentPaymentTransactions = data.paymentTransactions;
-      safeSet(STORAGE_KEYS.PAYMENT_TRANSACTIONS, data.paymentTransactions);
+      notifyStoreUpdated('paymentTransactions');
     }
     if (Array.isArray(data.promotions)) {
       currentPromotions = data.promotions;
-      safeSet(STORAGE_KEYS.PROMOTIONS, data.promotions);
+      notifyStoreUpdated('promotions');
     }
     if (Array.isArray(data.serviceCategories)) {
       currentServiceCategories = data.serviceCategories;
-      safeSet(STORAGE_KEYS.SERVICE_CATEGORIES, data.serviceCategories);
+      notifyStoreUpdated('serviceCategories');
     }
     if (Array.isArray(data.eventTypes)) {
       currentEventTypes = data.eventTypes;
-      safeSet(STORAGE_KEYS.EVENT_TYPES, data.eventTypes);
+      notifyStoreUpdated('eventTypes');
+    }
+    if (Array.isArray(data.expenses)) {
+      currentExpenses = data.expenses;
+      notifyStoreUpdated('expenses');
     }
   },
 
@@ -487,7 +468,7 @@ export const store = {
 
   hydrateFromServer: async (authToken?: string | null, force = false): Promise<void> => {
     if (typeof window === 'undefined') return;
-    const token = authToken || localStorage.getItem('aura_auth_token');
+    const token = authToken !== undefined ? authToken : getAuthToken();
     const hasToken = Boolean(token);
 
     if (inFlightHydration) {
@@ -506,37 +487,41 @@ export const store = {
       try {
         const url = force ? '/api/store/bootstrap?refresh=1' : '/api/store/bootstrap';
         const res = await fetch(url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          credentials: 'same-origin',
+          headers: buildAuthHeaders({}, token),
           cache: 'no-store',
         });
-        if (!res.ok) return;
-        const json = await res.json();
-        const serverData = (json?.data || {}) as StoreSnapshot & { updatedAt?: string };
-        const hasAnyServerCatalog =
-          Array.isArray(serverData.packages) ||
-          Array.isArray(serverData.portfolio) ||
-          Array.isArray(serverData.reviews) ||
-          Array.isArray(serverData.bookings) ||
-          Array.isArray(serverData.bookedSlots) ||
-          Array.isArray(serverData.schedule) ||
-          Array.isArray(serverData.cashAccounts) ||
-          Array.isArray(serverData.paymentTransactions) ||
-          Array.isArray(serverData.promotions) ||
-          Array.isArray(serverData.serviceCategories) ||
-          Array.isArray(serverData.eventTypes) ||
-          Boolean(serverData.profile) ||
-          Boolean(serverData.homepageConfig) ||
-          Boolean(serverData.updatedAt);
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          currentDatabaseConnected = false;
+          currentDbSyncError = String(
+            json?.databaseError || json?.error || `Gagal membaca database (HTTP ${res.status}).`
+          );
+          notifyStoreUpdated('db_sync_status');
+          return;
+        }
 
+        if (json?.databaseConnected === false) {
+          currentDatabaseConnected = false;
+          currentDbSyncError = String(
+            json?.databaseError || 'Database Supabase belum terhubung di server.'
+          );
+          notifyStoreUpdated('db_sync_status');
+        } else {
+          currentDatabaseConnected = true;
+          currentDbSyncError = null;
+          notifyStoreUpdated('db_sync_status');
+        }
+
+        const serverData = (json?.data || {}) as StoreSnapshot;
         if (json?.roleScope === 'staff') {
           currentBookedSlots = null;
         }
+        store.applyPulledSnapshot(serverData);
 
-        if (hasAnyServerCatalog) {
-          store.applyPulledSnapshot(serverData);
-        } else if (json?.roleScope === 'staff') {
-          // First bootstrap from staff browser -> seed server DB automatically
-          syncToServerInBackground(store.getFullSnapshot());
+        if (typeof json?.appVersion === 'string' && json.appVersion.trim()) {
+          currentAppVersion = json.appVersion.trim();
+          notifyStoreUpdated('appVersion');
         }
 
         if (json?.roleScope === 'staff' && json?.integrations) {
@@ -563,12 +548,18 @@ export const store = {
             reminderH0Template:
               serverTemplates?.reminder_h0?.content || currentSettings.reminderH0Template,
             messageTemplates: serverTemplates || currentSettings.messageTemplates,
+            changelogs: json.integrations.changelogs || currentSettings.changelogs,
           });
           currentSettings = mergedSettings;
-          safeSet(STORAGE_KEYS.SETTINGS, mergedSettings);
+          if (mergedSettings.changelogs?.[0]?.version) {
+            currentAppVersion = mergedSettings.changelogs[0].version;
+          }
+          notifyStoreUpdated('settings');
         }
-      } catch {
-        // Keep local cache smoothly
+      } catch (err: unknown) {
+        currentDbSyncError =
+          err instanceof Error ? err.message : 'Gagal menghubungi server aplikasi.';
+        notifyStoreUpdated('db_sync_status');
       } finally {
         inFlightHydration = null;
         inFlightHasToken = false;
@@ -582,8 +573,8 @@ export const store = {
   getPackages: () => currentPackages,
   savePackages: (pkgs: ServicePackage[]) => {
     currentPackages = pkgs;
-    safeSet(STORAGE_KEYS.PACKAGES, pkgs);
-    syncToServerInBackground({ packages: pkgs });
+    notifyStoreUpdated('packages');
+    void syncToServerDirect({ packages: pkgs });
   },
   addPackage: (pkg: ServicePackage) => {
     const next = [pkg, ...currentPackages];
@@ -604,8 +595,8 @@ export const store = {
   getPortfolio: () => currentPortfolio,
   savePortfolio: (items: PortfolioItem[]) => {
     currentPortfolio = items;
-    safeSet(STORAGE_KEYS.PORTFOLIO, items);
-    syncToServerInBackground({ portfolio: items });
+    notifyStoreUpdated('portfolio');
+    void syncToServerDirect({ portfolio: items });
   },
   addPortfolio: (item: PortfolioItem) => {
     const next = [item, ...currentPortfolio];
@@ -626,15 +617,14 @@ export const store = {
   getReviews: () => currentReviews,
   saveReviews: (revs: ClientReview[]) => {
     currentReviews = revs;
-    safeSet(STORAGE_KEYS.REVIEWS, revs);
-    syncToServerInBackground({ reviews: revs });
+    notifyStoreUpdated('reviews');
+    void syncToServerDirect({ reviews: revs });
   },
-  addReview: (rev: ClientReview) => {
+  addReview: (rev: ClientReview): Promise<boolean> => {
     const next = [rev, ...currentReviews];
     currentReviews = next;
-    safeSet(STORAGE_KEYS.REVIEWS, next);
-    postPublicReviewToServer(rev);
-    return next;
+    notifyStoreUpdated('reviews');
+    return postPublicReviewToServer(rev);
   },
   toggleReviewPublish: (id: string) => {
     const next = currentReviews.map((r) =>
@@ -659,10 +649,10 @@ export const store = {
   getBookings: () => currentBookings,
   saveBookings: (books: Booking[]) => {
     currentBookings = books;
-    safeSet(STORAGE_KEYS.BOOKINGS, books);
-    syncToServerInBackground({ bookings: books });
+    notifyStoreUpdated('bookings');
+    void syncToServerDirect({ bookings: books });
   },
-  addBooking: (booking: Booking) => {
+  addBooking: (booking: Booking): Promise<boolean> => {
     const nowIso = booking.createdAt || new Date().toISOString();
     const enriched: Booking = {
       ...booking,
@@ -679,15 +669,11 @@ export const store = {
     };
     const next = [enriched, ...currentBookings];
     currentBookings = next;
-    safeSet(STORAGE_KEYS.BOOKINGS, next);
-    const hasStaffToken =
-      typeof window !== 'undefined' && Boolean(localStorage.getItem('aura_auth_token'));
-    if (hasStaffToken) {
-      syncToServerInBackground({ bookings: next });
-    } else {
-      postPublicBookingToServer(enriched);
+    notifyStoreUpdated('bookings');
+    if (getAuthToken()) {
+      return syncToServerDirect({ bookings: next });
     }
-    return next;
+    return postPublicBookingToServer(enriched);
   },
   updateBooking: (booking: Booking) => {
     const next = currentBookings.map((b) => (b.id === booking.id ? booking : b));
@@ -745,8 +731,8 @@ export const store = {
   getSchedule: () => currentSchedule,
   saveSchedule: (blocks: ScheduleBlock[]) => {
     currentSchedule = blocks;
-    safeSet(STORAGE_KEYS.SCHEDULE, blocks);
-    syncToServerInBackground({ schedule: blocks });
+    notifyStoreUpdated('schedule');
+    void syncToServerDirect({ schedule: blocks });
   },
   addScheduleBlock: (block: ScheduleBlock) => {
     const next = [...currentSchedule.filter((b) => b.date !== block.date), block];
@@ -762,34 +748,38 @@ export const store = {
   getProfile: () => currentProfile,
   saveProfile: (prof: MUAProfile) => {
     currentProfile = prof;
-    safeSet(STORAGE_KEYS.PROFILE, prof);
-    syncToServerInBackground({ profile: prof });
+    notifyStoreUpdated('profile');
+    void syncToServerDirect({ profile: prof });
   },
 
+  getAppVersion: () => currentAppVersion,
   getSettings: () => currentSettings,
   saveSettings: (settings: IntegrationSettings) => {
     const cleaned = sanitizeSettings(settings);
     currentSettings = cleaned;
-    safeSet(STORAGE_KEYS.SETTINGS, cleaned);
+    if (cleaned.changelogs?.[0]?.version) {
+      currentAppVersion = cleaned.changelogs[0].version;
+    }
+    notifyStoreUpdated('settings');
   },
 
   getHomepageConfig: () => currentHomepageConfig,
   saveHomepageConfig: (config: HomepageConfig) => {
     currentHomepageConfig = mergeHomepageConfig(config);
-    safeSet(STORAGE_KEYS.HOMEPAGE, currentHomepageConfig);
-    syncToServerInBackground({ homepageConfig: currentHomepageConfig });
+    notifyStoreUpdated('homepage');
+    void syncToServerDirect({ homepageConfig: currentHomepageConfig });
   },
   resetHomepageConfig: () => {
     currentHomepageConfig = INITIAL_HOMEPAGE_CONFIG;
-    safeSet(STORAGE_KEYS.HOMEPAGE, INITIAL_HOMEPAGE_CONFIG);
-    syncToServerInBackground({ homepageConfig: INITIAL_HOMEPAGE_CONFIG });
+    notifyStoreUpdated('homepage');
+    void syncToServerDirect({ homepageConfig: INITIAL_HOMEPAGE_CONFIG });
   },
 
   getCashAccounts: () => currentCashAccounts,
   saveCashAccounts: (accounts: CashBankAccount[]) => {
     currentCashAccounts = accounts;
-    safeSet(STORAGE_KEYS.CASH_ACCOUNTS, accounts);
-    syncToServerInBackground({ cashAccounts: accounts });
+    notifyStoreUpdated('cashAccounts');
+    void syncToServerDirect({ cashAccounts: accounts });
   },
   addCashAccount: (account: CashBankAccount) => {
     const next = [...currentCashAccounts, account];
@@ -810,8 +800,8 @@ export const store = {
   getPaymentTransactions: () => currentPaymentTransactions,
   savePaymentTransactions: (txs: PaymentTransaction[]) => {
     currentPaymentTransactions = txs;
-    safeSet(STORAGE_KEYS.PAYMENT_TRANSACTIONS, txs);
-    syncToServerInBackground({ paymentTransactions: txs });
+    notifyStoreUpdated('paymentTransactions');
+    void syncToServerDirect({ paymentTransactions: txs });
   },
   addPaymentTransaction: (tx: PaymentTransaction) => {
     const next = [tx, ...currentPaymentTransactions];
@@ -827,8 +817,8 @@ export const store = {
   getPromotions: () => currentPromotions,
   savePromotions: (promos: Promotion[]) => {
     currentPromotions = promos;
-    safeSet(STORAGE_KEYS.PROMOTIONS, promos);
-    syncToServerInBackground({ promotions: promos });
+    notifyStoreUpdated('promotions');
+    void syncToServerDirect({ promotions: promos });
   },
   addPromotion: (promo: Promotion) => {
     const next = [promo, ...currentPromotions];
@@ -846,24 +836,46 @@ export const store = {
     return next;
   },
 
+  getExpenses: () => currentExpenses,
+  saveExpenses: (exps: ExpenseItem[]) => {
+    currentExpenses = exps;
+    notifyStoreUpdated('expenses');
+    void syncToServerDirect({ expenses: exps });
+  },
+  addExpense: (exp: ExpenseItem) => {
+    const next = [exp, ...currentExpenses];
+    store.saveExpenses(next);
+    return next;
+  },
+  updateExpense: (exp: ExpenseItem) => {
+    const next = currentExpenses.map((e) => (e.id === exp.id ? exp : e));
+    store.saveExpenses(next);
+    return next;
+  },
+  deleteExpense: (id: string) => {
+    const next = currentExpenses.filter((e) => e.id !== id);
+    store.saveExpenses(next);
+    return next;
+  },
+
   getServiceCategories: () => currentServiceCategories,
   saveServiceCategories: (categories: ServiceCategoryItem[]) => {
     currentServiceCategories = categories;
-    safeSet(STORAGE_KEYS.SERVICE_CATEGORIES, categories);
-    syncToServerInBackground({ serviceCategories: categories });
+    notifyStoreUpdated('serviceCategories');
+    void syncToServerDirect({ serviceCategories: categories });
   },
 
   getEventTypes: () => currentEventTypes,
   saveEventTypes: (eventTypes: EventTypeItem[]) => {
     currentEventTypes = eventTypes;
-    safeSet(STORAGE_KEYS.EVENT_TYPES, eventTypes);
-    syncToServerInBackground({ eventTypes });
+    notifyStoreUpdated('eventTypes');
+    void syncToServerDirect({ eventTypes });
   },
 
   getCart: () => currentCart,
   saveCart: (items: CartItem[]) => {
     currentCart = items;
-    safeSet(STORAGE_KEYS.CART, items);
+    notifyStoreUpdated('cart');
   },
   addToCart: (pkg: ServicePackage, quantity = 1, addons: PackageAddon[] = []) => {
     const cleanAddons = [...addons].sort((a, b) => a.id.localeCompare(b.id));
@@ -980,29 +992,13 @@ export const store = {
       ),
     ].slice(0, 8);
     currentRecentOrders = next;
-    safeSet(STORAGE_KEYS.RECENT_ORDERS, next);
+    notifyStoreUpdated('recentOrders');
     return next;
-  },
-
-  resetAllToDefault: () => {
-    store.savePackages(INITIAL_PACKAGES);
-    store.savePortfolio(INITIAL_PORTFOLIO);
-    store.saveReviews(INITIAL_REVIEWS);
-    store.saveBookings(INITIAL_BOOKINGS);
-    store.saveSchedule(INITIAL_SCHEDULE_BLOCKS);
-    store.saveProfile(INITIAL_PROFILE);
-    store.saveSettings(INITIAL_SETTINGS);
-    store.resetHomepageConfig();
-    store.saveCashAccounts(INITIAL_CASH_ACCOUNTS);
-    store.savePaymentTransactions(INITIAL_PAYMENT_TRANSACTIONS);
-    store.savePromotions(INITIAL_PROMOTIONS);
-    store.saveServiceCategories(INITIAL_SERVICE_CATEGORIES);
-    store.saveEventTypes(INITIAL_EVENT_TYPES);
   },
 };
 
 /**
- * Custom React Hook that automatically subscribes to store updates
+ * Custom React Hook that automatically subscribes to runtime store updates hydrated from Supabase
  */
 export function useMUAStore() {
   const [packages, setPackages] = useState<ServicePackage[]>(store.getPackages());
@@ -1024,9 +1020,12 @@ export function useMUAStore() {
   const [eventTypes, setEventTypes] = useState<EventTypeItem[]>(store.getEventTypes());
   const [cart, setCart] = useState<CartItem[]>(store.getCart());
   const [recentOrders, setRecentOrders] = useState<RecentOrderSummary[]>(store.getRecentOrders());
+  const [expenses, setExpenses] = useState<ExpenseItem[]>(store.getExpenses());
+  const [appVersion, setAppVersion] = useState<string>(store.getAppVersion());
   const [bookedSlots, setBookedSlots] = useState<BookedSlotSummary[] | null>(
     store.getBookedSlots()
   );
+  const [syncStatus, setSyncStatus] = useState(store.getSyncStatus());
 
   useEffect(() => {
     store.hydrateFromServer();
@@ -1047,8 +1046,11 @@ export function useMUAStore() {
       setEventTypes([...store.getEventTypes()]);
       setCart([...store.getCart()]);
       setRecentOrders([...store.getRecentOrders()]);
+      setExpenses([...store.getExpenses()]);
+      setAppVersion(store.getAppVersion());
       const nextSlots = store.getBookedSlots();
       setBookedSlots(nextSlots ? [...nextSlots] : null);
+      setSyncStatus({ ...store.getSyncStatus() });
     };
 
     const handleVisibility = () => {
@@ -1084,6 +1086,10 @@ export function useMUAStore() {
     eventTypes,
     cart,
     recentOrders,
+    expenses,
+    appVersion,
+    databaseConnected: syncStatus.databaseConnected,
+    dbSyncError: syncStatus.dbSyncError,
     store,
   };
 }
@@ -1109,51 +1115,36 @@ export async function lookupPublicOrder(
   try {
     const res = await fetch('/api/public/orders/lookup', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
       body: JSON.stringify({ orderCode: cleanCode, phone: normPhone }),
     });
-    if (res.ok) {
-      const json = await res.json();
-      if (json?.booking) {
-        return {
-          ok: true,
-          booking: json.booking as Booking,
-          bankAccounts: Array.isArray(json.bankAccounts)
-            ? (json.bankAccounts as CashBankAccount[])
-            : undefined,
-        };
-      }
-    } else if (res.status === 404 || res.status === 400 || res.status === 429) {
-      const errJson = await res.json().catch(() => ({}));
-      if (errJson?.error && res.status === 429) {
-        return { ok: false, error: String(errJson.error) };
-      }
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json?.booking) {
+      return {
+        ok: true,
+        booking: json.booking as Booking,
+        bankAccounts: Array.isArray(json.bankAccounts)
+          ? (json.bankAccounts as CashBankAccount[])
+          : undefined,
+      };
     }
-  } catch {
-    // Fallback to local cache below
-  }
-
-  const localFound = currentBookings.find((b) => {
-    const candidates = [b.soCode, b.bookingCode, b.inCode, b.blCode]
-      .filter(Boolean)
-      .map((c) => c!.trim().toUpperCase());
-    const codeMatch = candidates.includes(cleanCode);
-    const bPhone = normalizePhoneCompare(b.clientPhone);
-    return codeMatch && bPhone === normPhone;
-  });
-
-  if (localFound) {
     return {
-      ok: true,
-      booking: localFound,
-      bankAccounts: currentCashAccounts.filter((a) => a.type === 'bank' && a.isActive),
+      ok: false,
+      error: String(
+        json?.error ||
+          'Pesanan tidak ditemukan di database. Pastikan Kode Order dan Nomor WhatsApp sesuai saat checkout.'
+      ),
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Gagal menghubungi server database pesanan. Silakan coba beberapa saat lagi.',
     };
   }
-
-  return {
-    ok: false,
-    error: 'Pesanan tidak ditemukan. Pastikan Kode Order dan Nomor WhatsApp sesuai saat checkout.',
-  };
 }
 
 export async function uploadPublicOrderReceipt(params: {
@@ -1170,7 +1161,11 @@ export async function uploadPublicOrderReceipt(params: {
   try {
     const res = await fetch('/api/public/orders/upload-receipt', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
       body: JSON.stringify({
         orderCode: cleanCode,
         phone: normPhone,
@@ -1183,46 +1178,22 @@ export async function uploadPublicOrderReceipt(params: {
     const json = await res.json().catch(() => ({}));
     if (res.ok && json?.booking) {
       const updated = json.booking as Booking;
-      const idx = currentBookings.findIndex((b) => b.id === updated.id);
-      if (idx >= 0) {
-        const next = currentBookings.map((b) => (b.id === updated.id ? updated : b));
-        currentBookings = next;
-        safeSet(STORAGE_KEYS.BOOKINGS, next);
-      }
+      await store.hydrateFromServer(undefined, true);
       return { ok: true, booking: updated, url: String(json.url || updated.paymentReceiptUrl || '') };
     }
-    if (json?.error && res.status !== 404) {
-      return { ok: false, error: String(json.error) };
-    }
-  } catch {
-    // Fallback to local state if offline
-  }
-
-  const localFound = currentBookings.find((b) => {
-    const candidates = [b.soCode, b.bookingCode, b.inCode, b.blCode]
-      .filter(Boolean)
-      .map((c) => c!.trim().toUpperCase());
-    return candidates.includes(cleanCode) && normalizePhoneCompare(b.clientPhone) === normPhone;
-  });
-
-  if (localFound) {
-    const updated: Booking = {
-      ...localFound,
-      paymentReceiptUrl: params.base64Data,
-      paymentReceiptDate: new Date().toISOString(),
-      paymentSenderName: params.paymentSenderName || localFound.paymentSenderName,
-      selectedBankName: params.selectedBankName || localFound.selectedBankName,
+    return {
+      ok: false,
+      error: String(
+        json?.error ||
+          'Gagal mengunggah bukti transfer ke database. Pastikan kode pesanan dan nomor WhatsApp sesuai.'
+      ),
     };
-    const next = currentBookings.map((b) => (b.id === updated.id ? updated : b));
-    currentBookings = next;
-    safeSet(STORAGE_KEYS.BOOKINGS, next);
-    return { ok: true, booking: updated, url: params.base64Data };
+  } catch {
+    return {
+      ok: false,
+      error: 'Gagal menghubungi server saat mengunggah bukti transfer.',
+    };
   }
-
-  return {
-    ok: false,
-    error: 'Gagal mengunggah bukti transfer. Pastikan kode pesanan dan nomor WhatsApp sesuai.',
-  };
 }
 
 /**

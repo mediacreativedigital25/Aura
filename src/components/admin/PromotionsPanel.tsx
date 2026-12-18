@@ -23,14 +23,24 @@ import {
   PromotionType,
   DiscountValueType,
   BookingCategory,
+  ServiceCategoryItem,
   ServicePackage,
 } from '../../types/mua';
-import { formatRupiah, formatIndonesianDate } from '../../lib/fonnte';
+import { formatRupiah } from '../../lib/fonnte';
 import { calculatePromoDiscount } from '../../lib/store';
+import { getDynamicCategoryOptions, getPackageDivisionLabel } from '../../lib/bookingCategories';
+import {
+  AdminFilterToolbar,
+  AdminPaginationFooter,
+  ADMIN_SELECT_CLS,
+  paginateList,
+  PageSizeOption,
+} from './AdminFilterToolbar';
 
 interface PromotionsPanelProps {
   promotions: Promotion[];
   packages: ServicePackage[];
+  serviceCategories?: ServiceCategoryItem[];
   onSavePromotions: (promos: Promotion[]) => void;
 }
 
@@ -39,12 +49,26 @@ type SubTab = 'all' | 'coupon' | 'category' | 'product' | 'simulator';
 export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
   promotions,
   packages,
+  serviceCategories,
   onSavePromotions,
 }) => {
+  const activeCategories = useMemo(
+    () => (serviceCategories || []).filter((c) => c.isActive),
+    [serviceCategories]
+  );
+  const hasActiveCategories = activeCategories.length > 0;
+  const dynamicCatOptions = useMemo(
+    () => getDynamicCategoryOptions(serviceCategories),
+    [serviceCategories]
+  );
   const [activeSubTab, setActiveSubTab] = useState<SubTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive' | 'expired'>('all');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | BookingCategory>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(10);
+  const [page, setPage] = useState(1);
 
   // Copy status
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
@@ -115,6 +139,10 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
         }
       }
 
+      // Date range overlap filter against validFrom / validUntil
+      if (dateFrom && promo.validUntil && promo.validUntil < dateFrom) return false;
+      if (dateTo && promo.validFrom && promo.validFrom > dateTo) return false;
+
       // Search Query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
@@ -126,7 +154,12 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
 
       return true;
     });
-  }, [promotions, activeSubTab, statusFilter, categoryFilter, searchQuery, todayStr]);
+  }, [promotions, activeSubTab, statusFilter, categoryFilter, searchQuery, dateFrom, dateTo, todayStr]);
+
+  const paginatedPromos = useMemo(
+    () => paginateList(filteredPromotions, pageSize, page),
+    [filteredPromotions, pageSize, page]
+  );
 
   // Open Add Modal
   const handleOpenAddModal = (defaultType: PromotionType = 'coupon') => {
@@ -139,17 +172,17 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
     setFormType(defaultType);
     setFormName(
       defaultType === 'coupon'
-        ? 'Kupon Diskon Spesial 2026'
+        ? 'Kupon Diskon Spesial'
         : defaultType === 'category'
-        ? 'Diskon Kategori Dekorasi & Rias'
-        : 'Diskon Khusus Paket Pengantin'
+        ? 'Diskon Kategori Layanan'
+        : 'Diskon Khusus Paket Layanan'
     );
     setFormCode(defaultType === 'coupon' ? generateRandomCode() : '');
     setFormDiscountType('percentage');
     setFormDiscountValue(10);
     setFormMinSpend(2500000);
     setFormMaxDiscount(1000000);
-    setFormTargetCategory(defaultType === 'category' ? 'both' : 'all');
+    setFormTargetCategory('all');
     setFormTargetPackageIds(defaultType === 'product' && packages[0] ? [packages[0].id] : []);
     setFormUsageLimit(50);
     setFormValidFrom(defaultFrom);
@@ -258,127 +291,202 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
     });
   }, [simSubtotal, simCategory, simPackageId, simCouponCode, promotions]);
 
-  const categoryLabelMap: Record<string, string> = {
-    all: 'Semua Kategori',
-    decor: 'Dekorasi Saja',
-    makeup: 'Tata Rias Saja',
-    both: 'Dekorasi & Tata Rias (Paket Lengkap)',
-  };
+  const categoryLabelMap: Record<string, string> = useMemo(() => {
+    const map: Record<string, string> = { all: 'Semua Kategori' };
+    if (hasActiveCategories) {
+      activeCategories.forEach((c) => {
+        map[c.id] = c.name;
+      });
+      const decorCat = activeCategories.find((c) => c.id === 'decor');
+      const makeupCat = activeCategories.find((c) => c.id === 'makeup');
+      if (decorCat && makeupCat) {
+        map.both = `${decorCat.name} & ${makeupCat.name}`;
+      }
+    }
+    return map;
+  }, [activeCategories, hasActiveCategories]);
+
+  const hasFilters = Boolean(
+    dateFrom || dateTo || searchQuery.trim() || statusFilter !== 'all' || categoryFilter !== 'all'
+  );
 
   return (
-    <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="bg-white p-5 sm:p-6 rounded-2xl border border-stone-200/90 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-[11px] font-semibold text-rose-600 uppercase tracking-wider block">
-              Penjualan &amp; Pemasaran
-            </span>
-          </div>
-          <h2 className="font-serif text-2xl font-normal text-stone-950">
-            Manajemen Promosi &amp; Kupon Diskon
-          </h2>
-          <p className="text-xs text-stone-600 mt-1 max-w-2xl leading-relaxed">
-            Atur diskon otomatis per kategori acara (Dekorasi/Makeup), diskon khusus per paket produk,
-            serta kode kupon voucher untuk menarik calon pengantin.
-          </p>
-        </div>
+    <div className="space-y-4">
+      <AdminFilterToolbar
+        showDateRange={activeSubTab !== 'simulator'}
+        dateLabel="Masa Berlaku"
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        onDateFromChange={(v) => {
+          setDateFrom(v);
+          setPage(1);
+        }}
+        onDateToChange={(v) => {
+          setDateTo(v);
+          setPage(1);
+        }}
+        searchValue={activeSubTab !== 'simulator' ? searchQuery : undefined}
+        onSearchChange={
+          activeSubTab !== 'simulator'
+            ? (v) => {
+                setSearchQuery(v);
+                setPage(1);
+              }
+            : undefined
+        }
+        searchPlaceholder="Cari nama promosi, kode kupon, atau deskripsi..."
+        filters={
+          activeSubTab !== 'simulator' ? (
+            <>
+              <select
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as any);
+                  setPage(1);
+                }}
+                className={ADMIN_SELECT_CLS}
+                aria-label="Filter Status Promosi"
+              >
+                <option value="all">Semua Status</option>
+                <option value="active">Hanya Aktif</option>
+                <option value="inactive">Non-Aktif</option>
+                <option value="expired">Kedaluwarsa</option>
+              </select>
 
-        <div className="flex items-center gap-2.5 shrink-0 self-start lg:self-auto flex-wrap">
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('simulator')}
-            className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-medium transition-colors border flex items-center gap-2 ${
-              activeSubTab === 'simulator'
-                ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
-                : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
-            }`}
-          >
-            <Calculator className="w-4 h-4 text-amber-300" />
-            <span>Simulator Diskon</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleOpenAddModal('coupon')}
-            className="min-h-[40px] px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-medium transition-colors shadow-xs flex items-center gap-2"
-          >
-            <Plus className="w-4 h-4 text-emerald-400" />
-            <span>Tambah Promosi Baru</span>
-          </button>
-        </div>
-      </div>
+              {hasActiveCategories && (
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => {
+                    setCategoryFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className={ADMIN_SELECT_CLS}
+                  aria-label="Filter Kategori Promosi"
+                >
+                  {dynamicCatOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </>
+          ) : undefined
+        }
+        pageSize={activeSubTab !== 'simulator' ? pageSize : undefined}
+        onPageSizeChange={
+          activeSubTab !== 'simulator'
+            ? (size) => {
+                setPageSize(size);
+                setPage(1);
+              }
+            : undefined
+        }
+        hasActiveFilters={hasFilters}
+        onReset={() => {
+          setDateFrom('');
+          setDateTo('');
+          setSearchQuery('');
+          setStatusFilter('all');
+          setCategoryFilter('all');
+          setPage(1);
+        }}
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => handleOpenAddModal('coupon')}
+              className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium transition-colors shadow-xs inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4 text-white" />
+              <span>Tambah Promosi Baru</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab(activeSubTab === 'simulator' ? 'all' : 'simulator')}
+              className={`h-9 px-3.5 rounded-lg text-xs font-medium transition-colors border inline-flex items-center gap-1.5 ${
+                activeSubTab === 'simulator'
+                  ? 'bg-[#E6F4FF] text-[#1677FF] border-[#91CAFF]'
+                  : 'bg-white text-[#595959] border-[#E6EBF1] hover:text-[#1677FF] hover:border-[#91CAFF]'
+              }`}
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>Simulator Diskon</span>
+            </button>
+          </>
+        }
+      />
 
       {/* KPI Metrics */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-        <div className="bg-white p-4 rounded-xl border border-stone-200/90 shadow-xs">
-          <div className="flex items-center justify-between text-stone-500 mb-2">
-            <span className="text-xs font-semibold text-stone-700">Promosi Aktif</span>
-            <Tag className="w-4 h-4 text-emerald-600" />
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+          <div className="flex items-center justify-between gap-2 text-[#8C8C8C] mb-1">
+            <span className="text-[11px] font-semibold text-[#8C8C8C] uppercase tracking-wider">Promosi Aktif</span>
+            <Tag className="w-3.5 h-3.5 text-[#389E0D] shrink-0" />
           </div>
-          <p className="font-serif text-2xl font-bold text-stone-950 tabular-nums">
+          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] tabular-nums">
             {stats.totalActive}
           </p>
-          <span className="text-xs text-stone-600 mt-0.5 block">
+          <span className="text-[11px] text-[#8C8C8C] mt-1 block">
             dari total {promotions.length} aturan promo
           </span>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-stone-200/90 shadow-xs">
-          <div className="flex items-center justify-between text-stone-500 mb-2">
-            <span className="text-xs font-semibold text-stone-700">Kode Kupon</span>
-            <Percent className="w-4 h-4 text-rose-500" />
+        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+          <div className="flex items-center justify-between gap-2 text-[#8C8C8C] mb-1">
+            <span className="text-[11px] font-semibold text-[#8C8C8C] uppercase tracking-wider">Kode Kupon</span>
+            <Percent className="w-3.5 h-3.5 text-[#FF4D4F] shrink-0" />
           </div>
-          <p className="font-serif text-2xl font-bold text-stone-950 tabular-nums">
+          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] tabular-nums">
             {stats.totalCoupons}
           </p>
-          <span className="text-xs text-stone-600 mt-0.5 block">
+          <span className="text-[11px] text-[#8C8C8C] mt-1 block">
             Voucher aktif siap pakai
           </span>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-stone-200/90 shadow-xs">
-          <div className="flex items-center justify-between text-stone-500 mb-2">
-            <span className="text-xs font-semibold text-stone-700">Diskon Kategori</span>
-            <Layers className="w-4 h-4 text-amber-500" />
+        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+          <div className="flex items-center justify-between gap-2 text-[#8C8C8C] mb-1">
+            <span className="text-[11px] font-semibold text-[#8C8C8C] uppercase tracking-wider">Diskon Kategori</span>
+            <Layers className="w-3.5 h-3.5 text-[#FAAD14] shrink-0" />
           </div>
-          <p className="font-serif text-2xl font-bold text-stone-950 tabular-nums">
+          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] tabular-nums">
             {stats.totalCategoryRules}
           </p>
-          <span className="text-xs text-stone-600 mt-0.5 block">
-            Dekorasi / Makeup / Bundling
+          <span className="text-[11px] text-[#8C8C8C] mt-1 block">
+            {hasActiveCategories ? 'Aturan diskon berbasis kategori' : 'Belum ada kategori aktif'}
           </span>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-stone-200/90 shadow-xs">
-          <div className="flex items-center justify-between text-stone-500 mb-2">
-            <span className="text-xs font-semibold text-stone-700">Diskon Produk</span>
-            <ShoppingBag className="w-4 h-4 text-indigo-500" />
+        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+          <div className="flex items-center justify-between gap-2 text-[#8C8C8C] mb-1">
+            <span className="text-[11px] font-semibold text-[#8C8C8C] uppercase tracking-wider">Diskon Produk</span>
+            <ShoppingBag className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
           </div>
-          <p className="font-serif text-2xl font-bold text-stone-950 tabular-nums">
+          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] tabular-nums">
             {stats.totalProductRules}
           </p>
-          <span className="text-xs text-stone-600 mt-0.5 block">
+          <span className="text-[11px] text-[#8C8C8C] mt-1 block">
             Promo paket layanan tertentu
           </span>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-stone-200/90 shadow-xs col-span-2 sm:col-span-1">
-          <div className="flex items-center justify-between text-stone-500 mb-2">
-            <span className="text-xs font-semibold text-stone-700">Total Pemakaian</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] col-span-2 sm:col-span-1">
+          <div className="flex items-center justify-between gap-2 text-[#8C8C8C] mb-1">
+            <span className="text-[11px] font-semibold text-[#8C8C8C] uppercase tracking-wider">Total Pemakaian</span>
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
           </div>
-          <p className="font-serif text-2xl font-bold text-stone-950 tabular-nums">
+          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] tabular-nums">
             {stats.totalUsage}
           </p>
-          <span className="text-xs text-stone-600 mt-0.5 block">
+          <span className="text-[11px] text-[#8C8C8C] mt-1 block">
             Transaksi berhasil terdiskon
           </span>
         </div>
       </div>
 
       {/* Main Tab Navigation */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-200 pb-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E6EBF1] pb-3">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
           {[
             { id: 'all', label: 'Semua Promosi', count: promotions.length },
@@ -390,18 +498,21 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveSubTab(tab.id as SubTab)}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              onClick={() => {
+                setActiveSubTab(tab.id as SubTab);
+                setPage(1);
+              }}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                 activeSubTab === tab.id
-                  ? 'bg-stone-900 text-white shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900 hover:bg-stone-100'
+                  ? 'bg-[#1677FF] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-[#1677FF] hover:bg-[#F5F5F5]'
               }`}
             >
               <span>{tab.label}</span>
               {typeof tab.count === 'number' && (
                 <span
                   className={`text-[10px] px-1.5 py-0.2 rounded-md ${
-                    activeSubTab === tab.id ? 'bg-stone-800 text-stone-200' : 'bg-stone-200/70 text-stone-600'
+                    activeSubTab === tab.id ? 'bg-[#0958D9] text-white' : 'bg-[#F0F0F0] text-slate-600'
                   }`}
                 >
                   {tab.count}
@@ -410,61 +521,24 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
             </button>
           ))}
         </div>
-
-        {activeSubTab !== 'simulator' && (
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Cari kupon / promosi..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-8 pr-3 py-1.5 bg-white border border-stone-200 rounded-lg text-xs text-stone-900 w-44 sm:w-56 focus:outline-none focus:ring-1 focus:ring-stone-400"
-              />
-            </div>
-
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as any)}
-              className="px-2.5 py-1.5 bg-white border border-stone-200 rounded-lg text-xs text-stone-700 focus:outline-none"
-            >
-              <option value="all">Semua Status</option>
-              <option value="active">Hanya Aktif</option>
-              <option value="inactive">Non-Aktif</option>
-              <option value="expired">Kedaluwarsa</option>
-            </select>
-
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value as any)}
-              className="px-2.5 py-1.5 bg-white border border-stone-200 rounded-lg text-xs text-stone-700 focus:outline-none"
-            >
-              <option value="all">Semua Kategori</option>
-              <option value="decor">Kategori Dekorasi</option>
-              <option value="makeup">Kategori Tata Rias</option>
-              <option value="both">Paket Lengkap</option>
-            </select>
-          </div>
-        )}
       </div>
 
       {/* VIEW: SIMULATOR & CALCULATOR */}
       {activeSubTab === 'simulator' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 bg-white p-5 sm:p-6 rounded-2xl border border-stone-200/90 shadow-xs space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-7 bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4">
             <div>
-              <h3 className="font-serif text-lg font-normal text-stone-950">
+              <h3 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
                 Simulator Perhitungan Diskon &amp; Kupon
               </h3>
-              <p className="text-xs text-stone-600 mt-0.5">
+              <p className="text-xs text-slate-600 mt-0.5">
                 Uji langsung bagaimana kombinasi kategori, produk paket, dan kode kupon menghitung potongan harga sebelum diterapkan ke pemesanan klien.
               </p>
             </div>
 
             <div className="space-y-4 pt-2 text-xs">
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Pilih Paket Layanan yang Disimulasikan:
                 </label>
                 <select
@@ -478,34 +552,44 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                       setSimCategory(found.serviceDivision === 'decor' ? 'decor' : 'makeup');
                     }
                   }}
-                  className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg text-stone-900 text-xs"
+                  className="w-full px-3 py-2 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg text-[#262626] text-xs"
                 >
-                  {packages.map((pkg) => (
-                    <option key={pkg.id} value={pkg.id}>
-                      {pkg.name} — {formatRupiah(pkg.price)} ({pkg.serviceDivision === 'decor' ? 'Dekorasi' : 'Tata Rias'})
-                    </option>
-                  ))}
+                  {packages.map((pkg) => {
+                    const divLbl = getPackageDivisionLabel(pkg, serviceCategories);
+                    return (
+                      <option key={pkg.id} value={pkg.id}>
+                        {pkg.name} — {formatRupiah(pkg.price)}
+                        {divLbl ? ` (${divLbl})` : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
-                    Kategori Pemesanan:
-                  </label>
-                  <select
-                    value={simCategory}
-                    onChange={(e) => setSimCategory(e.target.value as BookingCategory)}
-                    className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg text-stone-900 text-xs"
-                  >
-                    <option value="makeup">Tata Rias (Makeup)</option>
-                    <option value="decor">Dekorasi Saja</option>
-                    <option value="both">Dekorasi &amp; Tata Rias (Paket Lengkap)</option>
-                  </select>
-                </div>
+              <div className={`grid grid-cols-1 ${hasActiveCategories ? 'sm:grid-cols-2' : ''} gap-3`}>
+                {hasActiveCategories && (
+                  <div>
+                    <label className="block font-semibold text-[#595959] mb-1">
+                      Kategori Pemesanan:
+                    </label>
+                    <select
+                      value={simCategory}
+                      onChange={(e) => setSimCategory(e.target.value as BookingCategory)}
+                      className="w-full px-3 py-2 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg text-[#262626] text-xs"
+                    >
+                      {dynamicCatOptions
+                        .filter((o) => o.id !== 'all')
+                        .map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.label}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
 
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Nilai Bruto / Subtotal Pesanan (Rp):
                   </label>
                   <input
@@ -514,13 +598,13 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                     step="50000"
                     value={simSubtotal}
                     onChange={(e) => setSimSubtotal(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg text-stone-900 font-mono tabular-nums text-xs"
+                    className="w-full px-3 py-2 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums text-xs"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Masukkan Kode Kupon (Opsional):
                 </label>
                 <div className="flex gap-2">
@@ -529,20 +613,20 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                     placeholder="Contoh: MAHARAJA2026, DEKOR500K..."
                     value={simCouponCode}
                     onChange={(e) => setSimCouponCode(e.target.value.toUpperCase())}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 uppercase font-mono tracking-wider text-xs focus:outline-none focus:ring-1 focus:ring-stone-400"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] uppercase font-mono tracking-wider text-xs focus:outline-none focus:ring-1 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                   />
                   {simCouponCode && (
                     <button
                       type="button"
                       onClick={() => setSimCouponCode('')}
-                      className="px-3 py-2 bg-stone-100 hover:bg-stone-200 text-stone-600 rounded-lg text-xs"
+                      className="px-3 py-2 bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-600 rounded-lg text-xs"
                     >
                       Hapus
                     </button>
                   )}
                 </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  <span className="text-[11px] text-stone-400">Kupon cepat:</span>
+                  <span className="text-[11px] text-[#8C8C8C]">Kupon cepat:</span>
                   {promotions
                     .filter((p) => p.type === 'coupon' && p.isActive)
                     .map((cp) => (
@@ -550,7 +634,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                         key={cp.id}
                         type="button"
                         onClick={() => setSimCouponCode(cp.code || '')}
-                        className="text-[10px] px-2 py-0.5 rounded bg-stone-100 text-stone-700 hover:bg-stone-200 font-mono"
+                        className="text-[10px] px-2 py-0.5 rounded bg-[#F5F5F5] text-[#595959] hover:bg-[#E6EBF1] font-mono"
                       >
                         {cp.code}
                       </button>
@@ -561,17 +645,17 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
           </div>
 
           {/* Simulation Output Card */}
-          <div className="lg:col-span-5 bg-white p-5 sm:p-6 rounded-2xl border border-stone-200/90 shadow-xs flex flex-col justify-between">
+          <div className="lg:col-span-5 bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] flex flex-col justify-between">
             <div>
-              <div className="flex items-center justify-between pb-3 border-b border-stone-100">
-                <span className="text-xs uppercase font-semibold tracking-wider text-stone-400">
+              <div className="flex items-center justify-between pb-3 border-b border-[#F0F0F0]">
+                <span className="text-xs uppercase font-semibold tracking-wider text-[#8C8C8C]">
                   Hasil Simulasi Perhitungan
                 </span>
                 <span
                   className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                     simResult.isValid
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-stone-100 text-stone-600'
+                      ? 'bg-[#F6FFED] text-[#389E0D]'
+                      : 'bg-[#F5F5F5] text-slate-600'
                   }`}
                 >
                   {simResult.isValid ? 'Diskon Berhasil Diterapkan' : 'Harga Normal (Tanpa Promo)'}
@@ -579,18 +663,18 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
               </div>
 
               <div className="space-y-3 py-4 text-xs">
-                <div className="flex justify-between text-stone-600">
+                <div className="flex justify-between text-slate-600">
                   <span>Subtotal Pesanan (Bruto):</span>
-                  <span className="font-medium text-stone-900 tabular-nums">
+                  <span className="font-medium text-[#262626] tabular-nums">
                     {formatRupiah(simSubtotal)}
                   </span>
                 </div>
 
-                <div className="flex justify-between text-stone-600">
+                <div className="flex justify-between text-slate-600">
                   <span>Potongan Diskon:</span>
                   <span
                     className={`font-semibold tabular-nums ${
-                      simResult.discount > 0 ? 'text-rose-600' : 'text-stone-400'
+                      simResult.discount > 0 ? 'text-[#CF1322]' : 'text-[#8C8C8C]'
                     }`}
                   >
                     {simResult.discount > 0 ? `- ${formatRupiah(simResult.discount)}` : formatRupiah(0)}
@@ -598,34 +682,34 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                 </div>
 
                 {simResult.appliedPromo && (
-                  <div className="p-3 bg-stone-50 rounded-xl border border-stone-200/80 text-[11px] space-y-1">
-                    <span className="font-semibold text-stone-800 block">
+                  <div className="p-3 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1] text-[11px] space-y-1">
+                    <span className="font-semibold text-slate-800 block">
                       {simResult.appliedPromo.name}
                     </span>
-                    <span className="text-stone-500 block">
+                    <span className="text-[#8C8C8C] block">
                       Tipe: {simResult.appliedPromo.type.toUpperCase()} · Potongan:{' '}
                       {simResult.appliedPromo.discountType === 'percentage'
                         ? `${simResult.appliedPromo.discountValue}%`
                         : formatRupiah(simResult.appliedPromo.discountValue)}
                     </span>
                     {simResult.message && (
-                      <span className="text-emerald-700 font-medium block">
+                      <span className="text-[#389E0D] font-medium block">
                         ✓ {simResult.message}
                       </span>
                     )}
                   </div>
                 )}
 
-                <div className="pt-3 border-t border-stone-200 flex justify-between items-baseline">
+                <div className="pt-3 border-t border-[#E6EBF1] flex justify-between items-baseline">
                   <div>
-                    <span className="text-xs font-semibold text-stone-700 block">Total Tagihan Netto:</span>
-                    <span className="font-serif text-2xl font-bold text-stone-950 tabular-nums">
+                    <span className="text-[11px] font-semibold text-[#595959] block">Total Tagihan Netto:</span>
+                    <span className="financial-amount text-xl font-bold text-[#262626] tabular-nums">
                       {formatRupiah(Math.max(0, simSubtotal - simResult.discount))}
                     </span>
                   </div>
                   <div className="text-right">
-                    <span className="text-[11px] text-stone-400 block">Estimasi DP (30%):</span>
-                    <span className="font-semibold text-stone-700 tabular-nums text-xs">
+                    <span className="text-[11px] text-[#8C8C8C] block">Estimasi DP (30%):</span>
+                    <span className="font-semibold text-[#595959] tabular-nums text-xs">
                       {formatRupiah(Math.round(Math.max(0, simSubtotal - simResult.discount) * 0.3))}
                     </span>
                   </div>
@@ -633,7 +717,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
               </div>
             </div>
 
-            <div className="pt-3 border-t border-stone-100 flex items-center justify-between text-[11px] text-stone-400">
+            <div className="pt-3 border-t border-[#F0F0F0] flex items-center justify-between text-[11px] text-[#8C8C8C]">
               <span>Sistem diskon otomatis terintegrasi ke form Penjualan Baru &amp; Invoice.</span>
               <button
                 type="button"
@@ -641,7 +725,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                   setSimSubtotal(3500000);
                   setSimCouponCode('');
                 }}
-                className="text-stone-600 hover:text-stone-900 flex items-center gap-1"
+                className="text-slate-600 hover:text-[#1677FF] flex items-center gap-1"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>Reset</span>
@@ -653,22 +737,22 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
 
       {/* VIEW: PROMOTIONS LIST & TABLES */}
       {activeSubTab !== 'simulator' && (
-        <div className="bg-white rounded-2xl border border-stone-200/90 shadow-xs overflow-hidden">
+        <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden">
           {filteredPromotions.length === 0 ? (
-            <div className="p-12 text-center text-xs space-y-3">
-              <div className="w-12 h-12 rounded-full bg-stone-100 text-stone-400 flex items-center justify-center mx-auto">
+            <div className="p-8 text-center text-xs space-y-2.5">
+              <div className="w-12 h-12 rounded-full bg-[#F5F5F5] text-[#8C8C8C] flex items-center justify-center mx-auto">
                 <Tag className="w-6 h-6" />
               </div>
-              <p className="font-semibold text-stone-700 text-sm">
+              <p className="font-semibold text-[#595959] text-sm">
                 Belum ada promosi yang sesuai dengan filter
               </p>
-              <p className="text-stone-400 max-w-sm mx-auto">
+              <p className="text-[#8C8C8C] max-w-sm mx-auto">
                 Coba ubah kata kunci pencarian atau buat aturan promosi baru untuk kategori dan paket layanan Anda.
               </p>
               <button
                 type="button"
                 onClick={() => handleOpenAddModal('coupon')}
-                className="px-4 py-2 bg-stone-900 text-white rounded-lg text-xs font-medium hover:bg-stone-800 transition-colors inline-flex items-center gap-1.5"
+                className="px-4 py-2 bg-[#1677FF] text-white rounded-lg text-xs font-medium hover:bg-[#0958D9] transition-colors inline-flex items-center gap-1.5"
               >
                 <Plus className="w-4 h-4" />
                 <span>Buat Promosi Sekarang</span>
@@ -676,9 +760,9 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-[13px] text-stone-800">
+              <table className="w-full text-left border-collapse text-[13px] text-slate-800">
                 <thead>
-                  <tr className="border-b border-stone-200 bg-stone-100/90 text-[11px] uppercase tracking-wider text-stone-700 font-bold">
+                  <tr className="border-b border-[#E6EBF1] bg-[#FAFAFA] text-[11px] uppercase tracking-wider text-[#595959] font-bold">
                     <th className="py-3 px-4">Nama Promosi &amp; Tipe</th>
                     <th className="py-3 px-4">Besaran Diskon</th>
                     <th className="py-3 px-4">Target Berlaku</th>
@@ -688,14 +772,14 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                     <th className="py-3 px-4 text-right">Aksi</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-stone-200/80">
-                  {filteredPromotions.map((promo) => {
+                <tbody className="divide-y divide-[#F0F0F0]">
+                  {paginatedPromos.pagedItems.map((promo) => {
                     const isExpired = promo.validUntil && promo.validUntil < todayStr;
                     return (
                       <tr
                         key={promo.id}
-                        className={`hover:bg-stone-50/70 transition-colors ${
-                          !promo.isActive ? 'opacity-60 bg-stone-50/30' : ''
+                        className={`hover:bg-[#FAFAFA] transition-colors ${
+                          !promo.isActive ? 'opacity-60 bg-[#FAFAFA]/60' : ''
                         }`}
                       >
                         {/* Name & Type */}
@@ -705,10 +789,10 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                               <span
                                 className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
                                   promo.type === 'coupon'
-                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    ? 'bg-[#FFF1F0] text-[#CF1322] border border-[#FFA39E]'
                                     : promo.type === 'category'
-                                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                    : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                    ? 'bg-[#FFFBE6] text-[#D48806] border border-[#FFE58F]'
+                                    : 'bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF]'
                                 }`}
                               >
                                 {promo.type === 'coupon'
@@ -722,22 +806,22 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleCopyCode(promo.code!)}
-                                  className="inline-flex items-center gap-1 font-mono font-bold text-stone-900 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded text-[11px] transition-colors"
+                                  className="inline-flex items-center gap-1 font-mono font-bold text-[#262626] bg-[#F5F5F5] hover:bg-[#E6EBF1] px-2 py-0.5 rounded text-[11px] transition-colors"
                                   title="Klik untuk salin kode"
                                 >
                                   <span>{promo.code}</span>
                                   {copiedCode === promo.code ? (
-                                    <Check className="w-3 h-3 text-emerald-600" />
+                                    <Check className="w-3 h-3 text-[#389E0D]" />
                                   ) : (
-                                    <Copy className="w-3 h-3 text-stone-400" />
+                                    <Copy className="w-3 h-3 text-[#8C8C8C]" />
                                   )}
                                 </button>
                               )}
                             </div>
 
-                            <p className="font-semibold text-stone-900 text-sm">{promo.name}</p>
+                            <p className="font-semibold text-[#262626] text-sm">{promo.name}</p>
                             {promo.description && (
-                              <p className="text-[11px] text-stone-500 line-clamp-1">
+                              <p className="text-[11px] text-[#8C8C8C] line-clamp-1">
                                 {promo.description}
                               </p>
                             )}
@@ -745,14 +829,14 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                         </td>
 
                         {/* Discount Value */}
-                        <td className="py-3.5 px-4 font-mono tabular-nums">
-                          <span className="font-bold text-stone-900 text-sm">
+                        <td className="py-3.5 px-4 financial-amount">
+                          <span className="font-bold text-[#262626] text-sm">
                             {promo.discountType === 'percentage'
                               ? `${promo.discountValue}%`
                               : formatRupiah(promo.discountValue)}
                           </span>
                           {promo.discountType === 'percentage' && promo.maxDiscount && (
-                            <span className="text-[10px] text-stone-400 block">
+                            <span className="text-[10px] text-[#8C8C8C] block">
                               Maks. {formatRupiah(promo.maxDiscount)}
                             </span>
                           )}
@@ -762,17 +846,17 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                         <td className="py-3.5 px-4">
                           <div className="space-y-0.5 text-[11px]">
                             {promo.type === 'product' ? (
-                              <span className="text-stone-800 font-medium block">
+                              <span className="text-slate-800 font-medium block">
                                 {promo.targetPackageIds && promo.targetPackageIds.length > 0
                                   ? `${promo.targetPackageIds.length} Paket Layanan`
                                   : 'Semua Produk'}
                               </span>
                             ) : (
-                              <span className="text-stone-800 font-medium block">
-                                {categoryLabelMap[promo.targetCategory || 'all']}
+                              <span className="text-slate-800 font-medium block">
+                                {categoryLabelMap[promo.targetCategory || 'all'] || 'Semua Kategori'}
                               </span>
                             )}
-                            <span className="text-stone-400 text-[10px]">
+                            <span className="text-[#8C8C8C] text-[10px]">
                               {promo.type === 'category'
                                 ? 'Berlaku otomatis per kategori'
                                 : promo.type === 'product'
@@ -784,22 +868,22 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
 
                         {/* Conditions & Quota */}
                         <td className="py-3.5 px-4">
-                          <div className="space-y-0.5 text-[11px] text-stone-600">
+                          <div className="space-y-0.5 text-[11px] text-slate-600">
                             <div>
                               <span>Min. Belanja: </span>
-                              <strong className="text-stone-800 font-mono tabular-nums">
+                              <strong className="text-slate-800 financial-amount font-semibold">
                                 {promo.minSpend ? formatRupiah(promo.minSpend) : 'Tanpa Min.'}
                               </strong>
                             </div>
                             <div className="flex items-center gap-1.5 text-[10px]">
                               <span>Terpakai: </span>
-                              <strong className="text-stone-900 tabular-nums">
+                              <strong className="text-[#262626] tabular-nums">
                                 {promo.usageCount || 0}
                               </strong>
                               {promo.usageLimit ? (
-                                <span className="text-stone-400">/ {promo.usageLimit} kuota</span>
+                                <span className="text-[#8C8C8C]">/ {promo.usageLimit} kuota</span>
                               ) : (
-                                <span className="text-stone-400">(Tak Terbatas)</span>
+                                <span className="text-[#8C8C8C]">(Tak Terbatas)</span>
                               )}
                             </div>
                           </div>
@@ -808,15 +892,15 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                         {/* Dates */}
                         <td className="py-3.5 px-4">
                           <div className="space-y-0.5 text-[11px]">
-                            <span className="text-stone-700 block">
+                            <span className="text-[#595959] block">
                               {promo.validFrom} s.d {promo.validUntil}
                             </span>
                             {isExpired ? (
-                              <span className="text-rose-600 font-semibold text-[10px] block">
+                              <span className="text-[#CF1322] font-semibold text-[10px] block">
                                 Sudah Kedaluwarsa
                               </span>
                             ) : (
-                              <span className="text-emerald-700 text-[10px] block">
+                              <span className="text-[#389E0D] text-[10px] block">
                                 Periode Aktif
                               </span>
                             )}
@@ -830,8 +914,8 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                             onClick={() => handleToggleActive(promo.id)}
                             className={`min-h-[30px] px-2.5 py-1 rounded-full text-[10px] font-semibold inline-flex items-center gap-1 transition-colors ${
                               promo.isActive
-                                ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                                : 'bg-stone-100 text-stone-500 hover:bg-stone-200'
+                                ? 'bg-[#F6FFED] text-[#389E0D] hover:bg-[#D9F7BE]'
+                                : 'bg-[#F5F5F5] text-[#8C8C8C] hover:bg-[#E6EBF1]'
                             }`}
                             title={promo.isActive ? 'Klik untuk nonaktifkan' : 'Klik untuk aktifkan'}
                           >
@@ -846,7 +930,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => handleOpenEditModal(promo)}
-                              className="p-1.5 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors"
+                              className="p-1.5 rounded-lg text-[#8C8C8C] hover:text-[#1677FF] hover:bg-[#F5F5F5] transition-colors"
                               title="Edit Promosi"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
@@ -854,7 +938,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => handleDeletePromo(promo.id, promo.name)}
-                              className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors"
+                              className="p-1.5 rounded-lg text-[#FF4D4F] hover:text-rose-700 hover:bg-[#FFF1F0] transition-colors"
                               title="Hapus Promosi"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -868,35 +952,44 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
               </table>
             </div>
           )}
+          <AdminPaginationFooter
+            totalItems={filteredPromotions.length}
+            startIdx={paginatedPromos.startIdx}
+            endIdx={paginatedPromos.endIdx}
+            currentPage={paginatedPromos.currentPage}
+            totalPages={paginatedPromos.totalPages}
+            onPageChange={setPage}
+          />
         </div>
       )}
 
       {/* MODAL: TAMBAH / EDIT PROMOSI */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-5 sm:p-7 shadow-2xl border border-stone-200 overflow-hidden my-6 max-h-[92vh] flex flex-col">
-            <div className="flex items-start justify-between pb-3 border-b border-stone-100 shrink-0">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl max-w-xl w-full shadow-2xl border border-[#E6EBF1] overflow-hidden my-auto max-h-[90vh] flex flex-col">
+            <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3 shrink-0">
               <div>
-                <span className="text-[10px] font-semibold text-rose-600 uppercase tracking-wider block">
+                <span className="text-[10px] font-semibold text-[#1677FF] uppercase tracking-wider block">
                   Formulir Pengaturan Promosi
                 </span>
-                <h3 className="font-serif text-xl font-normal text-stone-950 mt-0.5">
+                <h3 className="font-sans text-base font-semibold tracking-tight text-[#262626] mt-0.5">
                   {editingPromo ? 'Edit Aturan Promosi' : 'Tambah Promosi & Kupon Baru'}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="p-2 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                aria-label="Tutup modal promosi"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSavePromo} className="overflow-y-auto pr-1 flex-1 space-y-4 pt-4 text-xs">
+            <form onSubmit={handleSavePromo} className="p-6 overflow-y-auto flex-1 space-y-4 text-xs">
               {/* Type Selector */}
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Pilih Tipe Promosi *
                 </label>
                 <div className="grid grid-cols-3 gap-2">
@@ -916,12 +1009,12 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                       }}
                       className={`p-2.5 rounded-xl border text-left transition-all ${
                         formType === t.id
-                          ? 'border-stone-900 bg-stone-50 ring-1 ring-stone-900/10'
-                          : 'border-stone-200 bg-white hover:border-stone-300'
+                          ? 'border-[#1677FF] bg-[#FAFAFA] ring-1 ring-[#1677FF]/15'
+                          : 'border-[#E6EBF1] bg-white hover:border-[#91CAFF]'
                       }`}
                     >
-                      <span className="font-semibold text-stone-900 block">{t.label}</span>
-                      <span className="text-[10px] text-stone-500 block truncate">{t.desc}</span>
+                      <span className="font-semibold text-[#262626] block">{t.label}</span>
+                      <span className="text-[10px] text-[#8C8C8C] block truncate">{t.desc}</span>
                     </button>
                   ))}
                 </div>
@@ -929,7 +1022,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
 
               {/* Name */}
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Nama Promosi *
                 </label>
                 <input
@@ -938,7 +1031,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                   placeholder="Contoh: Promo Berkah Pernikahan Awal Tahun"
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] focus:outline-none focus:ring-1 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                 />
               </div>
 
@@ -946,11 +1039,11 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
               {formType === 'coupon' && (
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="font-semibold text-stone-700">Kode Kupon Unik *</label>
+                    <label className="font-semibold text-[#595959]">Kode Kupon Unik *</label>
                     <button
                       type="button"
                       onClick={() => setFormCode(generateRandomCode())}
-                      className="text-[11px] text-stone-600 hover:text-stone-900 flex items-center gap-1"
+                      className="text-[11px] text-slate-600 hover:text-[#1677FF] flex items-center gap-1"
                     >
                       <RefreshCw className="w-3 h-3" />
                       <span>Buat Kode Acak</span>
@@ -962,7 +1055,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                     placeholder="Contoh: MAHARAJA2026"
                     value={formCode}
                     onChange={(e) => setFormCode(e.target.value.toUpperCase())}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 uppercase font-mono tracking-wider font-semibold focus:outline-none focus:ring-1 focus:ring-stone-400"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] uppercase font-mono tracking-wider font-semibold focus:outline-none focus:ring-1 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                   />
                 </div>
               )}
@@ -970,32 +1063,36 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
               {/* Target Category or Product */}
               {formType === 'category' ? (
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Target Kategori Layanan *
                   </label>
                   <select
                     value={formTargetCategory}
                     onChange={(e) => setFormTargetCategory(e.target.value as any)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 text-xs"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] text-xs"
                   >
-                    <option value="both">Paket Lengkap (Dekorasi &amp; Tata Rias)</option>
-                    <option value="decor">Layanan Dekorasi Saja</option>
-                    <option value="makeup">Layanan Tata Rias Saja</option>
                     <option value="all">Semua Kategori (Global)</option>
+                    {dynamicCatOptions
+                      .filter((o) => o.id !== 'all')
+                      .map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.label}
+                        </option>
+                      ))}
                   </select>
                 </div>
               ) : formType === 'product' ? (
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Pilih Paket Layanan yang Mendapatkan Diskon *
                   </label>
-                  <div className="max-h-36 overflow-y-auto p-2 border border-stone-200 rounded-lg space-y-1.5 bg-stone-50">
+                  <div className="max-h-36 overflow-y-auto p-2 border border-[#E6EBF1] rounded-lg space-y-1.5 bg-[#FAFAFA]">
                     {packages.map((pkg) => {
                       const isChecked = formTargetPackageIds.includes(pkg.id);
                       return (
                         <label
                           key={pkg.id}
-                          className="flex items-center gap-2 text-stone-800 hover:bg-stone-100 p-1 rounded cursor-pointer"
+                          className="flex items-center gap-2 text-slate-800 hover:bg-[#F5F5F5] p-1 rounded cursor-pointer"
                         >
                           <input
                             type="checkbox"
@@ -1007,10 +1104,10 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                                 setFormTargetPackageIds(formTargetPackageIds.filter((id) => id !== pkg.id));
                               }
                             }}
-                            className="rounded border-stone-300 text-stone-900"
+                            className="rounded border-[#D9D9D9] text-[#262626]"
                           />
                           <span className="font-medium">{pkg.name}</span>
-                          <span className="text-stone-500 font-mono text-[10px]">
+                          <span className="text-[#8C8C8C] financial-amount text-[11px]">
                             ({formatRupiah(pkg.price)})
                           </span>
                         </label>
@@ -1020,18 +1117,22 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                 </div>
               ) : (
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Kategori yang Berlaku untuk Kupon Ini
                   </label>
                   <select
                     value={formTargetCategory}
                     onChange={(e) => setFormTargetCategory(e.target.value as any)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 text-xs"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] text-xs"
                   >
-                    <option value="all">Semua Kategori Layanan (Universal)</option>
-                    <option value="decor">Hanya Layanan Dekorasi</option>
-                    <option value="makeup">Hanya Layanan Tata Rias</option>
-                    <option value="both">Hanya Paket Lengkap (Decor &amp; Makeup)</option>
+                    <option value="all">Semua Layanan (Universal)</option>
+                    {dynamicCatOptions
+                      .filter((o) => o.id !== 'all')
+                      .map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.label}
+                        </option>
+                      ))}
                   </select>
                 </div>
               )}
@@ -1039,13 +1140,13 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
               {/* Discount Type & Value */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Tipe Potongan Harga *
                   </label>
                   <select
                     value={formDiscountType}
                     onChange={(e) => setFormDiscountType(e.target.value as DiscountValueType)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 text-xs"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] text-xs"
                   >
                     <option value="percentage">Persentase (%)</option>
                     <option value="fixed">Nominal Tetap (Rp)</option>
@@ -1053,7 +1154,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Besaran Potongan {formDiscountType === 'percentage' ? '(%)' : '(Rupiah)'} *
                   </label>
                   <input
@@ -1064,7 +1165,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                     step={formDiscountType === 'percentage' ? 1 : 50000}
                     value={formDiscountValue}
                     onChange={(e) => setFormDiscountValue(Math.max(1, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono tabular-nums text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-stone-400"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                   />
                 </div>
               </div>
@@ -1072,7 +1173,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
               {/* Max Discount & Min Spend */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Min. Nilai Pesanan (Rp)
                   </label>
                   <input
@@ -1082,13 +1183,13 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                     placeholder="Contoh: 3000000"
                     value={formMinSpend || ''}
                     onChange={(e) => setFormMinSpend(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono tabular-nums text-xs"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums text-xs"
                   />
-                  <span className="text-[10px] text-stone-400 mt-0.5 block">0 = Tanpa minimal</span>
+                  <span className="text-[10px] text-[#8C8C8C] mt-0.5 block">0 = Tanpa minimal</span>
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Maks. Diskon (Bila %)
                   </label>
                   <input
@@ -1099,16 +1200,16 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                     placeholder="Contoh: 1000000"
                     value={formMaxDiscount || ''}
                     onChange={(e) => setFormMaxDiscount(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono tabular-nums text-xs disabled:bg-stone-100 disabled:text-stone-400"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums text-xs disabled:bg-[#F5F5F5] disabled:text-[#BFBFBF]"
                   />
-                  <span className="text-[10px] text-stone-400 mt-0.5 block">0 = Tanpa batas maks</span>
+                  <span className="text-[10px] text-[#8C8C8C] mt-0.5 block">0 = Tanpa batas maks</span>
                 </div>
               </div>
 
               {/* Usage Limit & Dates */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Batas Kuota Pemakaian
                   </label>
                   <input
@@ -1117,13 +1218,13 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                     placeholder="Contoh: 50"
                     value={formUsageLimit || ''}
                     onChange={(e) => setFormUsageLimit(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 font-mono tabular-nums text-xs"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums text-xs"
                   />
-                  <span className="text-[10px] text-stone-400 mt-0.5 block">0 = Tanpa batas</span>
+                  <span className="text-[10px] text-[#8C8C8C] mt-0.5 block">0 = Tanpa batas</span>
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Tanggal Mulai Berlaku
                   </label>
                   <input
@@ -1131,12 +1232,12 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                     required
                     value={formValidFrom}
                     onChange={(e) => setFormValidFrom(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 text-xs"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] text-xs"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Tanggal Berakhir
                   </label>
                   <input
@@ -1144,14 +1245,14 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                     required
                     value={formValidUntil}
                     onChange={(e) => setFormValidUntil(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 text-xs"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] text-xs"
                   />
                 </div>
               </div>
 
               {/* Description */}
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Keterangan &amp; Syarat Ketentuan
                 </label>
                 <input
@@ -1159,7 +1260,7 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                   placeholder="Contoh: Diskon khusus pemesanan paket wedding selama bulan ini..."
                   value={formDescription}
                   onChange={(e) => setFormDescription(e.target.value)}
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 text-xs"
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] text-xs"
                 />
               </div>
 
@@ -1170,26 +1271,26 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                     type="checkbox"
                     checked={formIsActive}
                     onChange={(e) => setFormIsActive(e.target.checked)}
-                    className="w-4 h-4 rounded border-stone-300 text-stone-900"
+                    className="w-4 h-4 rounded border-[#D9D9D9] text-[#262626]"
                   />
-                  <span className="font-semibold text-stone-800">
+                  <span className="font-semibold text-slate-800">
                     Aktifkan promosi ini segera setelah disimpan
                   </span>
                 </label>
               </div>
 
               {/* Buttons */}
-              <div className="pt-4 border-t border-stone-100 flex items-center justify-end gap-2.5">
+              <div className="pt-3 border-t border-[#F0F0F0] flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-lg font-medium text-xs transition-colors"
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium text-xs transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg font-medium text-xs transition-colors shadow-xs"
+                  className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium text-xs transition-colors shadow-xs"
                 >
                   {editingPromo ? 'Simpan Perubahan' : 'Terbitkan Promosi'}
                 </button>

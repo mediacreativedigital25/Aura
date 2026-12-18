@@ -185,30 +185,37 @@ ${
 
 Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) atau keluarga ya kak. Terima kasih!`;
 
-    window.open(`https://wa.me/${finalPhone}?text=${encodeURIComponent(text)}`, '_blank');
+    window.open(
+      `https://wa.me/${finalPhone}?text=${encodeURIComponent(text)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-950/60 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-white print:static">
-      <div className="relative w-full max-w-2xl bg-white rounded-2xl border border-stone-200/90 shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col print:border-none print:shadow-none print:rounded-none print:w-full">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-white print:static">
+      <div className="relative w-full max-w-2xl bg-white rounded-xl border border-[#E6EBF1] shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col print:max-h-none print:border-none print:shadow-none print:rounded-none print:w-full text-xs">
         {/* Top Control Header */}
-        <div className="p-4 sm:p-5 bg-stone-900 text-white flex items-center justify-between gap-3 shrink-0 print:hidden">
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-amber-300" />
-            <div>
-              <h3 className="font-serif text-base font-semibold text-white leading-tight">
-                Rundown Jam Rias Hari-H (Run of Show)
+        <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3 shrink-0 print:hidden">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#E6F4FF] text-[#1677FF] flex items-center justify-center shrink-0">
+              <Clock className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-sans text-base font-semibold tracking-tight text-[#262626] leading-snug truncate">
+                Rundown Jam Rias Hari-H
               </h3>
-              <p className="text-[11px] text-stone-400">
+              <p className="text-[11px] text-[#8C8C8C] truncate">
                 {booking.clientName} · #{booking.bookingCode} · {formatIndonesianDate(booking.eventDate)}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={handlePrint}
-              className="px-3 py-1.5 bg-stone-800 hover:bg-stone-700 text-stone-100 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
+              className="px-3 py-1.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap"
               title="Cetak rundown untuk WO & Tim"
             >
               <Printer className="w-3.5 h-3.5" />
@@ -216,8 +223,9 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
             </button>
 
             <button
+              type="button"
               onClick={handleCopyText}
-              className="px-3 py-1.5 bg-stone-800 hover:bg-stone-700 text-stone-100 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
+              className="px-3 py-1.5 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap"
               title="Salin teks rundown untuk chat WhatsApp"
             >
               <Copy className="w-3.5 h-3.5" />
@@ -225,8 +233,9 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
             </button>
 
             <button
+              type="button"
               onClick={handleSendWhatsApp}
-              className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap"
               title="Kirim rundown ke WhatsApp klien / WO"
             >
               <MessageCircle className="w-3.5 h-3.5" />
@@ -234,8 +243,9 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
             </button>
 
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 text-stone-400 hover:text-white rounded-lg hover:bg-stone-800 transition-colors"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
               aria-label="Tutup Rundown"
             >
               <X className="w-4 h-4" />
@@ -244,48 +254,48 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
         </div>
 
         {/* Modal Scrollable Body */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-6 flex-1 text-xs">
+        <div className="p-6 overflow-y-auto space-y-5 flex-1 text-xs">
           {saveNotice && (
-            <p className="p-2.5 bg-emerald-50 text-emerald-800 rounded-lg border border-emerald-200 text-xs">
+            <p className="p-3 bg-[#F6FFED] text-[#389E0D] rounded-lg border border-[#B7EB8F] text-xs font-medium">
               {saveNotice}
             </p>
           )}
 
           {/* Letterhead / Event Summary */}
-          <div className="p-4 bg-stone-50 rounded-xl border border-stone-200 space-y-2">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-200 pb-2">
+          <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1] space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#F0F0F0] pb-2.5">
               <div>
-                <span className="text-[10px] tracking-wider uppercase font-semibold text-stone-500">
+                <span className="text-[10px] tracking-wider uppercase font-semibold text-[#8C8C8C]">
                   Acara &amp; Pengantin
                 </span>
-                <h4 className="font-serif text-lg font-bold text-stone-900">
+                <h4 className="font-sans text-base font-semibold text-[#262626] mt-0.5">
                   {booking.clientName}
                 </h4>
-                <p className="text-stone-600">
+                <p className="text-[#595959]">
                   {booking.serviceName} ({booking.guestCount} orang rias)
                 </p>
               </div>
 
               <div className="text-left sm:text-right">
-                <span className="text-stone-700 font-semibold block">
+                <span className="text-[#262626] font-semibold block">
                   {formatIndonesianDate(booking.eventDate)}
                 </span>
-                <span className="text-stone-500 block">
-                  Mulai Rias: <strong>{booking.eventTime} WIB</strong>
+                <span className="text-[#8C8C8C] block">
+                  Mulai Rias: <strong className="text-[#262626]">{booking.eventTime} WIB</strong>
                 </span>
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 text-[11px] text-stone-600">
-              <p>Lokasi: <span className="text-stone-800 font-medium">{booking.eventLocation}</span></p>
-              <p>Lead Artist: <span className="text-stone-800 font-medium">{profile.artistName}</span></p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-0.5 text-[11px] text-[#595959]">
+              <p>Lokasi: <span className="text-[#262626] font-medium">{booking.eventLocation}</span></p>
+              <p>Lead Artist: <span className="text-[#262626] font-medium">{profile.artistName}</span></p>
             </div>
           </div>
 
           {/* Asisten Penata Hairdo / Pendamping (Editable by Admin) */}
           {canEdit && (
-            <div className="p-4 bg-white rounded-xl border border-stone-200 space-y-2">
-              <label className="text-[11px] font-semibold text-stone-700 block">
+            <div className="p-4 bg-white rounded-xl border border-[#E6EBF1] space-y-2">
+              <label className="text-[11px] font-semibold text-[#595959] block">
                 Penugasan Asisten MUA / Penata Hijab &amp; Hairdo
               </label>
               <div className="flex gap-2">
@@ -294,7 +304,7 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
                   placeholder="Contoh: Rina Amalia (Hairdo Stylist) & Dita (Asisten Makeup)"
                   value={assignedAssistant}
                   onChange={(e) => setAssignedAssistant(e.target.value)}
-                  className="flex-1 px-3 py-2 bg-stone-50 border border-stone-300 rounded-lg text-xs text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-900"
+                  className="flex-1 px-3 py-2 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg text-xs text-[#262626] focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15"
                 />
               </div>
             </div>
@@ -302,15 +312,15 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
 
           {/* Generator Banner if empty */}
           {canEdit && rundownItems.length === 0 && (
-            <div className="p-5 bg-amber-50/70 border border-amber-200/80 rounded-xl text-center space-y-3">
-              <div className="w-10 h-10 bg-amber-100 text-amber-800 rounded-full flex items-center justify-center mx-auto">
+            <div className="p-5 bg-[#E6F4FF]/60 border border-[#91CAFF] rounded-xl text-center space-y-3">
+              <div className="w-10 h-10 bg-[#E6F4FF] text-[#1677FF] rounded-lg flex items-center justify-center mx-auto border border-[#91CAFF]">
                 <ListOrdered className="w-5 h-5" />
               </div>
               <div>
-                <h5 className="font-semibold text-amber-950 text-sm">
+                <h5 className="font-semibold text-[#262626] text-sm">
                   Belum Ada Rundown Jadwal Rias
                 </h5>
-                <p className="text-amber-800 text-xs mt-1 max-w-md mx-auto">
+                <p className="text-[#595959] text-xs mt-1 max-w-md mx-auto">
                   Buat alur waktu otomatis yang dihitung 2 jam sebelum waktu acara ({booking.eventTime} WIB),
                   lengkap dengan skin prep, complexion, hijab/hairdo, dan touch-up keluarga.
                 </p>
@@ -318,7 +328,7 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
               <button
                 type="button"
                 onClick={handleGenerateDefaultRundown}
-                className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5"
+                className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5"
               >
                 <Wand2 className="w-3.5 h-3.5" />
                 <span>Generate Rundown Standar Studio</span>
@@ -329,7 +339,7 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
           {/* TIMELINE LIST */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-semibold text-stone-500 tracking-wider">
+              <span className="text-[10px] uppercase font-semibold text-[#8C8C8C] tracking-wider">
                 Alur Waktu Pelaksanaan ({rundownItems.length} Sesi)
               </span>
 
@@ -337,7 +347,7 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
                 <button
                   type="button"
                   onClick={handleGenerateDefaultRundown}
-                  className="text-stone-500 hover:text-stone-900 text-[11px] underline"
+                  className="text-[#1677FF] hover:text-[#0958D9] text-[11px] font-medium hover:underline"
                 >
                   Reset / Buat Ulang Otomatis
                 </button>
@@ -345,21 +355,21 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
             </div>
 
             <div className="space-y-2.5">
-              {rundownItems.map((item, idx) => (
+              {rundownItems.map((item) => (
                 <div
                   key={item.id}
-                  className="p-3 bg-white rounded-xl border border-stone-200 flex items-start justify-between gap-3 shadow-2xs"
+                  className="p-3 bg-white rounded-xl border border-[#E6EBF1] flex items-start justify-between gap-3 shadow-2xs"
                 >
                   <div className="flex items-start gap-3">
-                    <span className="px-2.5 py-1 bg-stone-900 text-amber-200 font-mono text-xs font-bold rounded-md shrink-0">
+                    <span className="px-2.5 py-1 bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF] font-mono text-xs font-semibold rounded-md shrink-0 tabular-nums">
                       {item.time}
                     </span>
                     <div>
-                      <p className="font-semibold text-stone-900 text-xs leading-snug">
+                      <p className="font-semibold text-[#262626] text-xs leading-snug">
                         {item.activity}
                       </p>
-                      <p className="text-[11px] text-stone-500 mt-0.5">
-                        PIC: <span className="text-stone-700 font-medium">{item.person}</span>
+                      <p className="text-[11px] text-[#8C8C8C] mt-0.5">
+                        PIC: <span className="text-[#595959] font-medium">{item.person}</span>
                       </p>
                     </div>
                   </div>
@@ -368,7 +378,7 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
                     <button
                       type="button"
                       onClick={() => handleDeleteItem(item.id)}
-                      className="p-1 text-stone-400 hover:text-rose-600 transition-colors"
+                      className="p-1.5 rounded-lg text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0] transition-colors"
                       title="Hapus sesi ini"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -383,39 +393,39 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
           {canEdit && (
             <form
               onSubmit={handleAddItem}
-              className="p-4 bg-stone-50 rounded-xl border border-stone-200 space-y-3"
+              className="p-4 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1] space-y-3"
             >
-              <span className="text-[11px] font-semibold text-stone-700 block">
+              <span className="text-[11px] font-semibold text-[#262626] block">
                 Tambah Sesi / Jam Tambahan
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                 <input
                   type="text"
-                  placeholder="Jam (Misal: 07:30 - 08:00)"
+                  placeholder="Jam (07:30 - 08:00)"
                   value={newTime}
                   onChange={(e) => setNewTime(e.target.value)}
-                  className="sm:col-span-3 px-3 py-2 bg-white border border-stone-300 rounded-lg text-xs"
+                  className="sm:col-span-3 px-3 py-2 bg-white border border-[#E6EBF1] rounded-lg text-xs text-[#262626] focus:outline-none focus:border-[#1677FF]"
                   required
                 />
                 <input
                   type="text"
-                  placeholder="Aktivitas (Misal: Touch-up Ganti Gaun Resepsi)"
+                  placeholder="Aktivitas (Misal: Touch-up Ganti Gaun)"
                   value={newActivity}
                   onChange={(e) => setNewActivity(e.target.value)}
-                  className="sm:col-span-6 px-3 py-2 bg-white border border-stone-300 rounded-lg text-xs"
+                  className="sm:col-span-6 px-3 py-2 bg-white border border-[#E6EBF1] rounded-lg text-xs text-[#262626] focus:outline-none focus:border-[#1677FF]"
                   required
                 />
                 <input
                   type="text"
-                  placeholder="PIC (Misal: Lead MUA)"
+                  placeholder="PIC (Lead MUA)"
                   value={newPerson}
                   onChange={(e) => setNewPerson(e.target.value)}
-                  className="sm:col-span-3 px-3 py-2 bg-white border border-stone-300 rounded-lg text-xs"
+                  className="sm:col-span-3 px-3 py-2 bg-white border border-[#E6EBF1] rounded-lg text-xs text-[#262626] focus:outline-none focus:border-[#1677FF]"
                 />
               </div>
               <button
                 type="submit"
-                className="px-3.5 py-1.5 bg-stone-800 hover:bg-stone-900 text-white rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
+                className="px-3.5 py-2 bg-[#E6F4FF] hover:bg-[#BAE0FF] text-[#1677FF] border border-[#91CAFF] rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Tambahkan ke Rundown</span>
@@ -425,18 +435,20 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
         </div>
 
         {/* Footer Actions */}
-        <div className="p-4 bg-stone-50 border-t border-stone-200 flex items-center justify-between gap-3 shrink-0 print:hidden">
+        <div className="px-6 py-3.5 bg-[#FAFAFA] border-t border-[#F0F0F0] flex items-center justify-end gap-2 shrink-0 print:hidden">
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-stone-200 hover:bg-stone-300 text-stone-800 rounded-lg text-xs font-medium transition-colors"
+            className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg text-xs font-medium transition-colors"
           >
             Tutup
           </button>
 
           {canEdit && (
             <button
+              type="button"
               onClick={handleSave}
-              className="px-5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-medium transition-colors shadow-xs"
+              className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium transition-colors shadow-xs"
             >
               Simpan Perubahan Rundown
             </button>

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { getAuthToken } from '../lib/authSession';
 import {
   ServicePackage,
   Booking,
@@ -26,7 +27,7 @@ import {
   getCartItemUnitPrice,
   getPackageDivision,
 } from '../lib/bookingCategories';
-import { readAndCompressImage } from '../lib/imageUpload';
+import { uploadPublicMediaAsset } from '../lib/imageUpload';
 import { generateNextDocumentCode, resolveClientCode } from '../lib/documentCodes';
 import { store, BookedSlotSummary, calculatePromoDiscount } from '../lib/store';
 import { WilayahSelector } from './common/WilayahSelector';
@@ -74,7 +75,7 @@ interface CheckoutPageProps {
   onAddPackageToCart: (pkg: ServicePackage) => void;
   onClearCart: () => void;
   onNavigateHome: () => void;
-  onBookingCreated: (booking: Booking) => void;
+  onBookingCreated: (booking: Booking) => void | boolean | Promise<boolean>;
   onOrderCompleted: (booking: Booking) => void;
 }
 
@@ -454,11 +455,15 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     setLoading(true);
     setStepError('');
     try {
-      const dataUrl = await readAndCompressImage(file, 1200, 0.84, false);
-      setUrl(dataUrl);
+      const uploaded = await uploadPublicMediaAsset(file, {
+        folder: target === 'receipt' ? 'receipts' : 'checkout',
+        maxWidth: 1200,
+        quality: 0.84,
+      });
+      setUrl(uploaded.url);
     } catch (err: unknown) {
       setStepError(
-        err instanceof Error ? err.message : 'File gambar gagal diproses. Coba gambar lain.'
+        err instanceof Error ? err.message : 'Gagal mengunggah gambar ke Cloudflare R2.'
       );
     } finally {
       setLoading(false);
@@ -659,8 +664,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         reminderLogs: [],
       };
 
-      const staffAuthToken =
-        typeof window !== 'undefined' ? localStorage.getItem('aura_auth_token') : null;
+      const staffAuthToken = getAuthToken();
       const orderCreatedTpl = getEffectiveTemplateForBooking(
         'order_created',
         settings,
@@ -689,7 +693,15 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         }
       }
 
-      onBookingCreated(newBooking);
+      const savedToDb = await onBookingCreated(newBooking);
+      if (savedToDb === false) {
+        setStepError(
+          store.getSyncStatus().dbSyncError ||
+            'Gagal menyimpan pesanan langsung ke database. Periksa koneksi database dan coba lagi.'
+        );
+        return;
+      }
+
       store.rememberRecentOrder(newBooking);
 
       if (promoResult.appliedPromo && staffAuthToken) {
@@ -740,7 +752,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
               <span className="text-stone-900 font-medium leading-snug">
                 {item.name} {item.quantity > 1 ? `(x${item.quantity})` : ''}
               </span>
-              <span className="font-mono text-stone-900 tabular-nums shrink-0 font-semibold">
+              <span className="financial-amount text-stone-900 shrink-0 font-semibold">
                 {formatRupiah(item.subtotal)}
               </span>
             </div>
@@ -749,7 +761,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                 {item.addons.map((addon) => (
                   <li key={addon.id} className="flex justify-between gap-2">
                     <span className="truncate">+ {addon.name}</span>
-                    <span className="font-mono tabular-nums shrink-0">
+                    <span className="financial-amount shrink-0">
                       {formatRupiah(addon.price * item.quantity)}
                     </span>
                   </li>
@@ -762,7 +774,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         {additionalMakeupCount > 0 && (
           <div className="flex justify-between items-center gap-2">
             <span>Tambahan Rias ({additionalMakeupCount} orang)</span>
-            <span className="font-mono text-stone-900 tabular-nums shrink-0">
+            <span className="financial-amount text-stone-900 shrink-0">
               {formatRupiah(extraMakeupTotal)}
             </span>
           </div>
@@ -773,7 +785,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             <span>
               Potongan Kupon{appliedCouponCode ? ` (${appliedCouponCode})` : ''}
             </span>
-            <span className="font-mono font-bold tabular-nums">
+            <span className="financial-amount font-semibold">
               - {formatRupiah(discountAmount)}
             </span>
           </div>
@@ -782,7 +794,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
 
       <div className="pt-3 border-t border-stone-100 flex justify-between items-center text-sm font-semibold text-stone-900">
         <span>Total Biaya Layanan</span>
-        <span className="font-serif text-lg font-bold tabular-nums">
+        <span className="financial-amount text-lg font-semibold">
           {formatRupiah(netTotal)}
         </span>
       </div>
@@ -794,13 +806,13 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
               ? 'Bayar Lunas Sekarang (100%)'
               : `Bayar DP Sekarang (${dpPercentage}%)`}
           </span>
-          <span className="font-mono text-sm font-bold tabular-nums">
+          <span className="financial-amount text-sm font-semibold">
             {formatRupiah(amountDueNow)}
           </span>
         </div>
         <div className="flex justify-between items-center text-[11px] text-stone-500">
           <span>Sisa Pelunasan</span>
-          <span className="font-mono tabular-nums">{formatRupiah(remainingAmount)}</span>
+          <span className="financial-amount">{formatRupiah(remainingAmount)}</span>
         </div>
       </div>
     </div>
@@ -930,7 +942,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                 <span className="text-[11px] text-stone-500 block">
                   Ringkasan Pesanan ({resolvedItems.reduce((s, i) => s + i.quantity, 0)} item)
                 </span>
-                <span className="font-serif text-base font-semibold text-stone-900 tabular-nums">
+                <span className="financial-amount text-base font-semibold text-stone-900">
                   {formatRupiah(netTotal)}
                   <span className="text-[11px] font-sans font-normal text-amber-800 ml-1.5">
                     ({paymentPlan === 'full' ? 'Lunas' : `DP ${formatRupiah(amountDueNow)}`})
@@ -971,7 +983,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                         Periksa kembali paket, add-on, dan jumlah layanan sebelum mengisi detail acara.
                       </p>
                     </div>
-                    <span className="text-xs font-mono text-stone-600 tabular-nums">
+                    <span className="text-xs font-sans text-stone-600 tabular-nums">
                       {resolvedItems.reduce((s, i) => s + i.quantity, 0)} Item
                     </span>
                   </div>
@@ -992,8 +1004,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                               <div className="text-[11px] text-stone-500 flex items-center gap-1.5">
                                 <span>{getDivisionDisplayName(item.division)}</span>
                                 <span aria-hidden="true">·</span>
-                                <span className="font-mono tabular-nums">
-                                  Dasar {formatRupiah(item.basePrice)}
+                                <span className="financial-amount">
+                            Dasar {formatRupiah(item.basePrice)}
                                 </span>
                               </div>
                               <p className="text-sm font-semibold text-stone-900 truncate mt-0.5">
@@ -1013,7 +1025,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                                 >
                                   <Minus className="w-3.5 h-3.5" />
                                 </button>
-                                <span className="w-7 text-center font-mono text-xs font-semibold tabular-nums">
+                                <span className="w-7 text-center font-sans text-xs font-semibold tabular-nums">
                                   {item.quantity}
                                 </span>
                                 <button
@@ -1028,7 +1040,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                                 </button>
                               </div>
 
-                              <span className="font-mono text-xs sm:text-sm font-semibold text-stone-900 w-24 text-right tabular-nums">
+                              <span className="financial-amount text-xs sm:text-sm font-semibold text-stone-900 w-24 text-right">
                                 {formatRupiah(item.subtotal)}
                               </span>
 
@@ -1052,7 +1064,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                                 >
                                   <span>+ {addon.name}</span>
                                   <div className="flex items-center gap-2 shrink-0">
-                                    <span className="font-mono text-amber-900 tabular-nums">
+                                    <span className="financial-amount text-amber-900">
                                       + {formatRupiah(addon.price)}
                                     </span>
                                     {onRemoveCartAddon && (
@@ -1191,7 +1203,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                           placeholder="081234567890"
                           value={clientPhone}
                           onChange={(e) => setClientPhone(e.target.value)}
-                          className="w-full h-9 px-3 text-xs font-mono border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                          className="w-full h-9 px-3 text-xs font-sans tabular-nums border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
                         />
                       </div>
                     </div>
@@ -1403,7 +1415,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                               required
                               value={eventTime}
                               onChange={(e) => setEventTime(e.target.value)}
-                              className="w-full h-9 px-3 text-xs font-mono border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                              className="w-full h-9 px-3 text-xs font-sans tabular-nums border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
                             />
                           </div>
 
@@ -1415,7 +1427,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                               type="time"
                               value={readyTime}
                               onChange={(e) => setReadyTime(e.target.value)}
-                              className="w-full h-9 px-3 text-xs font-mono border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                              className="w-full h-9 px-3 text-xs font-sans tabular-nums border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
                             />
                           </div>
                         </div>
@@ -1452,7 +1464,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                                 >
                                   -
                                 </button>
-                                <span className="w-6 text-center font-mono text-xs font-semibold tabular-nums">
+                                <span className="w-6 text-center font-sans text-xs font-semibold tabular-nums">
                                   {additionalMakeupCount}
                                 </span>
                                 <button
@@ -1547,7 +1559,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                               placeholder="6"
                               value={decorWidthMeters}
                               onChange={(e) => setDecorWidthMeters(e.target.value)}
-                              className="w-full h-9 px-3 text-xs font-mono border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                              className="w-full h-9 px-3 text-xs font-sans tabular-nums border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
                             />
                           </div>
 
@@ -1588,7 +1600,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                               required
                               value={eventTime}
                               onChange={(e) => setEventTime(e.target.value)}
-                              className="w-full sm:w-48 h-9 px-3 text-xs font-mono border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                              className="w-full sm:w-48 h-9 px-3 text-xs font-sans tabular-nums border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
                             />
                           </div>
                         )}
@@ -1799,7 +1811,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                             <span className="text-xs font-semibold text-stone-900 block">
                               Bayar DP ({dpPercentage}%)
                             </span>
-                            <span className="text-sm font-mono text-amber-800 font-bold tabular-nums mt-0.5 block">
+                            <span className="text-sm financial-amount text-amber-800 font-semibold mt-0.5 block">
                               Bayar sekarang: {formatRupiah(dpAmount)}
                             </span>
                             <span className="text-[11px] text-stone-500 mt-0.5 block tabular-nums">
@@ -1826,7 +1838,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                             <span className="text-xs font-semibold text-stone-900 block">
                               Bayar Lunas (100%)
                             </span>
-                            <span className="text-sm font-mono text-emerald-700 font-bold tabular-nums mt-0.5 block">
+                            <span className="text-sm financial-amount text-emerald-700 font-semibold mt-0.5 block">
                               Total penuh: {formatRupiah(netTotal)}
                             </span>
                             <span className="text-[11px] text-stone-500 mt-0.5 block">
@@ -1874,7 +1886,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                         <div className="p-3.5 bg-[#FAF8F5] rounded-xl border border-stone-200/80 space-y-2.5">
                           <p className="text-[11px] text-stone-600 leading-relaxed">
                             Silakan transfer sebesar{' '}
-                            <strong className="font-mono text-stone-900">
+                            <strong className="financial-amount font-semibold text-stone-900">
                               {formatRupiah(amountDueNow)}
                             </strong>{' '}
                             ke rekening resmi studio berikut, lalu unggah bukti transfer di bawah ini.
@@ -1928,7 +1940,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                         <div className="p-3.5 bg-[#FAF8F5] rounded-xl border border-stone-200/80 space-y-2.5">
                           <p className="text-[11px] text-stone-600 leading-relaxed">
                             Pilih bank Virtual Account di bawah, salin nomor VA, lalu selesaikan pembayaran sebesar{' '}
-                            <strong className="font-mono text-stone-900">
+                            <strong className="financial-amount font-semibold text-stone-900">
                               {formatRupiah(amountDueNow)}
                             </strong>{' '}
                             melalui m-Banking atau ATM.
@@ -2018,8 +2030,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                             </span>
                             <p className="text-[11px] text-stone-600 leading-relaxed">
                               Scan melalui BCA Mobile, Mandiri Livin&apos;, GoPay, OVO, Dana, atau QRIS bank manapun dengan nominal{' '}
-                              <strong className="font-mono text-stone-900">
-                                {formatRupiah(amountDueNow)}
+                              <strong className="financial-amount font-semibold text-stone-900">
+                              {formatRupiah(amountDueNow)}
                               </strong>
                               .
                             </p>

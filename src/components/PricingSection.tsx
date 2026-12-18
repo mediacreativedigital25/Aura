@@ -408,10 +408,7 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
                     {/* Price Block */}
                     <div className="mt-3 sm:mt-4 pb-3 sm:pb-4 border-b border-stone-100">
                       <div className="flex items-baseline gap-1">
-                        <span
-                          style={{ fontFamily: styles.headingStyle.fontFamily }}
-                          className="text-base sm:text-2xl font-bold text-stone-900 tabular-nums"
-                        >
+                        <span className="financial-amount text-base sm:text-2xl font-semibold text-stone-900">
                           {formatRupiah(pkg.price)}
                         </span>
                       </div>
@@ -553,10 +550,7 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
                   >
                     {detailPkg.name}
                   </h3>
-                  <span
-                    style={{ fontFamily: styles.headingStyle.fontFamily }}
-                    className="text-lg sm:text-2xl font-bold text-stone-900 tabular-nums shrink-0"
-                  >
+                  <span className="financial-amount text-lg sm:text-2xl font-semibold text-stone-900 shrink-0">
                     {formatRupiah(detailPkg.price)}
                   </span>
                 </div>
@@ -619,7 +613,7 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
                               <span className="text-xs sm:text-sm font-semibold text-stone-900">
                                 {addon.name}
                               </span>
-                              <span className="font-mono text-xs font-semibold text-amber-900 tabular-nums shrink-0">
+                              <span className="financial-amount text-xs font-semibold text-amber-900 shrink-0">
                                 + {formatRupiah(addon.price)}
                               </span>
                             </div>

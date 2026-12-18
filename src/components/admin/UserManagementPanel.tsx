@@ -1,6 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AuthUser, UserRole } from '../../types/mua';
 import { uploadMediaAsset } from '../../lib/imageUpload';
+import { updateAuthUser } from '../../lib/authSession';
+import {
+  AdminFilterToolbar,
+  AdminPaginationFooter,
+  ADMIN_SELECT_CLS,
+  paginateList,
+  PageSizeOption,
+} from './AdminFilterToolbar';
 import {
   Users,
   UserPlus,
@@ -13,9 +21,9 @@ import {
   Camera,
   Upload,
   Sparkles,
-  UserCheck,
   Lock,
   Phone,
+  X,
 } from 'lucide-react';
 
 interface UserManagementPanelProps {
@@ -26,10 +34,10 @@ interface UserManagementPanelProps {
 }
 
 const ROLE_BADGE_STYLES: Record<UserRole, string> = {
-  'Super Admin': 'bg-stone-900 text-amber-200 border border-stone-800',
-  Owner: 'bg-amber-100 text-amber-900 border border-amber-200',
-  Admin: 'bg-emerald-50 text-emerald-800 border border-emerald-200',
-  Client: 'bg-stone-100 text-stone-700 border border-stone-200',
+  'Super Admin': 'bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF]',
+  Owner: 'bg-[#FFFBE6] text-[#AD6800] border border-[#FFE58F]',
+  Admin: 'bg-[#F6FFED] text-[#389E0D] border border-[#B7EB8F]',
+  Client: 'bg-[#F5F5F5] text-[#595959] border border-[#E6EBF1]',
 };
 
 export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
@@ -64,6 +72,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   const [newRole, setNewRole] = useState<UserRole>('Admin');
   const [isCreating, setIsCreating] = useState(false);
 
+  // Users Directory Filter & Pagination
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | UserRole>('all');
+  const [userPageSize, setUserPageSize] = useState<PageSizeOption>(10);
+  const [userPage, setUserPage] = useState(1);
+
   // Password Reset Modal for specific user
   const [resetTarget, setResetTarget] = useState<AuthUser | null>(null);
   const [resetPasswordInput, setResetPasswordInput] = useState('');
@@ -88,6 +102,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     setIsLoading(true);
     try {
       const res = await fetch('/api/users', {
+        credentials: 'same-origin',
         headers: {
           Authorization: `Bearer ${authToken}`,
         },
@@ -153,8 +168,10 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     try {
       const res = await fetch('/api/auth/profile', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
@@ -175,21 +192,11 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
         type: 'success',
         message: 'Profil berhasil diperbarui.',
       });
-      if (data.user && onProfileUpdated) {
-        onProfileUpdated(data.user);
-      }
-      // Update local storage user session if present
-      try {
-        const rawUser = localStorage.getItem('aura_auth_user');
-        if (rawUser) {
-          const parsed = JSON.parse(rawUser);
-          localStorage.setItem(
-            'aura_auth_user',
-            JSON.stringify({ ...parsed, ...data.user })
-          );
+      if (data.user) {
+        updateAuthUser(data.user);
+        if (onProfileUpdated) {
+          onProfileUpdated(data.user);
         }
-      } catch {
-        // ignore
       }
     } catch {
       setProfileStatus({
@@ -208,8 +215,10 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     try {
       const res = await fetch('/api/users', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
@@ -252,8 +261,10 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     try {
       const res = await fetch(`/api/users/${target.id}`, {
         method: 'PATCH',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({ role: nextRole }),
@@ -286,8 +297,10 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     try {
       const res = await fetch(`/api/users/${resetTarget.id}`, {
         method: 'PATCH',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({ password: resetPasswordInput }),
@@ -319,7 +332,9 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     try {
       const res = await fetch(`/api/users/${target.id}`, {
         method: 'DELETE',
+        credentials: 'same-origin',
         headers: {
+          'X-Requested-With': 'XMLHttpRequest',
           Authorization: `Bearer ${authToken}`,
         },
       });
@@ -359,8 +374,10 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     try {
       const res = await fetch('/api/auth/change-password', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
@@ -431,14 +448,14 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   ];
 
   return (
-    <div className="max-w-5xl space-y-6">
+    <div className="max-w-5xl space-y-4">
       {/* Status Banner */}
       {statusBanner && (
         <div
           className={`p-3.5 rounded-xl border text-xs flex items-center gap-2 ${
             statusBanner.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-700'
+              ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#389E0D]'
+              : 'bg-[#FFF1F0] border-[#FFA39E] text-[#CF1322]'
           }`}
         >
           {statusBanner.type === 'success' ? (
@@ -451,20 +468,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       )}
 
       {/* SECTION 1: PROFIL PENGGUNA & FOTO PROFIL */}
-      <div className="bg-white p-6 rounded-xl border border-stone-200 shadow-xs space-y-6">
-        <div className="flex items-center justify-between border-b border-stone-100 pb-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-stone-900 text-amber-200 flex items-center justify-center">
-              <UserCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-serif text-xl font-normal text-stone-950">
-                Profil Pengguna &amp; Identitas
-              </h3>
-              <p className="text-xs text-stone-600">
-                Kelola foto profil dan nama tampilan akun Anda. Username dan email bersifat permanen.
-              </p>
-            </div>
+      <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4">
+        <div className="flex items-center justify-between border-b border-[#F0F0F0] pb-3">
+          <div className="text-xs text-[#595959] font-medium">
+            Akun aktif: <strong className="text-[#262626]">{currentUser.username}</strong>
+            <span className="mx-2 text-[#D9D9D9]">•</span>
+            <span>{currentUser.email}</span>
           </div>
           <span
             className={`px-2.5 py-1 rounded text-xs font-semibold ${ROLE_BADGE_STYLES[currentUser.role]}`}
@@ -477,8 +486,8 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
           <div
             className={`p-3 rounded-lg text-xs border ${
               profileStatus.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : 'bg-rose-50 border-rose-200 text-rose-700'
+                ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#389E0D]'
+                : 'bg-[#FFF1F0] border-[#FFA39E] text-[#CF1322]'
             }`}
           >
             {profileStatus.message}
@@ -489,7 +498,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
           {/* Avatar Section */}
           <div className="flex flex-col sm:flex-row items-center gap-5">
             <div className="relative group">
-              <div className="w-24 h-24 rounded-2xl bg-stone-100 border-2 border-stone-200 overflow-hidden flex items-center justify-center shadow-inner">
+              <div className="w-24 h-24 rounded-2xl bg-[#F5F5F5] border-2 border-[#E6EBF1] overflow-hidden flex items-center justify-center shadow-inner">
                 {profileAvatar ? (
                   <img
                     src={profileAvatar}
@@ -497,12 +506,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <Users className="w-10 h-10 text-stone-400" />
+                  <Users className="w-10 h-10 text-[#8C8C8C]" />
                 )}
               </div>
               <label
                 htmlFor="avatar-upload"
-                className="absolute inset-0 bg-stone-950/40 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white rounded-2xl cursor-pointer text-[10px] font-medium"
+                className="absolute inset-0 bg-slate-900/45 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white rounded-2xl cursor-pointer text-[10px] font-medium"
               >
                 <Camera className="w-5 h-5 mb-0.5" />
                 <span>Ganti Foto</span>
@@ -518,14 +527,14 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
             </div>
 
             <div className="flex-1 space-y-2 text-center sm:text-left">
-              <h4 className="font-semibold text-stone-900 text-sm">Foto Profil Atelier</h4>
-              <p className="text-xs text-stone-500 leading-relaxed">
+              <h4 className="font-semibold text-[#262626] text-sm">Foto Profil Atelier</h4>
+              <p className="text-xs text-[#8C8C8C] leading-relaxed">
                 Unggah foto terbaik Anda (format PNG, JPG, atau WEBP maks 5MB). Foto ini akan tampil pada header dashboard dan log aktivitas sistem.
               </p>
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
                 <label
                   htmlFor="avatar-upload"
-                  className="px-3.5 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                  className="px-3.5 py-2 bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5"
                 >
                   <Upload className={`w-3.5 h-3.5 ${isUploadingAvatar ? 'animate-bounce' : ''}`} />
                   <span>{isUploadingAvatar ? 'Mengunggah...' : 'Pilih Gambar File'}</span>
@@ -534,7 +543,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setProfileAvatar('')}
-                    className="px-3 py-2 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                    className="px-3 py-2 text-[#CF1322] hover:bg-[#FFF1F0] rounded-lg transition-colors"
                   >
                     Hapus Foto
                   </button>
@@ -545,7 +554,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
             <div>
-              <label className="block font-semibold text-stone-700 mb-1">
+              <label className="block font-semibold text-[#595959] mb-1">
                 Nama Lengkap *
               </label>
               <input
@@ -553,30 +562,30 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                 required
                 value={profileName}
                 onChange={(e) => setProfileName(e.target.value)}
-                className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-400"
+                className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
               />
             </div>
 
             <div>
-              <label className="block font-semibold text-stone-700 mb-1">
+              <label className="block font-semibold text-[#595959] mb-1">
                 Nomor WhatsApp
               </label>
               <div className="relative">
-                <Phone className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Phone className="w-4 h-4 text-[#8C8C8C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="tel"
                   placeholder="Contoh: 081234567890 atau 6281234567890"
                   value={profileWhatsapp}
                   onChange={(e) => setProfileWhatsapp(e.target.value)}
-                  className="w-full pl-10 pr-3.5 py-2.5 border border-stone-200 rounded-xl text-stone-900 font-mono focus:outline-none focus:ring-2 focus:ring-stone-400"
+                  className="w-full pl-10 pr-3.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] font-sans focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                 />
               </div>
             </div>
 
             <div>
-              <label className="flex items-center justify-between font-semibold text-stone-700 mb-1">
+              <label className="flex items-center justify-between font-semibold text-[#595959] mb-1">
                 <span>Username</span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-normal text-stone-400">
+                <span className="inline-flex items-center gap-1 text-[10px] font-normal text-[#8C8C8C]">
                   <Lock className="w-3 h-3" />
                   Permanen
                 </span>
@@ -587,14 +596,14 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                 disabled
                 value={currentUser.username}
                 title="Username tidak dapat diubah"
-                className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl bg-stone-100 text-stone-500 font-mono cursor-not-allowed select-none"
+                className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl bg-[#F5F5F5] text-[#8C8C8C] font-sans cursor-not-allowed select-none"
               />
             </div>
 
             <div>
-              <label className="flex items-center justify-between font-semibold text-stone-700 mb-1">
+              <label className="flex items-center justify-between font-semibold text-[#595959] mb-1">
                 <span>Email Terdaftar</span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-normal text-stone-400">
+                <span className="inline-flex items-center gap-1 text-[10px] font-normal text-[#8C8C8C]">
                   <Lock className="w-3 h-3" />
                   Permanen
                 </span>
@@ -605,7 +614,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                 disabled
                 value={currentUser.email}
                 title="Email tidak dapat diubah"
-                className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl bg-stone-100 text-stone-500 cursor-not-allowed select-none"
+                className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl bg-[#F5F5F5] text-[#8C8C8C] cursor-not-allowed select-none"
               />
             </div>
           </div>
@@ -614,7 +623,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
             <button
               type="submit"
               disabled={isSavingProfile}
-              className="px-5 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-xl font-medium transition-colors shadow-xs disabled:opacity-60"
+              className="px-5 py-2.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-xl font-medium transition-colors shadow-xs disabled:opacity-60"
             >
               {isSavingProfile ? 'Menyimpan...' : 'Simpan Perubahan Profil'}
             </button>
@@ -623,12 +632,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       </div>
 
       {/* SECTION 2: KEAMANAN AKUN & GANTI PASSWORD */}
-      <div className="bg-white p-6 rounded-xl border border-stone-200 shadow-xs space-y-4">
-        <div className="flex items-center gap-2.5 text-stone-950 font-serif text-lg font-semibold">
-          <KeyRound className="w-5 h-5 text-stone-700" />
+      <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
+        <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight">
+          <KeyRound className="w-4 h-4 text-[#595959]" />
           <span>Keamanan Akun &amp; Ganti Password</span>
         </div>
-        <p className="text-xs text-stone-600">
+        <p className="text-xs text-slate-600">
           Pastikan Anda menggunakan password yang kuat minimal 6 karakter kombinasi huruf dan angka.
         </p>
 
@@ -636,8 +645,8 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
           <div
             className={`p-3 rounded-lg text-xs border ${
               passwordStatus.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : 'bg-rose-50 border-rose-200 text-rose-700'
+                ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#389E0D]'
+                : 'bg-[#FFF1F0] border-[#FFA39E] text-[#CF1322]'
             }`}
           >
             {passwordStatus.message}
@@ -649,7 +658,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
           className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs"
         >
           <div>
-            <label className="block font-semibold text-stone-700 mb-1">
+            <label className="block font-semibold text-[#595959] mb-1">
               Password Saat Ini *
             </label>
             <input
@@ -657,11 +666,11 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
               required
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-stone-900 focus:outline-none"
+              className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none"
             />
           </div>
           <div>
-            <label className="block font-semibold text-stone-700 mb-1">
+            <label className="block font-semibold text-[#595959] mb-1">
               Password Baru *
             </label>
             <input
@@ -670,11 +679,11 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
               minLength={6}
               value={myNewPassword}
               onChange={(e) => setMyNewPassword(e.target.value)}
-              className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-stone-900 focus:outline-none"
+              className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none"
             />
           </div>
           <div>
-            <label className="block font-semibold text-stone-700 mb-1">
+            <label className="block font-semibold text-[#595959] mb-1">
               Ulangi Password Baru *
             </label>
             <div className="flex gap-2">
@@ -684,12 +693,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                 minLength={6}
                 value={confirmMyPassword}
                 onChange={(e) => setConfirmMyPassword(e.target.value)}
-                className="flex-1 px-3.5 py-2.5 border border-stone-200 rounded-xl text-stone-900 focus:outline-none"
+                className="flex-1 px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={isChangingPassword}
-                className="px-4 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-xl font-medium whitespace-nowrap transition-colors disabled:opacity-60"
+                className="px-4 py-2.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-xl font-medium whitespace-nowrap transition-colors disabled:opacity-60"
               >
                 {isChangingPassword ? 'Menyimpan...' : 'Ganti Password'}
               </button>
@@ -699,12 +708,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       </div>
 
       {/* SECTION 3: REKOMENDASI PENGELOLAAN PROFIL & KEAMANAN */}
-      <div className="bg-white p-6 rounded-xl border border-stone-200 shadow-xs space-y-4">
-        <div className="flex items-center gap-2.5 text-stone-950 font-serif text-lg font-semibold">
-          <Sparkles className="w-5 h-5 text-amber-600" />
+      <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
+        <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight">
+          <Sparkles className="w-4 h-4 text-[#D48806]" />
           <span>Rekomendasi Profil &amp; Keamanan Sistem</span>
         </div>
-        <p className="text-xs text-stone-600">
+        <p className="text-xs text-slate-600">
           Rekomendasi otomatis untuk memastikan akun atelier dan keamanan operasional Anda selalu optimal.
         </p>
 
@@ -712,22 +721,22 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
           {recommendations.map((rec, i) => (
             <div
               key={i}
-              className={`p-4 rounded-xl border transition-colors flex items-start gap-3 ${
+              className={`p-3 rounded-xl border transition-colors flex items-start gap-2.5 ${
                 rec.done
-                  ? 'bg-emerald-50/50 border-emerald-200/80 text-emerald-900'
-                  : 'bg-stone-50 border-stone-200 text-stone-800'
+                  ? 'bg-emerald-50/50 border-[#B7EB8F] text-[#237804]'
+                  : 'bg-[#FAFAFA] border-[#E6EBF1] text-slate-800'
               }`}
             >
               <div
                 className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
-                  rec.done ? 'bg-emerald-200 text-emerald-800' : 'bg-stone-200 text-stone-700'
+                  rec.done ? 'bg-[#D9F7BE] text-[#389E0D]' : 'bg-[#E6EBF1] text-[#595959]'
                 }`}
               >
                 {rec.done ? '✓' : 'i'}
               </div>
               <div className="space-y-1">
                 <h5 className="font-semibold">{rec.title}</h5>
-                <p className="text-[11px] text-stone-600 leading-relaxed">{rec.desc}</p>
+                <p className="text-[11px] text-slate-600 leading-relaxed">{rec.desc}</p>
               </div>
             </div>
           ))}
@@ -736,43 +745,43 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
 
       {/* SECTION 4: MANAJEMEN AKUN TIM & ROLE (Super Admin & Owner only) */}
       {showUserDirectory && (
-        <div className="space-y-6 pt-2">
+        <div className="space-y-4">
           {/* Role Matrix Guide */}
-          <div className="bg-white p-6 rounded-xl border border-stone-200 shadow-xs">
-            <div className="flex items-center gap-2.5 text-stone-950 font-serif text-lg font-semibold mb-3">
-              <Shield className="w-5 h-5 text-amber-600" />
+          <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+            <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight mb-3">
+              <Shield className="w-4 h-4 text-[#D48806]" />
               <span>Pembagian Hak Akses Tim (Role)</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200/80">
-                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-stone-900 text-amber-200 mb-1.5">
+              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
+                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF] mb-1.5">
                   Super Admin
                 </span>
-                <p className="text-stone-600 leading-relaxed">
+                <p className="text-slate-600 leading-relaxed text-[11px]">
                   Akses penuh seluruh sistem, pengaturan beranda, integrasi, serta kelola semua akun &amp; role.
                 </p>
               </div>
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200/80">
-                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-900 mb-1.5">
+              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
+                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#FFFBE6] text-[#AD6800] mb-1.5">
                   Owner
                 </span>
-                <p className="text-stone-600 leading-relaxed">
+                <p className="text-slate-600 leading-relaxed text-[11px]">
                   Kelola operasional, tampilan beranda, integrasi, serta akun Admin &amp; Client.
                 </p>
               </div>
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200/80">
-                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-800 mb-1.5">
+              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
+                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#F6FFED] text-[#389E0D] mb-1.5">
                   Admin
                 </span>
-                <p className="text-stone-600 leading-relaxed">
+                <p className="text-slate-600 leading-relaxed text-[11px]">
                   Kelola pesanan &amp; WhatsApp, jadwal, paket harga, portofolio, dan moderasi ulasan.
                 </p>
               </div>
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200/80">
-                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-stone-200 text-stone-800 mb-1.5">
+              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
+                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#E6EBF1] text-slate-800 mb-1.5">
                   Client
                 </span>
-                <p className="text-stone-600 leading-relaxed">
+                <p className="text-slate-600 leading-relaxed text-[11px]">
                   Portal khusus pelanggan untuk memantau status pesanan pribadi dan mengirim ulasan.
                 </p>
               </div>
@@ -780,9 +789,9 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
           </div>
 
           {/* Add New User Card */}
-          <div className="bg-white p-6 rounded-xl border border-stone-200 shadow-xs space-y-4">
-            <div className="flex items-center gap-2 text-stone-950 font-serif text-lg font-semibold">
-              <UserPlus className="w-5 h-5 text-stone-700" />
+          <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
+            <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight">
+              <UserPlus className="w-4 h-4 text-[#595959]" />
               <span>Tambah Akun Tim Baru</span>
             </div>
 
@@ -791,7 +800,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
               className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs"
             >
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Nama Lengkap *
                 </label>
                 <input
@@ -800,12 +809,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                   placeholder="Nama pengguna"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  className="w-full px-3 py-2.5 border border-stone-200 rounded-xl text-stone-900 focus:outline-none"
+                  className="w-full px-3 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Username *
                 </label>
                 <input
@@ -814,12 +823,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                   placeholder="username"
                   value={newUsername}
                   onChange={(e) => setNewUsername(e.target.value)}
-                  className="w-full px-3 py-2.5 border border-stone-200 rounded-xl text-stone-900 font-mono focus:outline-none"
+                  className="w-full px-3 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] font-sans focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Email *
                 </label>
                 <input
@@ -828,12 +837,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                   placeholder="nama@email.com"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
-                  className="w-full px-3 py-2.5 border border-stone-200 rounded-xl text-stone-900 focus:outline-none"
+                  className="w-full px-3 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Password *
                 </label>
                 <input
@@ -843,19 +852,19 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                   placeholder="Min. 6 karakter"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-3 py-2.5 border border-stone-200 rounded-xl text-stone-900 focus:outline-none"
+                  className="w-full px-3 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">
+                <label className="block font-semibold text-[#595959] mb-1">
                   Role *
                 </label>
                 <div className="flex gap-2">
                   <select
                     value={newRole}
                     onChange={(e) => setNewRole(e.target.value as UserRole)}
-                    className="flex-1 px-2.5 py-2.5 border border-stone-200 rounded-xl text-stone-900 bg-white focus:outline-none"
+                    className="flex-1 px-2.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] bg-white focus:outline-none"
                   >
                     {assignableRoles.map((r) => (
                       <option key={r} value={r}>
@@ -866,7 +875,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                   <button
                     type="submit"
                     disabled={isCreating}
-                    className="px-3.5 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-xl font-medium whitespace-nowrap transition-colors disabled:opacity-60"
+                    className="px-3.5 py-2.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-xl font-medium whitespace-nowrap transition-colors disabled:opacity-60"
                   >
                     {isCreating ? 'Menyimpan...' : 'Tambah'}
                   </button>
@@ -875,142 +884,203 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
             </form>
           </div>
 
-          {/* Registered Users Table */}
-          <div className="bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-stone-200 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-stone-700" />
-                <h4 className="text-xs font-semibold text-stone-800 uppercase tracking-wider">
-                  Daftar Akun Terdaftar ({users.length})
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={fetchUsers}
-                disabled={isLoading}
-                className="px-2.5 py-1.5 text-xs text-stone-600 hover:text-stone-900 bg-stone-100 hover:bg-stone-200 rounded-lg flex items-center gap-1 transition-colors"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                <span>Muat Ulang</span>
-              </button>
-            </div>
+          {/* Registered Users Filter Toolbar & Table */}
+          {(() => {
+            const q = userSearch.trim().toLowerCase();
+            const filteredUsers = users.filter((u) => {
+              if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
+              if (q) {
+                const matchName = u.name.toLowerCase().includes(q);
+                const matchUser = u.username.toLowerCase().includes(q);
+                const matchEmail = u.email.toLowerCase().includes(q);
+                if (!matchName && !matchUser && !matchEmail) return false;
+              }
+              return true;
+            });
+            const pagedUsers = paginateList(filteredUsers, userPageSize, userPage);
+            const hasUserFilters = Boolean(userSearch.trim() || userRoleFilter !== 'all');
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-[13px] text-stone-800">
-                <thead className="bg-stone-100/90 border-b border-stone-200 text-stone-700 font-bold uppercase tracking-wider text-[11px]">
-                  <tr>
-                    <th className="p-3.5">Nama &amp; Email</th>
-                    <th className="p-3.5">Username</th>
-                    <th className="p-3.5">Role</th>
-                    <th className="p-3.5 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-200/80">
-                  {users.map((u) => {
-                    const isSelf = u.id === currentUser.id;
-                    const editable = canModifyTarget(u);
-                    return (
-                      <tr key={u.id} className="hover:bg-stone-50/70 transition-colors">
-                        <td className="p-3.5">
-                          <div className="font-semibold text-stone-900 flex items-center gap-1.5">
-                            <span>{u.name}</span>
-                            {isSelf && (
-                              <span className="text-[10px] font-medium px-1.5 py-0.5 bg-amber-50 text-amber-800 rounded">
-                                Akun Anda
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-stone-500">{u.email}</div>
-                        </td>
-                        <td className="p-3.5 font-mono text-stone-700">{u.username}</td>
-                        <td className="p-3.5">
-                          {editable && !isSelf ? (
-                            <select
-                              value={u.role}
-                              onChange={(e) =>
-                                handleUpdateRole(u, e.target.value as UserRole)
-                              }
-                              className="px-2.5 py-1 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none"
-                            >
-                              {assignableRoles.map((r) => (
-                                <option key={r} value={r}>
-                                  {r}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <span
-                              className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${ROLE_BADGE_STYLES[u.role]}`}
-                            >
-                              {u.role}
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-3.5 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            {editable && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setResetTarget(u);
-                                  setResetPasswordInput('');
-                                }}
-                                className="px-2.5 py-1 text-xs text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-md transition-colors inline-flex items-center gap-1"
-                                title="Atur ulang password"
-                              >
-                                <KeyRound className="w-3 h-3" />
-                                <span>Reset Password</span>
-                              </button>
-                            )}
-                            {editable && !isSelf && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteUser(u)}
-                                className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors"
-                                title="Hapus akun"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {users.length === 0 && !isLoading && (
-                    <tr>
-                      <td colSpan={4} className="p-6 text-center text-stone-400">
-                        Belum ada data pengguna.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+            return (
+              <div className="space-y-4">
+                <AdminFilterToolbar
+                  searchValue={userSearch}
+                  onSearchChange={(val) => {
+                    setUserSearch(val);
+                    setUserPage(1);
+                  }}
+                  searchPlaceholder="Cari nama, username, atau email pengguna..."
+                  filters={
+                    <select
+                      value={userRoleFilter}
+                      onChange={(e) => {
+                        setUserRoleFilter(e.target.value as 'all' | UserRole);
+                        setUserPage(1);
+                      }}
+                      className={ADMIN_SELECT_CLS}
+                      aria-label="Filter Role Pengguna"
+                    >
+                      <option value="all">Semua Role</option>
+                      <option value="Super Admin">Super Admin</option>
+                      <option value="Owner">Owner</option>
+                      <option value="Admin">Admin</option>
+                      <option value="Client">Client</option>
+                    </select>
+                  }
+                  pageSize={userPageSize}
+                  onPageSizeChange={(size) => {
+                    setUserPageSize(size);
+                    setUserPage(1);
+                  }}
+                  hasActiveFilters={hasUserFilters}
+                  onReset={() => {
+                    setUserSearch('');
+                    setUserRoleFilter('all');
+                    setUserPage(1);
+                  }}
+                  actionsRight={
+                    <button
+                      type="button"
+                      onClick={fetchUsers}
+                      disabled={isLoading}
+                      className="h-8 px-3 text-xs text-[#595959] hover:text-[#1677FF] bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                      <span>Muat Ulang</span>
+                    </button>
+                  }
+                />
+
+                <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-[13px] text-slate-800">
+                      <thead className="bg-[#FAFAFA] border-b border-[#E6EBF1] text-[#595959] font-bold uppercase tracking-wider text-[11px]">
+                        <tr>
+                          <th className="p-3.5">Nama &amp; Email</th>
+                          <th className="p-3.5">Username</th>
+                          <th className="p-3.5">Role</th>
+                          <th className="p-3.5 text-right">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F0F0F0]">
+                        {pagedUsers.pagedItems.map((u) => {
+                          const isSelf = u.id === currentUser.id;
+                          const editable = canModifyTarget(u);
+                          return (
+                            <tr key={u.id} className="hover:bg-[#FAFAFA] transition-colors">
+                              <td className="p-3.5">
+                                <div className="font-semibold text-[#262626] flex items-center gap-1.5">
+                                  <span>{u.name}</span>
+                                  {isSelf && (
+                                    <span className="text-[10px] font-medium px-1.5 py-0.5 bg-[#FFFBE6] text-[#D48806] rounded">
+                                      Akun Anda
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-[#8C8C8C]">{u.email}</div>
+                              </td>
+                              <td className="p-3.5 font-mono text-[#595959]">{u.username}</td>
+                              <td className="p-3.5">
+                                {editable && !isSelf ? (
+                                  <select
+                                    value={u.role}
+                                    onChange={(e) =>
+                                      handleUpdateRole(u, e.target.value as UserRole)
+                                    }
+                                    className="px-2.5 py-1 text-xs border border-[#E6EBF1] rounded-lg bg-white text-[#262626] focus:outline-none"
+                                  >
+                                    {assignableRoles.map((r) => (
+                                      <option key={r} value={r}>
+                                        {r}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${ROLE_BADGE_STYLES[u.role]}`}
+                                  >
+                                    {u.role}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-3.5 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {editable && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setResetTarget(u);
+                                        setResetPasswordInput('');
+                                      }}
+                                      className="px-2.5 py-1 text-xs text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] rounded-md transition-colors inline-flex items-center gap-1"
+                                      title="Atur ulang password"
+                                    >
+                                      <KeyRound className="w-3 h-3" />
+                                      <span>Reset Password</span>
+                                    </button>
+                                  )}
+                                  {editable && !isSelf && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteUser(u)}
+                                      className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0] rounded-md transition-colors"
+                                      title="Hapus akun"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {filteredUsers.length === 0 && !isLoading && (
+                          <tr>
+                            <td colSpan={4} className="p-6 text-center text-[#8C8C8C]">
+                              {hasUserFilters
+                                ? 'Tidak ada pengguna yang cocok dengan filter.'
+                                : 'Belum ada data pengguna.'}
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                  <AdminPaginationFooter
+                    totalItems={filteredUsers.length}
+                    startIdx={pagedUsers.startIdx}
+                    endIdx={pagedUsers.endIdx}
+                    currentPage={pagedUsers.currentPage}
+                    totalPages={pagedUsers.totalPages}
+                    onPageChange={setUserPage}
+                  />
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
       {/* Reset Password Modal */}
       {resetTarget && (
-        <div className="fixed inset-0 z-60 bg-stone-950/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-stone-200 space-y-4 text-xs">
-            <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-              <h4 className="font-serif text-lg font-normal text-stone-950">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl max-w-sm w-full shadow-2xl border border-[#E6EBF1] overflow-hidden text-xs my-auto">
+            <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3">
+              <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
                 Reset Password Pengguna
               </h4>
               <button
                 type="button"
                 onClick={() => setResetTarget(null)}
-                className="text-stone-400 hover:text-stone-700 text-base leading-none"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                aria-label="Tutup modal reset password"
               >
-                &times;
+                <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-stone-600">
-              Masukkan password baru untuk <strong className="text-stone-900">{resetTarget.name}</strong> ({resetTarget.email}).
-            </p>
-            <form onSubmit={handleResetUserPassword} className="space-y-3">
+            <form onSubmit={handleResetUserPassword} className="p-6 space-y-3.5">
+              <p className="text-[#595959]">
+                Masukkan password baru untuk <strong className="text-[#262626]">{resetTarget.name}</strong> ({resetTarget.email}).
+              </p>
               <input
                 type="password"
                 required
@@ -1019,19 +1089,19 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                 placeholder="Password baru (min. 6 karakter)"
                 value={resetPasswordInput}
                 onChange={(e) => setResetPasswordInput(e.target.value)}
-                className="w-full px-3 py-2 border border-stone-200 rounded-lg text-stone-900 focus:outline-none"
+                className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15"
               />
-              <div className="flex justify-end gap-2 pt-1">
+              <div className="pt-3 border-t border-[#F0F0F0] flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setResetTarget(null)}
-                  className="px-3.5 py-2 text-stone-600 hover:text-stone-900"
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-stone-900 text-white rounded-lg hover:bg-stone-800 font-medium"
+                  className="px-4 py-2 bg-[#1677FF] text-white rounded-lg hover:bg-[#0958D9] font-medium transition-colors"
                 >
                   Simpan Password
                 </button>

@@ -8,7 +8,9 @@ interface ReviewsSectionProps {
   reviews: ClientReview[];
   config?: HomepageConfig['reviews'];
   eventTypes?: EventTypeItem[];
-  onSubmitReview: (review: Omit<ClientReview, 'id' | 'createdAt' | 'isPublished'>) => void;
+  onSubmitReview: (
+    review: Omit<ClientReview, 'id' | 'createdAt' | 'isPublished'>
+  ) => void | boolean | Promise<boolean>;
 }
 
 export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
@@ -31,6 +33,8 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
   const [eventDate, setEventDate] = useState('');
   const [bookingCode, setBookingCode] = useState('');
   const [submittedToast, setSubmittedToast] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [activeSlide, setActiveSlide] = useState(0);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -79,25 +83,40 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!clientName || !comment) return;
+    if (!clientName || !comment || isSubmitting) return;
 
-    onSubmitReview({
-      clientName,
-      eventType,
-      rating,
-      comment,
-      eventDate: eventDate || new Date().toISOString().split('T')[0],
-      verifiedBookingCode: bookingCode || undefined,
-    });
+    setSubmitError('');
+    setIsSubmitting(true);
+    try {
+      const saved = await onSubmitReview({
+        clientName,
+        eventType,
+        rating,
+        comment,
+        eventDate: eventDate || new Date().toISOString().split('T')[0],
+        verifiedBookingCode: bookingCode || undefined,
+      });
 
-    setModalOpen(false);
-    setSubmittedToast(true);
-    setClientName('');
-    setComment('');
-    setBookingCode('');
-    setTimeout(() => setSubmittedToast(false), 5000);
+      if (saved === false) {
+        setSubmitError(
+          'Gagal menyimpan ulasan ke database. Pastikan koneksi database aktif dan coba lagi.'
+        );
+        return;
+      }
+
+      setModalOpen(false);
+      setSubmittedToast(true);
+      setClientName('');
+      setComment('');
+      setBookingCode('');
+      setTimeout(() => setSubmittedToast(false), 5000);
+    } catch {
+      setSubmitError('Terjadi kesalahan saat mengirim ulasan ke database.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const styles = resolveSectionStyles('reviews', config.style);
@@ -426,6 +445,12 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
                 ></textarea>
               </div>
 
+              {submitError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs">
+                  {submitError}
+                </div>
+              )}
+
               <div className="pt-2 pb-1 flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2">
                 <button
                   type="button"
@@ -436,9 +461,10 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="w-full sm:w-auto px-3.5 py-1.5 bg-stone-900 text-white rounded-lg hover:bg-stone-800 active:bg-stone-950 font-medium transition-colors text-xs"
+                  disabled={isSubmitting}
+                  className="w-full sm:w-auto px-3.5 py-1.5 bg-stone-900 text-white rounded-lg hover:bg-stone-800 disabled:opacity-60 active:bg-stone-950 font-medium transition-colors text-xs"
                 >
-                  Kirim Ulasan
+                  {isSubmitting ? 'Menyimpan...' : 'Kirim Ulasan'}
                 </button>
               </div>
             </form>

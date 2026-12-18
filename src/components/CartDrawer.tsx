@@ -171,7 +171,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           <h3 className="text-sm font-semibold text-stone-900 leading-snug line-clamp-2 mt-0.5">
                             {item.name}
                           </h3>
-                          <p className="text-[11px] font-mono text-stone-500 tabular-nums mt-0.5">
+                          <p className="text-[11px] financial-amount text-stone-500 mt-0.5">
                             Paket dasar: {formatRupiah(item.price)}
                           </p>
                         </div>
@@ -200,7 +200,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             >
                               <span className="truncate">+ {addon.name}</span>
                               <div className="flex items-center gap-1.5 shrink-0">
-                                <span className="font-mono text-amber-900 font-medium tabular-nums">
+                                <span className="financial-amount text-amber-900 font-medium">
                                   {formatRupiah(addon.price)}
                                 </span>
                                 {onRemoveAddon && (
@@ -230,7 +230,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           >
                             <Minus className="w-3.5 h-3.5" />
                           </button>
-                          <span className="w-7 text-center text-xs font-mono font-semibold text-stone-900 tabular-nums">
+                          <span className="w-7 text-center text-xs font-sans font-semibold text-stone-900 tabular-nums">
                             {item.quantity}
                           </span>
                           <button
@@ -244,11 +244,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         </div>
 
                         <div className="text-right">
-                          <p className="text-xs font-mono font-semibold text-stone-900 tabular-nums">
+                          <p className="text-xs font-sans font-semibold text-stone-900 tabular-nums">
                             {formatRupiah(unitPrice * item.quantity)}
                           </p>
                           {item.quantity > 1 && (
-                            <p className="text-[11px] font-mono text-stone-400 tabular-nums">
+                            <p className="text-[11px] financial-amount text-stone-400">
                               @ {formatRupiah(unitPrice)}
                             </p>
                           )}
@@ -289,13 +289,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between items-center text-stone-600">
                 <span>Subtotal Keseluruhan ({totalCount} item)</span>
-                <span className="font-mono font-semibold text-stone-900 text-sm tabular-nums">
+                <span className="financial-amount font-semibold text-stone-900 text-sm">
                   {formatRupiah(subtotal)}
                 </span>
               </div>
               <div className="flex justify-between items-center text-stone-500">
                 <span>Estimasi DP Awal ({dpPercent}%)</span>
-                <span className="font-mono tabular-nums">{formatRupiah(estimatedDp)}</span>
+                <span className="financial-amount font-medium">{formatRupiah(estimatedDp)}</span>
               </div>
             </div>
 
