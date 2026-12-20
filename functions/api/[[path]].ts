@@ -79,12 +79,15 @@ interface TenantServerRecord {
   updatedAt?: string;
 }
 
+const PRIMARY_PLATFORM_DOMAIN = 'aura.zyvora.my.id';
+
 const DEFAULT_TENANT_RECORD: TenantServerRecord = {
   id: 'default',
   tenantCode: '01',
   slug: 'default',
   name: 'Aura Atelier Makeup',
-  domains: [],
+  domains: [PRIMARY_PLATFORM_DOMAIN],
+  primaryDomain: PRIMARY_PLATFORM_DOMAIN,
   status: 'active',
   plan: 'enterprise',
   createdAt: new Date(0).toISOString(),
@@ -549,15 +552,26 @@ function isHttpsEdgeRequest(request: Request, url: URL): boolean {
   return proto === 'https';
 }
 
-function buildSessionCookieHeader(token: string, isHttps: boolean, maxAgeSec: number): string {
+function isCrossSiteEdgeRequest(request: Request): boolean {
+  const fetchSite = String(request.headers.get('sec-fetch-site') || '').trim().toLowerCase();
+  return fetchSite === 'cross-site';
+}
+
+function buildSessionCookieHeader(
+  token: string,
+  isHttps: boolean,
+  maxAgeSec: number,
+  isCrossSite = false
+): string {
+  const useCrossSite = isHttps && isCrossSite;
   const attrs = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     `Max-Age=${maxAgeSec}`,
     isHttps ? 'Secure' : '',
-    isHttps ? 'SameSite=None' : 'SameSite=Lax',
-    isHttps ? 'Partitioned' : '',
+    useCrossSite ? 'SameSite=None' : 'SameSite=Lax',
+    useCrossSite ? 'Partitioned' : '',
   ].filter(Boolean);
   return attrs.join('; ');
 }
@@ -1168,9 +1182,18 @@ async function listTenantsFromEdgeDb(env: PagesEnv): Promise<TenantServerRecord[
   try {
     const rows = await sbSelect(sb.url, sb.serviceKey, 'mua_tenants', 'select=*&order=created_at.asc');
     const rawList = rows.map(mapTenantRowToRecord);
-    const withDefault = rawList.some((t) => t.id === 'default')
-      ? rawList
-      : [DEFAULT_TENANT_RECORD, ...rawList];
+    const withDefault = (
+      rawList.some((t) => t.id === 'default') ? rawList : [DEFAULT_TENANT_RECORD, ...rawList]
+    ).map((t) => {
+      if (t.id !== 'default') return t;
+      const hasPrimary = Boolean(t.primaryDomain);
+      const nextPrimary = hasPrimary ? t.primaryDomain : PRIMARY_PLATFORM_DOMAIN;
+      const nextDomains = Array.isArray(t.domains) ? [...t.domains] : [];
+      if (nextPrimary && !nextDomains.includes(nextPrimary)) {
+        nextDomains.unshift(nextPrimary);
+      }
+      return { ...t, primaryDomain: nextPrimary, domains: nextDomains };
+    });
     return attachDeterministicEdgeTenantCodes(withDefault, storedCodes);
   } catch {
     return attachDeterministicEdgeTenantCodes([DEFAULT_TENANT_RECORD], storedCodes);
@@ -1214,7 +1237,7 @@ async function resolveTenantByEdgeRequest(params: {
     const parts = noWww.split('.').filter(Boolean);
     if (parts.length >= 3) {
       const subSlug = sanitizeTenantId(parts[0]);
-      if (subSlug && subSlug !== 'www' && subSlug !== 'app' && subSlug !== 'api') {
+      if (subSlug && subSlug !== 'www' && subSlug !== 'app' && subSlug !== 'api' && subSlug !== 'aura') {
         const bySub = tenants.find((t) => t.slug === subSlug && t.id !== 'default');
         if (bySub) return bySub;
       }
@@ -1693,6 +1716,7 @@ function mapRowToSchedule(row: Record<string, unknown>) {
 }
 
 function mapCashAccountToRow(acc: Record<string, unknown>, tenantId = 'default') {
+  const isCheckoutType = acc.type === 'bank' || acc.type === 'qris';
   return {
     id: acc.id,
     tenant_id: sanitizeTenantId(tenantId),
@@ -1702,10 +1726,16 @@ function mapCashAccountToRow(acc: Record<string, unknown>, tenantId = 'default')
     account_holder: acc.accountHolder || null,
     opening_balance: Number(acc.openingBalance || 0),
     is_active: acc.isActive !== false,
+    show_in_checkout: isCheckoutType ? acc.showInCheckout !== false : false,
+    qris_image_url:
+      acc.type === 'qris' && typeof acc.qrisImageUrl === 'string' && acc.qrisImageUrl.trim()
+        ? acc.qrisImageUrl.trim()
+        : null,
   };
 }
 
 function mapRowToCashAccount(row: Record<string, unknown>) {
+  const isCheckoutType = row.type === 'bank' || row.type === 'qris';
   return {
     id: row.id,
     name: row.name,
@@ -1714,6 +1744,11 @@ function mapRowToCashAccount(row: Record<string, unknown>) {
     accountHolder: row.account_holder || undefined,
     openingBalance: Number(row.opening_balance || 0),
     isActive: row.is_active !== false,
+    showInCheckout: isCheckoutType ? row.show_in_checkout !== false : false,
+    qrisImageUrl:
+      typeof row.qris_image_url === 'string' && row.qris_image_url.trim()
+        ? row.qris_image_url.trim()
+        : undefined,
   };
 }
 
@@ -1931,6 +1966,10 @@ interface EdgePlatformServicePlan {
   division: string;
   billingCycle: 'monthly' | 'yearly';
   defaultPrice: number;
+  minDuration: number;
+  monthlyPrice?: number;
+  yearlyPrice?: number;
+  yearlyMinDuration?: number;
   description: string;
   features: string[];
   isPopular: boolean;
@@ -1943,6 +1982,13 @@ interface EdgeTenantSubscriptionMeta {
   plan: string;
   billingCycle: 'monthly' | 'yearly';
   price: number;
+  durationCount?: number;
+  subscriptionStatus?: 'active' | 'trial' | 'trial_expired';
+  trialEndsAt?: string;
+  paidAmount?: number;
+  remainingAmount?: number;
+  totalAmount?: number;
+  activeOrderId?: string;
   subscribedAt: string;
   expiresAt: string;
 }
@@ -1951,12 +1997,17 @@ const DEFAULT_EDGE_PLATFORM_SERVICES: EdgePlatformServicePlan[] = [
   {
     id: 'plan-starter-monthly',
     code: 'starter',
-    name: 'Paket Starter Bulanan',
+    name: 'Paket Starter',
     category: 'subscription',
     division: 'platform',
     billingCycle: 'monthly',
     defaultPrice: 150000,
-    description: 'Paket langganan bulanan untuk studio rias & dekorasi pemula dengan subdomain bawaan.',
+    minDuration: 6,
+    monthlyPrice: 150000,
+    yearlyPrice: 1490000,
+    yearlyMinDuration: 1,
+    description:
+      'Paket untuk studio rias & dekorasi pemula dengan subdomain bawaan. Lebih hemat jika berlangganan tahunan sekaligus.',
     features: [
       'Subdomain studio khusus (studio.domain)',
       'Manajemen Sales Order, Booking & Invoice PDF',
@@ -1969,12 +2020,17 @@ const DEFAULT_EDGE_PLATFORM_SERVICES: EdgePlatformServicePlan[] = [
   {
     id: 'plan-pro-monthly',
     code: 'pro',
-    name: 'Paket Pro Bulanan',
+    name: 'Paket Pro',
     category: 'subscription',
     division: 'platform',
     billingCycle: 'monthly',
     defaultPrice: 350000,
-    description: 'Paket bulanan favorit dengan custom domain studio, token WhatsApp Fonnte sendiri, dan storage R2.',
+    minDuration: 6,
+    monthlyPrice: 350000,
+    yearlyPrice: 3500000,
+    yearlyMinDuration: 1,
+    description:
+      'Paket favorit dengan custom domain studio, token WhatsApp Fonnte sendiri, dan storage R2. Hemat 2 bulan dengan paket tahunan.',
     features: [
       'Custom Domain Studio Sendiri (CNAME / Domain Pribadi)',
       'Token WhatsApp Fonnte Studio Sendiri + Fallback Penyedia',
@@ -1986,32 +2042,19 @@ const DEFAULT_EDGE_PLATFORM_SERVICES: EdgePlatformServicePlan[] = [
     isActive: true,
   },
   {
-    id: 'plan-pro-yearly',
-    code: 'pro-yearly',
-    name: 'Paket Pro Tahunan (Hemat 2 Bulan)',
-    category: 'subscription',
-    division: 'platform',
-    billingCycle: 'yearly',
-    defaultPrice: 3500000,
-    description: 'Langganan tahunan penuh dengan seluruh fitur Paket Pro lebih hemat 2 bulan biaya bulanan.',
-    features: [
-      'Semua Fitur Lengkap Paket Pro Bulanan',
-      'Bayar 10 Bulan untuk Akses Penuh 12 Bulan',
-      'Custom Domain Studio + Dukungan Setup DNS',
-      'Prioritas Bantuan Teknis & Onboarding Studio',
-    ],
-    isPopular: true,
-    isActive: true,
-  },
-  {
     id: 'plan-enterprise-yearly',
     code: 'enterprise',
-    name: 'Paket Enterprise Tahunan',
+    name: 'Paket Enterprise',
     category: 'subscription',
     division: 'platform',
-    billingCycle: 'yearly',
-    defaultPrice: 7500000,
-    description: 'Solusi lengkap skala enterprise & multi-tim untuk manajemen atelier wedding bervolume tinggi.',
+    billingCycle: 'monthly',
+    defaultPrice: 750000,
+    minDuration: 6,
+    monthlyPrice: 750000,
+    yearlyPrice: 7500000,
+    yearlyMinDuration: 1,
+    description:
+      'Solusi lengkap skala enterprise & multi-tim untuk manajemen atelier wedding bervolume tinggi.',
     features: [
       'Unlimited Sales Order, Katalog Paket & Galeri Portofolio',
       'Kapasitas Penuh Media Cloudflare R2 & Custom Public Domain',
@@ -2048,6 +2091,34 @@ function sanitizeEdgePlatformServices(raw: unknown): EdgePlatformServicePlan[] {
     const features = Array.isArray(obj.features)
       ? obj.features.map((f) => String(f || '').trim()).filter(Boolean).slice(0, 15)
       : [];
+    const rawMin = Number(obj.minDuration);
+    const minDuration =
+      Number.isFinite(rawMin) && rawMin >= 1
+        ? Math.min(60, Math.round(rawMin))
+        : billingCycle === 'monthly'
+        ? 6
+        : 1;
+    const rawMonthly = Number(obj.monthlyPrice);
+    const monthlyPrice =
+      Number.isFinite(rawMonthly) && rawMonthly > 0 ? Math.round(rawMonthly) : undefined;
+    const rawYearly = Number(obj.yearlyPrice);
+    const yearlyPrice =
+      Number.isFinite(rawYearly) && rawYearly > 0 ? Math.round(rawYearly) : undefined;
+    const rawYearlyMin = Number(obj.yearlyMinDuration);
+    const yearlyMinDuration =
+      Number.isFinite(rawYearlyMin) && rawYearlyMin >= 1
+        ? Math.min(60, Math.round(rawYearlyMin))
+        : yearlyPrice
+        ? 1
+        : undefined;
+    const baseDefault = Math.max(0, Math.round(Number(obj.defaultPrice) || 0));
+    const defaultPrice =
+      baseDefault > 0
+        ? baseDefault
+        : billingCycle === 'yearly'
+        ? yearlyPrice || 0
+        : monthlyPrice || 0;
+
     normalized.push({
       id: rawId || `plan-${Date.now()}-${i}`,
       code: rawCode || 'pro',
@@ -2055,7 +2126,11 @@ function sanitizeEdgePlatformServices(raw: unknown): EdgePlatformServicePlan[] {
       category: String(obj.category || 'subscription').trim().slice(0, 40) || 'subscription',
       division: String(obj.division || 'platform').trim().slice(0, 40) || 'platform',
       billingCycle,
-      defaultPrice: Math.max(0, Math.round(Number(obj.defaultPrice) || 0)),
+      defaultPrice,
+      minDuration,
+      ...(monthlyPrice ? { monthlyPrice } : {}),
+      ...(yearlyPrice ? { yearlyPrice } : {}),
+      ...(yearlyMinDuration ? { yearlyMinDuration } : {}),
       description: String(obj.description || '').trim().slice(0, 500),
       features,
       isPopular: Boolean(obj.isPopular),
@@ -2115,6 +2190,12 @@ async function writeEdgePlatformServices(
   return sanitized;
 }
 
+function clampEdgeInt(val: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
 async function readAllEdgeTenantSubscriptions(
   env: PagesEnv
 ): Promise<Record<string, EdgeTenantSubscriptionMeta>> {
@@ -2124,12 +2205,32 @@ async function readAllEdgeTenantSubscriptions(
     for (const [key, val] of Object.entries(saved.tenantSubscriptions as Record<string, unknown>)) {
       if (val && typeof val === 'object') {
         const obj = val as Record<string, unknown>;
+        const trialEndsAt = obj.trialEndsAt ? String(obj.trialEndsAt) : undefined;
+        let subscriptionStatus: EdgeTenantSubscriptionMeta['subscriptionStatus'] =
+          obj.subscriptionStatus === 'trial'
+            ? 'trial'
+            : obj.subscriptionStatus === 'trial_expired'
+            ? 'trial_expired'
+            : 'active';
+        if (subscriptionStatus === 'trial' && trialEndsAt) {
+          const tEnd = Date.parse(trialEndsAt);
+          if (Number.isFinite(tEnd) && Date.now() > tEnd) {
+            subscriptionStatus = 'trial_expired';
+          }
+        }
         out[sanitizeTenantId(key)] = {
           serviceId: String(obj.serviceId || ''),
           serviceName: String(obj.serviceName || ''),
           plan: String(obj.plan || 'pro'),
           billingCycle: obj.billingCycle === 'yearly' ? 'yearly' : 'monthly',
           price: Math.max(0, Math.round(Number(obj.price) || 0)),
+          durationCount: Number(obj.durationCount) > 0 ? Math.round(Number(obj.durationCount)) : undefined,
+          subscriptionStatus,
+          trialEndsAt,
+          paidAmount: Number(obj.paidAmount) >= 0 ? Math.round(Number(obj.paidAmount)) : undefined,
+          remainingAmount: Number(obj.remainingAmount) >= 0 ? Math.round(Number(obj.remainingAmount)) : undefined,
+          totalAmount: Number(obj.totalAmount) >= 0 ? Math.round(Number(obj.totalAmount)) : undefined,
+          activeOrderId: obj.activeOrderId ? String(obj.activeOrderId) : undefined,
           subscribedAt: String(obj.subscribedAt || new Date().toISOString()),
           expiresAt: String(obj.expiresAt || '2027-12-31T00:00:00.000Z'),
         };
@@ -2146,6 +2247,75 @@ interface EdgePlatformBillingConfig {
   qrisImageUrl?: string;
   qrisNote?: string;
   whatsappContact?: string;
+  dpPercentage: number;
+  trialDays: number;
+  providerName?: string;
+  providerTagline?: string;
+  providerSignatureDataUrl?: string;
+}
+
+type EdgeContractVerificationStatus = 'pending_verification' | 'verified' | 'rejected';
+
+interface EdgeSubscriptionContractSignature {
+  contractNumber?: string;
+  orderId?: string;
+  ownerName: string;
+  businessName: string;
+  businessField: string;
+  whatsappNumber?: string;
+  agreementDate?: string;
+  clientSignatureDataUrl?: string;
+  clientSignedAt?: string;
+  clientSignedByName?: string;
+  providerSignatureDataUrl?: string;
+  providerSignedAt?: string;
+  providerSignedByName?: string;
+  signatureHash?: string;
+  verificationStatus?: EdgeContractVerificationStatus;
+  verifiedAt?: string;
+  verifiedBy?: string;
+  verificationNotes?: string;
+  rejectedAt?: string;
+  rejectionReason?: string;
+}
+
+interface EdgeSuperAdminContractListItem {
+  key: string;
+  sourceType: 'order' | 'tenant';
+  tenantId: string;
+  tenantSlug: string;
+  tenantName: string;
+  primaryDomain?: string;
+  ownerEmail?: string;
+  orderId?: string;
+  invoiceCode?: string;
+  serviceName?: string;
+  billingCycle?: 'monthly' | 'yearly';
+  durationCount?: number;
+  amount?: number;
+  paidAmount?: number;
+  remainingAmount?: number;
+  orderStatus?: EdgeTenantSubscriptionOrder['status'];
+  createdAt?: string;
+  contractNumber: string;
+  verificationStatus: 'unsigned' | EdgeContractVerificationStatus;
+  contractData: EdgeSubscriptionContractSignature;
+}
+
+interface EdgeSubscriptionPaymentRecord {
+  id: string;
+  stage: 'dp' | 'pelunasan' | 'full';
+  amount: number;
+  paymentMethod: 'transfer_bank' | 'qris' | 'virtual_account';
+  paymentBankName?: string;
+  paymentSenderName?: string;
+  paymentReceiptUrl?: string;
+  paymentNotes?: string;
+  status: 'waiting_confirmation' | 'confirmed' | 'rejected';
+  submittedAt: string;
+  confirmedAt?: string;
+  confirmedBy?: string;
+  rejectionReason?: string;
 }
 
 interface EdgeTenantSubscriptionOrder {
@@ -2158,7 +2328,19 @@ interface EdgeTenantSubscriptionOrder {
   serviceCode: string;
   serviceName: string;
   billingCycle: 'monthly' | 'yearly';
+  unitPrice: number;
+  durationCount: number;
+  minDuration: number;
   amount: number;
+  paymentPlan: 'dp' | 'full';
+  dpPercentage: number;
+  dpAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  trialDays: number;
+  trialStartedAt?: string;
+  trialEndsAt?: string;
+  dpConfirmedAt?: string;
   paymentMethod: 'transfer_bank' | 'qris' | 'virtual_account';
   paymentBankName?: string;
   paymentSenderName?: string;
@@ -2166,13 +2348,15 @@ interface EdgeTenantSubscriptionOrder {
   paymentNotes?: string;
   submittedByEmail?: string;
   submittedByName?: string;
-  status: 'pending_payment' | 'waiting_confirmation' | 'confirmed' | 'rejected';
+  status: 'pending_payment' | 'waiting_confirmation' | 'trial_active' | 'confirmed' | 'rejected';
   createdAt: string;
   paidSubmittedAt?: string;
   confirmedAt?: string;
   confirmedBy?: string;
   rejectionReason?: string;
   activatedExpiresAt?: string;
+  paymentHistory: EdgeSubscriptionPaymentRecord[];
+  contractData?: EdgeSubscriptionContractSignature;
 }
 
 const DEFAULT_EDGE_PLATFORM_BILLING: EdgePlatformBillingConfig = {
@@ -2182,7 +2366,73 @@ const DEFAULT_EDGE_PLATFORM_BILLING: EdgePlatformBillingConfig = {
   qrisNote:
     'Scan QRIS resmi Aura Atelier Platform atau transfer ke rekening tujuan dan cantumkan Kode Invoice pada berita transfer.',
   whatsappContact: '6281234567890',
+  dpPercentage: 30,
+  trialDays: 3,
+  providerName: 'MEDIA CREATIVE DIGITAL',
+  providerTagline: 'DIGITAL SOLUTION & WEBSITE DEVELOPMENT',
 };
+
+function sanitizeEdgeSignatureUrl(raw: unknown): string | undefined {
+  const safe = sanitizeEdgeDisplayUrl(raw);
+  if (!safe) return undefined;
+  if (safe.length > 350000) return undefined;
+  return safe;
+}
+
+function sanitizeEdgeContractRecord(raw: unknown): EdgeSubscriptionContractSignature | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const ownerName = String(obj.ownerName || '').trim().slice(0, 120);
+  const businessName = String(obj.businessName || '').trim().slice(0, 120);
+  if (!ownerName && !businessName && !obj.clientSignatureDataUrl && !obj.providerSignatureDataUrl) {
+    return undefined;
+  }
+  const clientSignatureDataUrl = sanitizeEdgeSignatureUrl(obj.clientSignatureDataUrl);
+  const rawVerStatus = String(obj.verificationStatus || '');
+  const verificationStatus: EdgeContractVerificationStatus | undefined =
+    rawVerStatus === 'verified'
+      ? 'verified'
+      : rawVerStatus === 'rejected'
+      ? 'rejected'
+      : rawVerStatus === 'pending_verification'
+      ? 'pending_verification'
+      : clientSignatureDataUrl
+      ? 'pending_verification'
+      : undefined;
+
+  return {
+    contractNumber: obj.contractNumber ? String(obj.contractNumber).trim().slice(0, 80) : undefined,
+    orderId: obj.orderId ? String(obj.orderId).trim().slice(0, 80) : undefined,
+    ownerName,
+    businessName,
+    businessField: String(obj.businessField || 'Wedding Decoration & Make Up Artist')
+      .trim()
+      .slice(0, 160),
+    whatsappNumber: obj.whatsappNumber ? String(obj.whatsappNumber).trim().slice(0, 32) : undefined,
+    agreementDate: obj.agreementDate ? String(obj.agreementDate).trim().slice(0, 40) : undefined,
+    clientSignatureDataUrl,
+    clientSignedAt: obj.clientSignedAt ? String(obj.clientSignedAt) : undefined,
+    clientSignedByName: obj.clientSignedByName
+      ? String(obj.clientSignedByName).trim().slice(0, 120)
+      : undefined,
+    providerSignatureDataUrl: sanitizeEdgeSignatureUrl(obj.providerSignatureDataUrl),
+    providerSignedAt: obj.providerSignedAt ? String(obj.providerSignedAt) : undefined,
+    providerSignedByName: obj.providerSignedByName
+      ? String(obj.providerSignedByName).trim().slice(0, 120)
+      : undefined,
+    signatureHash: obj.signatureHash ? String(obj.signatureHash).trim().slice(0, 40) : undefined,
+    verificationStatus,
+    verifiedAt: obj.verifiedAt ? String(obj.verifiedAt) : undefined,
+    verifiedBy: obj.verifiedBy ? String(obj.verifiedBy).trim().slice(0, 120) : undefined,
+    verificationNotes: obj.verificationNotes
+      ? String(obj.verificationNotes).trim().slice(0, 500)
+      : undefined,
+    rejectedAt: obj.rejectedAt ? String(obj.rejectedAt) : undefined,
+    rejectionReason: obj.rejectionReason
+      ? String(obj.rejectionReason).trim().slice(0, 500)
+      : undefined,
+  };
+}
 
 async function readEdgePlatformBillingConfig(env: PagesEnv): Promise<EdgePlatformBillingConfig> {
   const saved = (await readRawIntegrationState(env, 'default')) as unknown as Record<string, unknown>;
@@ -2203,9 +2453,196 @@ async function readEdgePlatformBillingConfig(env: PagesEnv): Promise<EdgePlatfor
       whatsappContact: obj.whatsappContact
         ? normalizeServerPhone(String(obj.whatsappContact))
         : DEFAULT_EDGE_PLATFORM_BILLING.whatsappContact,
+      dpPercentage: clampEdgeInt(obj.dpPercentage, DEFAULT_EDGE_PLATFORM_BILLING.dpPercentage, 1, 100),
+      trialDays: clampEdgeInt(obj.trialDays, DEFAULT_EDGE_PLATFORM_BILLING.trialDays, 1, 30),
+      providerName: obj.providerName
+        ? String(obj.providerName).trim().slice(0, 120)
+        : DEFAULT_EDGE_PLATFORM_BILLING.providerName,
+      providerTagline: obj.providerTagline
+        ? String(obj.providerTagline).trim().slice(0, 160)
+        : DEFAULT_EDGE_PLATFORM_BILLING.providerTagline,
+      providerSignatureDataUrl: sanitizeEdgeSignatureUrl(obj.providerSignatureDataUrl),
     };
   }
   return { ...DEFAULT_EDGE_PLATFORM_BILLING };
+}
+
+async function readAllEdgeTenantContracts(
+  env: PagesEnv
+): Promise<Record<string, EdgeSubscriptionContractSignature>> {
+  const result: Record<string, EdgeSubscriptionContractSignature> = {};
+  const saved = (await readRawIntegrationState(env, 'default')) as unknown as Record<string, unknown>;
+  if (saved.tenantContracts && typeof saved.tenantContracts === 'object') {
+    const mapObj = saved.tenantContracts as Record<string, unknown>;
+    for (const [k, v] of Object.entries(mapObj)) {
+      const parsed = sanitizeEdgeContractRecord(v);
+      if (parsed) {
+        result[sanitizeTenantId(k)] = parsed;
+      }
+    }
+  }
+  return result;
+}
+
+async function readEdgeTenantSubscriptionContract(
+  env: PagesEnv,
+  tenantId: string
+): Promise<EdgeSubscriptionContractSignature | null> {
+  const tid = sanitizeTenantId(tenantId);
+  const allContracts = await readAllEdgeTenantContracts(env);
+  return allContracts[tid] || null;
+}
+
+async function persistEdgeTenantContractEntry(
+  env: PagesEnv,
+  tenantId: string,
+  contract: EdgeSubscriptionContractSignature
+): Promise<void> {
+  const sb = getSupabaseServerCreds(env);
+  if (!sb) {
+    throw new Error('Database Supabase belum terhubung di server.');
+  }
+  const tid = sanitizeTenantId(tenantId);
+  const nowIso = new Date().toISOString();
+  const existingRows = await sbSelect(
+    sb.url,
+    sb.serviceKey,
+    'mua_atelier_config',
+    'id=eq.default&select=*'
+  ).catch(() => []);
+  const row = existingRows[0] || {};
+  const existingIntegrationCfg =
+    row.integration_config && typeof row.integration_config === 'object'
+      ? (row.integration_config as Record<string, unknown>)
+      : {};
+  const currentContracts =
+    existingIntegrationCfg.tenantContracts &&
+    typeof existingIntegrationCfg.tenantContracts === 'object'
+      ? (existingIntegrationCfg.tenantContracts as Record<string, unknown>)
+      : {};
+  await sbUpsert(sb.url, sb.serviceKey, 'mua_atelier_config', [
+    {
+      id: 'default',
+      tenant_id: 'default',
+      profile:
+        row.profile && typeof row.profile === 'object'
+          ? row.profile
+          : { atelierName: 'Aura Atelier Makeup' },
+      homepage_config:
+        row.homepage_config && typeof row.homepage_config === 'object' ? row.homepage_config : {},
+      integration_config: {
+        ...existingIntegrationCfg,
+        tenantContracts: {
+          ...currentContracts,
+          [tid]: contract,
+        },
+      },
+      updated_at: nowIso,
+    },
+  ]);
+}
+
+async function listEdgeContractsForSuperAdmin(env: PagesEnv): Promise<{
+  contracts: EdgeSuperAdminContractListItem[];
+  platformBilling: EdgePlatformBillingConfig;
+}> {
+  const [tenants, orders, tenantContractsMap, platformBilling] = await Promise.all([
+    listTenantsFromEdgeDb(env),
+    readEdgeSubscriptionOrders(env),
+    readAllEdgeTenantContracts(env),
+    readEdgePlatformBillingConfig(env),
+  ]);
+  const tenantMap = new Map(tenants.map((t) => [t.id, t]));
+  const items: EdgeSuperAdminContractListItem[] = [];
+  const representedOrderIds = new Set<string>();
+  const representedSignatures = new Set<string>();
+
+  for (const o of orders) {
+    representedOrderIds.add(o.id);
+    const t = tenantMap.get(o.tenantId);
+    const c = o.contractData;
+    if (c?.signatureHash) representedSignatures.add(`${o.tenantId}:${c.signatureHash}`);
+    if (c?.contractNumber) representedSignatures.add(`${o.tenantId}:${c.contractNumber}`);
+
+    const contractData: EdgeSubscriptionContractSignature = c || {
+      contractNumber: `MCD/PNW/${o.invoiceCode}`,
+      orderId: o.id,
+      ownerName: o.submittedByName || t?.name || o.tenantName,
+      businessName: t?.name || o.tenantName,
+      businessField: 'Wedding Decoration & Make Up Artist',
+      agreementDate: o.createdAt.split('T')[0],
+    };
+    const verificationStatus: EdgeSuperAdminContractListItem['verificationStatus'] =
+      contractData.clientSignatureDataUrl
+        ? contractData.verificationStatus || 'pending_verification'
+        : 'unsigned';
+
+    items.push({
+      key: `order:${o.id}`,
+      sourceType: 'order',
+      tenantId: o.tenantId,
+      tenantSlug: t?.slug || o.tenantSlug || o.tenantId,
+      tenantName: t?.name || o.tenantName,
+      primaryDomain: t?.primaryDomain,
+      ownerEmail: t?.ownerEmail,
+      orderId: o.id,
+      invoiceCode: o.invoiceCode,
+      serviceName: o.serviceName,
+      billingCycle: o.billingCycle,
+      durationCount: o.durationCount,
+      amount: o.amount,
+      paidAmount: o.paidAmount,
+      remainingAmount: o.remainingAmount,
+      orderStatus: o.status,
+      createdAt: contractData.clientSignedAt || o.createdAt,
+      contractNumber: contractData.contractNumber || `MCD/PNW/${o.invoiceCode}`,
+      verificationStatus,
+      contractData,
+    });
+  }
+
+  for (const [tid, standalone] of Object.entries(tenantContractsMap)) {
+    const isRepresented =
+      (standalone.orderId && representedOrderIds.has(standalone.orderId)) ||
+      (standalone.signatureHash && representedSignatures.has(`${tid}:${standalone.signatureHash}`)) ||
+      (standalone.contractNumber && representedSignatures.has(`${tid}:${standalone.contractNumber}`));
+    if (isRepresented) continue;
+
+    const t = tenantMap.get(tid);
+    const verificationStatus: EdgeSuperAdminContractListItem['verificationStatus'] =
+      standalone.clientSignatureDataUrl
+        ? standalone.verificationStatus || 'pending_verification'
+        : 'unsigned';
+
+    items.push({
+      key: `tenant:${tid}`,
+      sourceType: 'tenant',
+      tenantId: tid,
+      tenantSlug: t?.slug || tid,
+      tenantName: t?.name || standalone.businessName || tid,
+      primaryDomain: t?.primaryDomain,
+      ownerEmail: t?.ownerEmail,
+      createdAt: standalone.clientSignedAt || t?.createdAt || new Date().toISOString(),
+      contractNumber: standalone.contractNumber || `MCD/PNW/${tid.toUpperCase()}/2026`,
+      verificationStatus,
+      contractData: standalone,
+    });
+  }
+
+  const priorityRank: Record<EdgeSuperAdminContractListItem['verificationStatus'], number> = {
+    pending_verification: 0,
+    rejected: 1,
+    unsigned: 2,
+    verified: 3,
+  };
+
+  items.sort((a, b) => {
+    const rankDiff = priorityRank[a.verificationStatus] - priorityRank[b.verificationStatus];
+    if (rankDiff !== 0) return rankDiff;
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+
+  return { contracts: items, platformBilling };
 }
 
 async function writeEdgePlatformBillingConfig(
@@ -2242,6 +2679,28 @@ async function writeEdgePlatformBillingConfig(
       input.whatsappContact !== undefined
         ? normalizeServerPhone(String(input.whatsappContact))
         : current.whatsappContact,
+    dpPercentage:
+      input.dpPercentage !== undefined
+        ? clampEdgeInt(input.dpPercentage, current.dpPercentage, 1, 100)
+        : current.dpPercentage,
+    trialDays:
+      input.trialDays !== undefined
+        ? clampEdgeInt(input.trialDays, current.trialDays, 1, 30)
+        : current.trialDays,
+    providerName:
+      input.providerName !== undefined
+        ? String(input.providerName).trim().slice(0, 120) || DEFAULT_EDGE_PLATFORM_BILLING.providerName
+        : current.providerName || DEFAULT_EDGE_PLATFORM_BILLING.providerName,
+    providerTagline:
+      input.providerTagline !== undefined
+        ? String(input.providerTagline).trim().slice(0, 160) || DEFAULT_EDGE_PLATFORM_BILLING.providerTagline
+        : current.providerTagline || DEFAULT_EDGE_PLATFORM_BILLING.providerTagline,
+    providerSignatureDataUrl:
+      input.providerSignatureDataUrl !== undefined
+        ? String(input.providerSignatureDataUrl).trim()
+          ? sanitizeEdgeSignatureUrl(input.providerSignatureDataUrl)
+          : undefined
+        : current.providerSignatureDataUrl,
   };
 
   const existingRows = await sbSelect(
@@ -2275,49 +2734,151 @@ async function writeEdgePlatformBillingConfig(
   return next;
 }
 
+function sanitizeEdgePaymentHistory(raw: unknown): EdgeSubscriptionPaymentRecord[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+    .map((p) => ({
+      id: String(p.id || `subpay-${crypto.randomUUID()}`),
+      stage: (
+        p.stage === 'dp' || p.stage === 'pelunasan' ? p.stage : 'full'
+      ) as EdgeSubscriptionPaymentRecord['stage'],
+      amount: Math.max(0, Math.round(Number(p.amount) || 0)),
+      paymentMethod: (
+        p.paymentMethod === 'qris'
+          ? 'qris'
+          : p.paymentMethod === 'virtual_account'
+          ? 'virtual_account'
+          : 'transfer_bank'
+      ) as EdgeSubscriptionPaymentRecord['paymentMethod'],
+      paymentBankName: p.paymentBankName ? String(p.paymentBankName) : undefined,
+      paymentSenderName: p.paymentSenderName ? String(p.paymentSenderName) : undefined,
+      paymentReceiptUrl: p.paymentReceiptUrl ? String(p.paymentReceiptUrl) : undefined,
+      paymentNotes: p.paymentNotes ? String(p.paymentNotes) : undefined,
+      status: (
+        p.status === 'confirmed' || p.status === 'rejected' ? p.status : 'waiting_confirmation'
+      ) as EdgeSubscriptionPaymentRecord['status'],
+      submittedAt: String(p.submittedAt || new Date().toISOString()),
+      confirmedAt: p.confirmedAt ? String(p.confirmedAt) : undefined,
+      confirmedBy: p.confirmedBy ? String(p.confirmedBy) : undefined,
+      rejectionReason: p.rejectionReason ? String(p.rejectionReason) : undefined,
+    }));
+}
+
 async function readEdgeSubscriptionOrders(env: PagesEnv): Promise<EdgeTenantSubscriptionOrder[]> {
   const saved = (await readRawIntegrationState(env, 'default')) as unknown as Record<string, unknown>;
   if (!Array.isArray(saved.subscriptionOrders)) return [];
   return saved.subscriptionOrders
     .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
-    .map((o) => ({
-      id: String(o.id || ''),
-      invoiceCode: String(o.invoiceCode || ''),
-      tenantId: sanitizeTenantId(o.tenantId),
-      tenantName: String(o.tenantName || 'Studio MUA'),
-      tenantSlug: sanitizeTenantId(o.tenantSlug || o.tenantId),
-      serviceId: String(o.serviceId || ''),
-      serviceCode: String(o.serviceCode || 'pro'),
-      serviceName: String(o.serviceName || 'Paket Langganan'),
-      billingCycle: (o.billingCycle === 'yearly' ? 'yearly' : 'monthly') as 'monthly' | 'yearly',
-      amount: Math.max(0, Math.round(Number(o.amount) || 0)),
-      paymentMethod: (
-        o.paymentMethod === 'qris'
-          ? 'qris'
-          : o.paymentMethod === 'virtual_account'
-          ? 'virtual_account'
-          : 'transfer_bank'
-      ) as 'transfer_bank' | 'qris' | 'virtual_account',
-      paymentBankName: o.paymentBankName ? String(o.paymentBankName) : undefined,
-      paymentSenderName: o.paymentSenderName ? String(o.paymentSenderName) : undefined,
-      paymentReceiptUrl: o.paymentReceiptUrl ? String(o.paymentReceiptUrl) : undefined,
-      paymentNotes: o.paymentNotes ? String(o.paymentNotes) : undefined,
-      submittedByEmail: o.submittedByEmail ? String(o.submittedByEmail) : undefined,
-      submittedByName: o.submittedByName ? String(o.submittedByName) : undefined,
-      status: (
+    .map((o) => {
+      const billingCycle = (o.billingCycle === 'yearly' ? 'yearly' : 'monthly') as
+        | 'monthly'
+        | 'yearly';
+      const amount = Math.max(0, Math.round(Number(o.amount) || 0));
+      const durationCount = Math.max(1, Math.round(Number(o.durationCount) || 1));
+      const minDuration = Math.max(1, Math.round(Number(o.minDuration) || 1));
+      const unitPrice = Math.max(0, Math.round(Number(o.unitPrice) || Math.round(amount / durationCount)));
+      const dpPercentage = clampEdgeInt(o.dpPercentage, 30, 1, 100);
+      const dpAmount =
+        Number(o.dpAmount) >= 0
+          ? Math.round(Number(o.dpAmount))
+          : Math.round((amount * dpPercentage) / 100);
+      const status = (
         o.status === 'waiting_confirmation' ||
+        o.status === 'trial_active' ||
         o.status === 'confirmed' ||
         o.status === 'rejected'
           ? o.status
           : 'pending_payment'
-      ) as EdgeTenantSubscriptionOrder['status'],
-      createdAt: String(o.createdAt || new Date().toISOString()),
-      paidSubmittedAt: o.paidSubmittedAt ? String(o.paidSubmittedAt) : undefined,
-      confirmedAt: o.confirmedAt ? String(o.confirmedAt) : undefined,
-      confirmedBy: o.confirmedBy ? String(o.confirmedBy) : undefined,
-      rejectionReason: o.rejectionReason ? String(o.rejectionReason) : undefined,
-      activatedExpiresAt: o.activatedExpiresAt ? String(o.activatedExpiresAt) : undefined,
-    }))
+      ) as EdgeTenantSubscriptionOrder['status'];
+      const paidAmount =
+        Number(o.paidAmount) >= 0
+          ? Math.round(Number(o.paidAmount))
+          : status === 'confirmed'
+          ? amount
+          : 0;
+      const remainingAmount =
+        Number(o.remainingAmount) >= 0
+          ? Math.round(Number(o.remainingAmount))
+          : Math.max(0, amount - paidAmount);
+      let history = sanitizeEdgePaymentHistory(o.paymentHistory);
+      if (history.length === 0 && (o.paidSubmittedAt || o.paymentSenderName || o.paymentReceiptUrl)) {
+        history = [
+          {
+            id: `subpay-legacy-${String(o.id || '1')}`,
+            stage: o.paymentPlan === 'dp' && remainingAmount > 0 ? 'dp' : 'full',
+            amount: paidAmount > 0 ? paidAmount : amount,
+            paymentMethod: (
+              o.paymentMethod === 'qris'
+                ? 'qris'
+                : o.paymentMethod === 'virtual_account'
+                ? 'virtual_account'
+                : 'transfer_bank'
+            ) as 'transfer_bank' | 'qris' | 'virtual_account',
+            paymentBankName: o.paymentBankName ? String(o.paymentBankName) : undefined,
+            paymentSenderName: o.paymentSenderName ? String(o.paymentSenderName) : undefined,
+            paymentReceiptUrl: o.paymentReceiptUrl ? String(o.paymentReceiptUrl) : undefined,
+            paymentNotes: o.paymentNotes ? String(o.paymentNotes) : undefined,
+            status:
+              status === 'confirmed'
+                ? 'confirmed'
+                : status === 'rejected'
+                ? 'rejected'
+                : 'waiting_confirmation',
+            submittedAt: String(o.paidSubmittedAt || o.createdAt || new Date().toISOString()),
+            confirmedAt: o.confirmedAt ? String(o.confirmedAt) : undefined,
+            confirmedBy: o.confirmedBy ? String(o.confirmedBy) : undefined,
+            rejectionReason: o.rejectionReason ? String(o.rejectionReason) : undefined,
+          },
+        ];
+      }
+      return {
+        id: String(o.id || ''),
+        invoiceCode: String(o.invoiceCode || ''),
+        tenantId: sanitizeTenantId(o.tenantId),
+        tenantName: String(o.tenantName || 'Studio MUA'),
+        tenantSlug: sanitizeTenantId(o.tenantSlug || o.tenantId),
+        serviceId: String(o.serviceId || ''),
+        serviceCode: String(o.serviceCode || 'pro'),
+        serviceName: String(o.serviceName || 'Paket Langganan'),
+        billingCycle,
+        unitPrice,
+        durationCount,
+        minDuration,
+        amount,
+        paymentPlan: (o.paymentPlan === 'dp' ? 'dp' : 'full') as 'dp' | 'full',
+        dpPercentage,
+        dpAmount,
+        paidAmount,
+        remainingAmount,
+        trialDays: clampEdgeInt(o.trialDays, 3, 1, 30),
+        trialStartedAt: o.trialStartedAt ? String(o.trialStartedAt) : undefined,
+        trialEndsAt: o.trialEndsAt ? String(o.trialEndsAt) : undefined,
+        dpConfirmedAt: o.dpConfirmedAt ? String(o.dpConfirmedAt) : undefined,
+        paymentMethod: (
+          o.paymentMethod === 'qris'
+            ? 'qris'
+            : o.paymentMethod === 'virtual_account'
+            ? 'virtual_account'
+            : 'transfer_bank'
+        ) as 'transfer_bank' | 'qris' | 'virtual_account',
+        paymentBankName: o.paymentBankName ? String(o.paymentBankName) : undefined,
+        paymentSenderName: o.paymentSenderName ? String(o.paymentSenderName) : undefined,
+        paymentReceiptUrl: o.paymentReceiptUrl ? String(o.paymentReceiptUrl) : undefined,
+        paymentNotes: o.paymentNotes ? String(o.paymentNotes) : undefined,
+        submittedByEmail: o.submittedByEmail ? String(o.submittedByEmail) : undefined,
+        submittedByName: o.submittedByName ? String(o.submittedByName) : undefined,
+        status,
+        createdAt: String(o.createdAt || new Date().toISOString()),
+        paidSubmittedAt: o.paidSubmittedAt ? String(o.paidSubmittedAt) : undefined,
+        confirmedAt: o.confirmedAt ? String(o.confirmedAt) : undefined,
+        confirmedBy: o.confirmedBy ? String(o.confirmedBy) : undefined,
+        rejectionReason: o.rejectionReason ? String(o.rejectionReason) : undefined,
+        activatedExpiresAt: o.activatedExpiresAt ? String(o.activatedExpiresAt) : undefined,
+        paymentHistory: history,
+        contractData: sanitizeEdgeContractRecord(o.contractData),
+      };
+    })
     .filter((o) => Boolean(o.id && o.invoiceCode));
 }
 
@@ -2378,7 +2939,19 @@ function generateEdgeSubInvoiceCode(existing: EdgeTenantSubscriptionOrder[]): st
 async function subscribeEdgeTenantToService(
   env: PagesEnv,
   tenantId: string,
-  serviceId: string
+  serviceId: string,
+  options?: {
+    durationCount?: number;
+    billingCycle?: 'monthly' | 'yearly';
+    unitPrice?: number;
+    serviceName?: string;
+    mode?: 'active' | 'trial';
+    trialDays?: number;
+    paidAmount?: number;
+    remainingAmount?: number;
+    totalAmount?: number;
+    activeOrderId?: string;
+  }
 ): Promise<{
   tenant: TenantServerRecord;
   subscription: EdgeTenantSubscriptionMeta;
@@ -2394,20 +2967,75 @@ async function subscribeEdgeTenantToService(
     throw new Error('Layanan langganan tidak ditemukan atau sedang nonaktif.');
   }
 
+  const effectiveCycle: 'monthly' | 'yearly' =
+    options?.billingCycle === 'yearly' &&
+    ((chosen.yearlyPrice && chosen.yearlyPrice > 0) || chosen.billingCycle === 'yearly')
+      ? 'yearly'
+      : options?.billingCycle === 'monthly' &&
+        ((chosen.monthlyPrice && chosen.monthlyPrice > 0) || chosen.billingCycle === 'monthly')
+      ? 'monthly'
+      : chosen.billingCycle;
+
+  const effectiveUnitPrice =
+    typeof options?.unitPrice === 'number' && options.unitPrice >= 0
+      ? Math.round(options.unitPrice)
+      : effectiveCycle === 'yearly' && chosen.yearlyPrice && chosen.yearlyPrice > 0
+      ? chosen.yearlyPrice
+      : effectiveCycle === 'monthly' && chosen.monthlyPrice && chosen.monthlyPrice > 0
+      ? chosen.monthlyPrice
+      : chosen.defaultPrice;
+
+  const defaultMinForCycle =
+    effectiveCycle === 'yearly'
+      ? chosen.yearlyMinDuration || (chosen.billingCycle === 'yearly' ? chosen.minDuration : 1)
+      : chosen.billingCycle === 'monthly'
+      ? chosen.minDuration
+      : 6;
+
   const now = new Date();
   const expires = new Date(now);
-  if (chosen.billingCycle === 'yearly') {
-    expires.setFullYear(expires.getFullYear() + 1);
+  const mode = options?.mode === 'trial' ? 'trial' : 'active';
+  const durationCount = Math.max(
+    1,
+    Math.round(Number(options?.durationCount) || defaultMinForCycle || 1)
+  );
+  if (mode === 'trial') {
+    const trialDays = Math.max(1, Math.min(30, Math.round(Number(options?.trialDays) || 3)));
+    expires.setDate(expires.getDate() + trialDays);
+  } else if (effectiveCycle === 'yearly') {
+    expires.setFullYear(expires.getFullYear() + durationCount);
   } else {
-    expires.setMonth(expires.getMonth() + 1);
+    expires.setMonth(expires.getMonth() + durationCount);
   }
+
+  const totalAmount =
+    options?.totalAmount !== undefined
+      ? Math.max(0, Math.round(options.totalAmount))
+      : effectiveUnitPrice * durationCount;
+  const paidAmount =
+    options?.paidAmount !== undefined
+      ? Math.max(0, Math.round(options.paidAmount))
+      : mode === 'active'
+      ? totalAmount
+      : 0;
+  const remainingAmount =
+    options?.remainingAmount !== undefined
+      ? Math.max(0, Math.round(options.remainingAmount))
+      : Math.max(0, totalAmount - paidAmount);
 
   const meta: EdgeTenantSubscriptionMeta = {
     serviceId: chosen.id,
-    serviceName: chosen.name,
+    serviceName: options?.serviceName || chosen.name,
     plan: chosen.code || chosen.id,
-    billingCycle: chosen.billingCycle,
-    price: chosen.defaultPrice,
+    billingCycle: effectiveCycle,
+    price: effectiveUnitPrice,
+    durationCount,
+    subscriptionStatus: mode,
+    trialEndsAt: mode === 'trial' ? expires.toISOString() : undefined,
+    paidAmount,
+    remainingAmount,
+    totalAmount,
+    activeOrderId: options?.activeOrderId,
     subscribedAt: now.toISOString(),
     expiresAt: expires.toISOString(),
   };
@@ -3209,7 +3837,8 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           'Set-Cookie': buildSessionCookieHeader(
             token,
             isHttps,
-            Math.floor(TOKEN_TTL_MS / 1000)
+            Math.floor(TOKEN_TTL_MS / 1000),
+            isCrossSiteEdgeRequest(request)
           ),
         }
       );
@@ -3273,7 +3902,8 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           'Set-Cookie': buildSessionCookieHeader(
             token,
             isHttps,
-            Math.floor(TOKEN_TTL_MS / 1000)
+            Math.floor(TOKEN_TTL_MS / 1000),
+            isCrossSiteEdgeRequest(request)
           ),
         }
       );
@@ -3283,7 +3913,14 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       return jsonResponse(
         { ok: true },
         200,
-        { 'Set-Cookie': buildSessionCookieHeader('', isHttps, 0) }
+        {
+          'Set-Cookie': buildSessionCookieHeader(
+            '',
+            isHttps,
+            0,
+            isCrossSiteEdgeRequest(request)
+          ),
+        }
       );
     }
 
@@ -3395,9 +4032,13 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         return jsonResponse({ error: 'Anda tidak memiliki hak akses untuk tindakan ini.' }, 403);
       }
       const sb = getSupabaseServerCreds(env)!;
+      const scopeAll =
+        auth.user.role === 'Super Admin' && url.searchParams.get('scope') === 'all';
       const tid = auth.effectiveTenantId || 'default';
       const allUsers = await ensureInitialSuperAdmin(env, sb.url, sb.serviceKey);
-      const filtered = allUsers.filter((u) => sanitizeTenantId(u.tenant_id) === tid);
+      const filtered = scopeAll
+        ? allUsers
+        : allUsers.filter((u) => sanitizeTenantId(u.tenant_id) === tid);
       return jsonResponse({ users: filtered.map(sanitizeUser) });
     }
 
@@ -3408,7 +4049,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         return jsonResponse({ error: 'Anda tidak memiliki hak akses.' }, 403);
       }
       const sb = getSupabaseServerCreds(env)!;
-      const tid = auth.effectiveTenantId || sanitizeTenantId(auth.user.tenant_id);
+      let targetTid = auth.effectiveTenantId || sanitizeTenantId(auth.user.tenant_id);
       const body = await parseJsonBody(request);
       const name = String(body.name || '').trim();
       const username = normalizeUsername(String(body.username || ''));
@@ -3428,8 +4069,20 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (!isValidEmail(email)) return jsonResponse({ error: 'Format email tidak valid.' }, 400);
       if (password.length < 6) return jsonResponse({ error: 'Password minimal 6 karakter.' }, 400);
 
+      if (auth.user.role === 'Super Admin' && body.tenantId !== undefined && role !== 'Super Admin') {
+        const requestedTid = sanitizeTenantId(String(body.tenantId || ''));
+        const allTenants = await listTenantsFromEdgeDb(env);
+        const matchedTenant = allTenants.find((t) => t.id === requestedTid);
+        if (!matchedTenant) {
+          return jsonResponse({ error: 'Tenant tujuan tidak ditemukan atau tidak valid.' }, 400);
+        }
+        targetTid = matchedTenant.id;
+      } else if (role === 'Super Admin') {
+        targetTid = 'default';
+      }
+
       const allUsers = (await sbSelect(sb.url, sb.serviceKey, 'mua_users')) as unknown as StoredUser[];
-      const tenantUsers = allUsers.filter((u) => sanitizeTenantId(u.tenant_id) === tid);
+      const tenantUsers = allUsers.filter((u) => sanitizeTenantId(u.tenant_id) === targetTid);
       if (tenantUsers.some((u) => u.email.toLowerCase() === email)) {
         return jsonResponse({ error: 'Email tersebut sudah terdaftar di studio ini.' }, 409);
       }
@@ -3439,7 +4092,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
 
       const newUser: StoredUser = {
         id: `user-${crypto.randomUUID()}`,
-        tenant_id: role === 'Super Admin' ? 'default' : tid,
+        tenant_id: role === 'Super Admin' ? 'default' : targetTid,
         username,
         email,
         name,
@@ -3515,7 +4168,40 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           return jsonResponse({ error: 'Harus selalu ada minimal satu akun Super Admin.' }, 400);
         }
         updated.role = nextRole;
+        if (nextRole === 'Super Admin') {
+          updated.tenant_id = 'default';
+        }
       }
+
+      if (auth.user.role === 'Super Admin' && body.tenantId !== undefined && updated.role !== 'Super Admin') {
+        const requestedTid = sanitizeTenantId(String(body.tenantId || ''));
+        const allTenants = await listTenantsFromEdgeDb(env);
+        const matchedTenant = allTenants.find((t) => t.id === requestedTid);
+        if (!matchedTenant) {
+          return jsonResponse({ error: 'Tenant tujuan tidak ditemukan atau tidak valid.' }, 400);
+        }
+        const destUsers = allUsers.filter(
+          (u) => u.id !== target.id && sanitizeTenantId(u.tenant_id) === matchedTenant.id
+        );
+        const effectiveEmail =
+          body.email !== undefined ? String(body.email).trim().toLowerCase() : updated.email.toLowerCase();
+        const effectiveUsername =
+          body.username !== undefined
+            ? normalizeUsername(String(body.username))
+            : updated.username.toLowerCase();
+        if (destUsers.some((u) => u.email.toLowerCase() === effectiveEmail)) {
+          return jsonResponse({ error: 'Email akun sudah terdaftar di tenant tujuan.' }, 409);
+        }
+        if (destUsers.some((u) => u.username.toLowerCase() === effectiveUsername)) {
+          return jsonResponse({ error: 'Username akun sudah digunakan di tenant tujuan.' }, 409);
+        }
+        updated.tenant_id = matchedTenant.id;
+      }
+
+      const effectiveCheckTid = sanitizeTenantId(updated.tenant_id);
+      const effectiveTenantUsers = allUsers.filter(
+        (u) => sanitizeTenantId(u.tenant_id) === effectiveCheckTid
+      );
 
       if (body.name !== undefined) {
         const name = String(body.name).trim();
@@ -3527,7 +4213,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         if (!isValidUsername(username)) {
           return jsonResponse({ error: 'Format username tidak valid.' }, 400);
         }
-        if (tenantUsers.some((u) => u.id !== target.id && u.username.toLowerCase() === username)) {
+        if (effectiveTenantUsers.some((u) => u.id !== target.id && u.username.toLowerCase() === username)) {
           return jsonResponse({ error: 'Username sudah digunakan akun lain.' }, 409);
         }
         updated.username = username;
@@ -3535,7 +4221,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (body.email !== undefined) {
         const email = String(body.email).trim().toLowerCase();
         if (!isValidEmail(email)) return jsonResponse({ error: 'Format email tidak valid.' }, 400);
-        if (tenantUsers.some((u) => u.id !== target.id && u.email.toLowerCase() === email)) {
+        if (effectiveTenantUsers.some((u) => u.id !== target.id && u.email.toLowerCase() === email)) {
           return jsonResponse({ error: 'Email sudah digunakan akun lain.' }, 409);
         }
         updated.email = email;
@@ -3918,13 +4604,15 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         return jsonResponse({ error: 'Akses ditolak.' }, 403);
       }
       const { effectiveTenantId } = await resolveEffectiveTenantEdge(request, env, url, auth.user);
-      const [services, tenants, subMeta, allOrders, platformBilling] = await Promise.all([
-        readEdgePlatformServices(env),
-        listTenantsFromEdgeDb(env),
-        readAllEdgeTenantSubscriptions(env),
-        readEdgeSubscriptionOrders(env),
-        readEdgePlatformBillingConfig(env),
-      ]);
+      const [services, tenants, subMeta, allOrders, platformBilling, contractMeta] =
+        await Promise.all([
+          readEdgePlatformServices(env),
+          listTenantsFromEdgeDb(env),
+          readAllEdgeTenantSubscriptions(env),
+          readEdgeSubscriptionOrders(env),
+          readEdgePlatformBillingConfig(env),
+          readEdgeTenantSubscriptionContract(env, effectiveTenantId),
+        ]);
       const baseTenant =
         tenants.find((t) => t.id === effectiveTenantId) || {
           ...DEFAULT_TENANT_RECORD,
@@ -3942,6 +4630,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         subscriptionMeta: m || null,
         tenantOrders: allOrders.filter((o) => o.tenantId === effectiveTenantId),
         platformBilling,
+        contractMeta,
       });
     }
 
@@ -4028,20 +4717,80 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           ? 'virtual_account'
           : 'transfer_bank';
 
-      const [services, tenants, existingOrders] = await Promise.all([
+      const [services, tenants, existingOrders, billingCfg] = await Promise.all([
         readEdgePlatformServices(env),
         listTenantsFromEdgeDb(env),
         readEdgeSubscriptionOrders(env),
+        readEdgePlatformBillingConfig(env),
       ]);
       const chosen = services.find((s) => s.id === serviceId && s.isActive);
       if (!chosen) {
         return jsonResponse({ error: 'Layanan langganan tidak ditemukan atau sedang nonaktif.' }, 404);
       }
+      const supportsMonthly = Boolean(
+        (chosen.monthlyPrice && chosen.monthlyPrice > 0) || chosen.billingCycle === 'monthly'
+      );
+      const supportsYearly = Boolean(
+        (chosen.yearlyPrice && chosen.yearlyPrice > 0) || chosen.billingCycle === 'yearly'
+      );
+      const effectiveCycle: 'monthly' | 'yearly' =
+        body.billingCycle === 'yearly' && supportsYearly
+          ? 'yearly'
+          : body.billingCycle === 'monthly' && supportsMonthly
+          ? 'monthly'
+          : chosen.billingCycle;
+
+      const minDuration = Math.max(
+        1,
+        effectiveCycle === 'yearly'
+          ? Math.round(
+              Number(chosen.yearlyMinDuration) ||
+                (chosen.billingCycle === 'yearly' ? chosen.minDuration : 1) ||
+                1
+            )
+          : Math.round(
+              Number(chosen.billingCycle === 'monthly' ? chosen.minDuration : 6) || 6
+            )
+      );
+      const requestedDuration = Math.round(Number(body.durationCount) || minDuration);
+      if (requestedDuration < minDuration) {
+        return jsonResponse(
+          {
+            error: `Minimal pembelian paket "${chosen.name}" adalah ${minDuration} ${
+              effectiveCycle === 'yearly' ? 'tahun' : 'bulan'
+            }.`,
+          },
+          400
+        );
+      }
+      const durationCount = Math.min(60, requestedDuration);
+      const rawPrice =
+        effectiveCycle === 'yearly'
+          ? chosen.yearlyPrice && chosen.yearlyPrice > 0
+            ? chosen.yearlyPrice
+            : chosen.defaultPrice
+          : chosen.monthlyPrice && chosen.monthlyPrice > 0
+          ? chosen.monthlyPrice
+          : chosen.defaultPrice;
+      const unitPrice = Math.max(0, Math.round(rawPrice));
+      const totalAmount = unitPrice * durationCount;
+      const dpPercentage = clampEdgeInt(billingCfg.dpPercentage, 30, 1, 100);
+      const trialDays = clampEdgeInt(billingCfg.trialDays, 3, 1, 30);
+      const paymentPlan: 'dp' | 'full' = body.paymentPlan === 'dp' ? 'dp' : 'full';
+      const dpAmount = Math.round((totalAmount * dpPercentage) / 100);
+      const initialPayAmount = paymentPlan === 'dp' ? dpAmount : totalAmount;
+
       const tenant = tenants.find((t) => t.id === targetTenantId) || {
         ...DEFAULT_TENANT_RECORD,
         id: targetTenantId,
         slug: targetTenantId,
       };
+
+      const cycleTag = effectiveCycle === 'yearly' ? 'Tahunan' : 'Bulanan';
+      const displayServiceName =
+        supportsMonthly && supportsYearly && !/bulanan|tahunan/i.test(chosen.name)
+          ? `${chosen.name} (${cycleTag})`
+          : chosen.name;
 
       const senderName = typeof body.paymentSenderName === 'string' ? body.paymentSenderName.trim().slice(0, 120) : '';
       const receiptUrl =
@@ -4050,6 +4799,28 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           : '';
       const hasPaymentProof = Boolean(senderName || receiptUrl);
       const nowIso = new Date().toISOString();
+      const initialHistory: EdgeSubscriptionPaymentRecord[] = hasPaymentProof
+        ? [
+            {
+              id: `subpay-${crypto.randomUUID()}`,
+              stage: paymentPlan === 'dp' ? 'dp' : 'full',
+              amount: initialPayAmount,
+              paymentMethod,
+              paymentBankName:
+                typeof body.paymentBankName === 'string' && body.paymentBankName.trim()
+                  ? body.paymentBankName.trim().slice(0, 80)
+                  : undefined,
+              paymentSenderName: senderName || undefined,
+              paymentReceiptUrl: receiptUrl || undefined,
+              paymentNotes:
+                typeof body.paymentNotes === 'string' && body.paymentNotes.trim()
+                  ? body.paymentNotes.trim().slice(0, 500)
+                  : undefined,
+              status: 'waiting_confirmation',
+              submittedAt: nowIso,
+            },
+          ]
+        : [];
 
       const newOrder: EdgeTenantSubscriptionOrder = {
         id: `subord-${crypto.randomUUID()}`,
@@ -4059,9 +4830,18 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         tenantSlug: tenant.slug,
         serviceId: chosen.id,
         serviceCode: chosen.code || chosen.id,
-        serviceName: chosen.name,
-        billingCycle: chosen.billingCycle,
-        amount: chosen.defaultPrice,
+        serviceName: displayServiceName,
+        billingCycle: effectiveCycle,
+        unitPrice,
+        durationCount,
+        minDuration,
+        amount: totalAmount,
+        paymentPlan,
+        dpPercentage,
+        dpAmount,
+        paidAmount: 0,
+        remainingAmount: totalAmount,
+        trialDays,
         paymentMethod,
         paymentBankName:
           typeof body.paymentBankName === 'string' && body.paymentBankName.trim()
@@ -4078,6 +4858,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         status: hasPaymentProof ? 'waiting_confirmation' : 'pending_payment',
         createdAt: nowIso,
         paidSubmittedAt: hasPaymentProof ? nowIso : undefined,
+        paymentHistory: initialHistory,
       };
 
       await persistEdgeSubscriptionOrders(env, [newOrder, ...existingOrders]);
@@ -4109,8 +4890,14 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           403
         );
       }
-      if (target.status === 'confirmed') {
-        return jsonResponse({ error: 'Tagihan langganan ini sudah terkonfirmasi dan aktif.' }, 400);
+      if (target.status === 'confirmed' && target.remainingAmount <= 0) {
+        return jsonResponse({ error: 'Tagihan langganan ini sudah terkonfirmasi lunas dan aktif.' }, 400);
+      }
+      const hasExistingWaiting = (target.paymentHistory || []).some(
+        (p) => p.status === 'waiting_confirmation'
+      );
+      if (hasExistingWaiting && target.status === 'waiting_confirmation') {
+        return jsonResponse({ error: 'Pembayaran sebelumnya sedang menunggu konfirmasi Super Admin.' }, 400);
       }
 
       const body = await parseJsonBody(request);
@@ -4124,8 +4911,50 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           ? 'transfer_bank'
           : target.paymentMethod;
       const nowIso = new Date().toISOString();
+      const receiptUrl =
+        typeof body.paymentReceiptUrl === 'string'
+          ? sanitizeEdgeDisplayUrl(body.paymentReceiptUrl) || undefined
+          : undefined;
+      const isPelunasan = target.paidAmount > 0 && target.remainingAmount > 0;
+      const chosenPlan: 'dp' | 'full' = isPelunasan
+        ? 'full'
+        : body.paymentPlan === 'dp' || body.paymentPlan === 'full'
+        ? body.paymentPlan
+        : target.paymentPlan;
+      const stage: EdgeSubscriptionPaymentRecord['stage'] = isPelunasan
+        ? 'pelunasan'
+        : chosenPlan === 'dp'
+        ? 'dp'
+        : 'full';
+      const payAmount = isPelunasan
+        ? target.remainingAmount
+        : chosenPlan === 'dp'
+        ? target.dpAmount || Math.round((target.amount * (target.dpPercentage || 30)) / 100)
+        : target.amount;
+      const paymentEntry: EdgeSubscriptionPaymentRecord = {
+        id: `subpay-${crypto.randomUUID()}`,
+        stage,
+        amount: payAmount,
+        paymentMethod,
+        paymentBankName:
+          typeof body.paymentBankName === 'string'
+            ? body.paymentBankName.trim().slice(0, 80) || undefined
+            : undefined,
+        paymentSenderName:
+          typeof body.paymentSenderName === 'string'
+            ? body.paymentSenderName.trim().slice(0, 120) || undefined
+            : undefined,
+        paymentReceiptUrl: receiptUrl,
+        paymentNotes:
+          typeof body.paymentNotes === 'string'
+            ? body.paymentNotes.trim().slice(0, 500) || undefined
+            : undefined,
+        status: 'waiting_confirmation',
+        submittedAt: nowIso,
+      };
       const updated: EdgeTenantSubscriptionOrder = {
         ...target,
+        paymentPlan: isPelunasan ? target.paymentPlan : chosenPlan,
         paymentMethod,
         paymentBankName:
           typeof body.paymentBankName === 'string'
@@ -4135,10 +4964,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           typeof body.paymentSenderName === 'string'
             ? body.paymentSenderName.trim().slice(0, 120) || undefined
             : target.paymentSenderName,
-        paymentReceiptUrl:
-          typeof body.paymentReceiptUrl === 'string'
-            ? sanitizeEdgeDisplayUrl(body.paymentReceiptUrl) || undefined
-            : target.paymentReceiptUrl,
+        paymentReceiptUrl: receiptUrl || target.paymentReceiptUrl,
         paymentNotes:
           typeof body.paymentNotes === 'string'
             ? body.paymentNotes.trim().slice(0, 500) || undefined
@@ -4146,12 +4972,130 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         status: 'waiting_confirmation',
         paidSubmittedAt: nowIso,
         rejectionReason: undefined,
+        paymentHistory: [...(target.paymentHistory || []), paymentEntry],
       };
       await persistEdgeSubscriptionOrders(
         env,
         orders.map((o) => (o.id === target.id ? updated : o))
       );
       return jsonResponse({ ok: true, order: updated });
+    }
+
+    if (subPath === 'tenant/subscription-contract/sign' && method === 'POST') {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (!['Super Admin', 'Owner'].includes(auth.user.role)) {
+        return jsonResponse({ error: 'Hanya Owner atau Super Admin yang dapat menandatangani kontrak.' }, 403);
+      }
+      const sb = getSupabaseServerCreds(env);
+      if (!sb) return jsonResponse({ error: 'Database Supabase belum terhubung di server.' }, 503);
+
+      const body = await parseJsonBody(request);
+      const { effectiveTenantId } = await resolveEffectiveTenantEdge(request, env, url, auth.user);
+      const targetTenantId =
+        auth.user.role === 'Super Admin' && typeof body.tenantId === 'string' && body.tenantId.trim()
+          ? sanitizeTenantId(body.tenantId)
+          : effectiveTenantId;
+
+      const ownerName = String(body.ownerName || '').trim().slice(0, 120);
+      const businessName = String(body.businessName || '').trim().slice(0, 120);
+      const businessField =
+        String(body.businessField || '').trim().slice(0, 160) ||
+        'Wedding Decoration & Make Up Artist';
+      const whatsappNumber =
+        typeof body.whatsappNumber === 'string' && body.whatsappNumber.trim()
+          ? body.whatsappNumber.trim().slice(0, 32)
+          : undefined;
+      const cleanSignature = sanitizeEdgeSignatureUrl(body.clientSignatureDataUrl);
+      if (!ownerName) {
+        return jsonResponse({ error: 'Nama pemilik wajib diisi sebelum menandatangani kontrak.' }, 400);
+      }
+      if (!businessName) {
+        return jsonResponse({ error: 'Nama website / studio wajib diisi.' }, 400);
+      }
+      if (!cleanSignature) {
+        return jsonResponse({ error: 'Gambar tanda tangan digital tidak valid atau terlalu besar.' }, 400);
+      }
+
+      const nowIso = new Date().toISOString();
+      const [billingCfg, existingContract, orders] = await Promise.all([
+        readEdgePlatformBillingConfig(env),
+        readEdgeTenantSubscriptionContract(env, targetTenantId),
+        readEdgeSubscriptionOrders(env),
+      ]);
+      const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : '';
+      const targetOrder = orderId ? orders.find((o) => o.id === orderId) : undefined;
+      if (targetOrder && auth.user.role !== 'Super Admin' && targetOrder.tenantId !== targetTenantId) {
+        return jsonResponse({ error: 'Anda tidak memiliki akses ke kontrak tenant lain.' }, 403);
+      }
+
+      const contractNumber =
+        (typeof body.contractNumber === 'string' ? body.contractNumber.trim().slice(0, 80) : '') ||
+        targetOrder?.contractData?.contractNumber ||
+        (targetOrder ? `MCD/PNW/${targetOrder.invoiceCode}` : existingContract?.contractNumber) ||
+        `MCD/PNW/${targetTenantId.toUpperCase()}/2026`;
+
+      const existingTargetContract = targetOrder ? targetOrder.contractData : existingContract;
+      const existingVerStatus =
+        existingTargetContract?.verificationStatus ||
+        (existingTargetContract?.clientSignatureDataUrl ? 'pending_verification' : undefined);
+      if (existingTargetContract?.clientSignatureDataUrl && existingVerStatus !== 'rejected') {
+        return jsonResponse(
+          {
+            error:
+              existingVerStatus === 'verified'
+                ? 'Kontrak ini sudah ditandatangani, diverifikasi Super Admin, dan terkunci sebagai arsip.'
+                : 'Kontrak ini sudah ditandatangani dan terkunci di arsip sambil menunggu verifikasi Super Admin.',
+          },
+          400
+        );
+      }
+
+      const nextContract: EdgeSubscriptionContractSignature = {
+        contractNumber,
+        orderId: targetOrder?.id,
+        ownerName,
+        businessName,
+        businessField,
+        whatsappNumber,
+        agreementDate: nowIso.split('T')[0],
+        clientSignatureDataUrl: cleanSignature,
+        clientSignedAt: nowIso,
+        clientSignedByName: auth.user.name || ownerName,
+        providerSignatureDataUrl:
+          targetOrder?.contractData?.providerSignatureDataUrl ||
+          existingContract?.providerSignatureDataUrl ||
+          billingCfg.providerSignatureDataUrl,
+        providerSignedAt:
+          targetOrder?.contractData?.providerSignedAt ||
+          existingContract?.providerSignedAt ||
+          (billingCfg.providerSignatureDataUrl ? nowIso : undefined),
+        providerSignedByName:
+          targetOrder?.contractData?.providerSignedByName ||
+          existingContract?.providerSignedByName ||
+          billingCfg.providerName ||
+          'Media Creative Digital',
+        signatureHash: `SIG-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`,
+        verificationStatus: 'pending_verification',
+        verifiedAt: undefined,
+        verifiedBy: undefined,
+        verificationNotes: undefined,
+        rejectedAt: undefined,
+        rejectionReason: undefined,
+      };
+
+      let updatedOrder: EdgeTenantSubscriptionOrder | undefined;
+      if (targetOrder) {
+        updatedOrder = { ...targetOrder, contractData: nextContract };
+        await persistEdgeSubscriptionOrders(
+          env,
+          orders.map((o) => (o.id === targetOrder.id ? updatedOrder! : o))
+        );
+      }
+
+      await persistEdgeTenantContractEntry(env, targetTenantId, nextContract);
+
+      return jsonResponse({ ok: true, contract: nextContract, order: updatedOrder || null });
     }
 
     if (subPath === 'super-admin/subscription-orders' && method === 'GET') {
@@ -4182,6 +5126,14 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           qrisImageUrl: typeof body.qrisImageUrl === 'string' ? body.qrisImageUrl : undefined,
           qrisNote: typeof body.qrisNote === 'string' ? body.qrisNote : undefined,
           whatsappContact: typeof body.whatsappContact === 'string' ? body.whatsappContact : undefined,
+          dpPercentage: body.dpPercentage !== undefined ? Number(body.dpPercentage) : undefined,
+          trialDays: body.trialDays !== undefined ? Number(body.trialDays) : undefined,
+          providerName: typeof body.providerName === 'string' ? body.providerName : undefined,
+          providerTagline: typeof body.providerTagline === 'string' ? body.providerTagline : undefined,
+          providerSignatureDataUrl:
+            typeof body.providerSignatureDataUrl === 'string'
+              ? body.providerSignatureDataUrl
+              : undefined,
         });
         return jsonResponse({ ok: true, platformBilling });
       } catch (err: unknown) {
@@ -4190,6 +5142,294 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           502
         );
       }
+    }
+
+    if (
+      subPath.startsWith('super-admin/subscription-orders/') &&
+      subPath.endsWith('/sign-contract') &&
+      method === 'POST'
+    ) {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (auth.user.role !== 'Super Admin') {
+        return jsonResponse(
+          { error: 'Hanya Super Admin yang dapat menandatangani kontrak penyedia layanan.' },
+          403
+        );
+      }
+      const orderId = decodeURIComponent(
+        subPath.slice('super-admin/subscription-orders/'.length, -'/sign-contract'.length)
+      ).trim();
+      const body = await parseJsonBody(request);
+      const cleanSig = sanitizeEdgeSignatureUrl(body.providerSignatureDataUrl);
+      if (!cleanSig) {
+        return jsonResponse({ error: 'Gambar tanda tangan digital penyedia layanan tidak valid.' }, 400);
+      }
+      const [orders, billingCfg] = await Promise.all([
+        readEdgeSubscriptionOrders(env),
+        readEdgePlatformBillingConfig(env),
+      ]);
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) return jsonResponse({ error: 'Order langganan tidak ditemukan.' }, 404);
+      const nowIso = new Date().toISOString();
+      const baseContract: EdgeSubscriptionContractSignature = target.contractData || {
+        contractNumber: `MCD/PNW/${target.invoiceCode}`,
+        orderId: target.id,
+        ownerName: target.submittedByName || target.tenantName,
+        businessName: target.tenantName,
+        businessField: 'Wedding Decoration & Make Up Artist',
+        agreementDate: nowIso.split('T')[0],
+      };
+      const updatedContract: EdgeSubscriptionContractSignature = {
+        ...baseContract,
+        orderId: target.id,
+        providerSignatureDataUrl: cleanSig,
+        providerSignedAt: nowIso,
+        providerSignedByName: auth.user.name || billingCfg.providerName || 'Media Creative Digital',
+        signatureHash:
+          baseContract.signatureHash ||
+          `SIG-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`,
+      };
+      const updatedOrder: EdgeTenantSubscriptionOrder = {
+        ...target,
+        contractData: updatedContract,
+      };
+      await persistEdgeSubscriptionOrders(
+        env,
+        orders.map((o) => (o.id === target.id ? updatedOrder : o))
+      );
+      const tenantSnap = await readEdgeTenantSubscriptionContract(env, target.tenantId);
+      if (
+        tenantSnap &&
+        (tenantSnap.orderId === target.id ||
+          tenantSnap.contractNumber === updatedContract.contractNumber)
+      ) {
+        await persistEdgeTenantContractEntry(env, target.tenantId, updatedContract);
+      }
+      return jsonResponse({ ok: true, order: updatedOrder });
+    }
+
+    if (subPath === 'super-admin/contracts' && method === 'GET') {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (auth.user.role !== 'Super Admin') {
+        return jsonResponse({ error: 'Hanya Super Admin yang dapat melihat List Kontrak.' }, 403);
+      }
+      try {
+        const result = await listEdgeContractsForSuperAdmin(env);
+        return jsonResponse(result);
+      } catch (err: unknown) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : 'Gagal memuat daftar kontrak tenant.' },
+          502
+        );
+      }
+    }
+
+    if (
+      subPath.startsWith('super-admin/contracts/') &&
+      subPath.endsWith('/verify') &&
+      method === 'POST'
+    ) {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (auth.user.role !== 'Super Admin') {
+        return jsonResponse({ error: 'Hanya Super Admin yang dapat memverifikasi kontrak.' }, 403);
+      }
+      const key = decodeURIComponent(
+        subPath.slice('super-admin/contracts/'.length, -'/verify'.length)
+      ).trim();
+      const body = await parseJsonBody(request);
+      const nowIso = new Date().toISOString();
+      const billingCfg = await readEdgePlatformBillingConfig(env);
+      const verifiedBy = String(auth.user.name || 'Super Admin').trim().slice(0, 120);
+      const verificationNotes =
+        typeof body.verificationNotes === 'string' && body.verificationNotes.trim()
+          ? body.verificationNotes.trim().slice(0, 500)
+          : undefined;
+      const customProviderSig =
+        typeof body.providerSignatureDataUrl === 'string'
+          ? sanitizeEdgeSignatureUrl(body.providerSignatureDataUrl)
+          : undefined;
+
+      if (key.startsWith('order:')) {
+        const orderId = key.slice('order:'.length);
+        const orders = await readEdgeSubscriptionOrders(env);
+        const target = orders.find((o) => o.id === orderId);
+        if (!target) return jsonResponse({ error: 'Kontrak order tidak ditemukan.' }, 404);
+        const base = target.contractData;
+        if (!base?.clientSignatureDataUrl) {
+          return jsonResponse({ error: 'Kontrak ini belum ditandatangani oleh Owner studio.' }, 400);
+        }
+        const providerSig =
+          customProviderSig || base.providerSignatureDataUrl || billingCfg.providerSignatureDataUrl;
+        const updatedContract: EdgeSubscriptionContractSignature = {
+          ...base,
+          orderId: target.id,
+          verificationStatus: 'verified',
+          verifiedAt: nowIso,
+          verifiedBy,
+          verificationNotes,
+          rejectedAt: undefined,
+          rejectionReason: undefined,
+          providerSignatureDataUrl: providerSig,
+          providerSignedAt: providerSig ? base.providerSignedAt || nowIso : base.providerSignedAt,
+          providerSignedByName:
+            base.providerSignedByName || billingCfg.providerName || 'Media Creative Digital',
+          signatureHash:
+            base.signatureHash ||
+            `SIG-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`,
+        };
+        const updatedOrder: EdgeTenantSubscriptionOrder = {
+          ...target,
+          contractData: updatedContract,
+        };
+        await persistEdgeSubscriptionOrders(
+          env,
+          orders.map((o) => (o.id === target.id ? updatedOrder : o))
+        );
+        const tenantSnap = await readEdgeTenantSubscriptionContract(env, target.tenantId);
+        if (
+          !tenantSnap ||
+          tenantSnap.orderId === target.id ||
+          tenantSnap.contractNumber === updatedContract.contractNumber
+        ) {
+          await persistEdgeTenantContractEntry(env, target.tenantId, updatedContract);
+        }
+        const { contracts } = await listEdgeContractsForSuperAdmin(env);
+        const refreshed = contracts.find((c) => c.key === key);
+        return jsonResponse({ ok: true, contract: refreshed });
+      }
+
+      if (key.startsWith('tenant:')) {
+        const tid = sanitizeTenantId(key.slice('tenant:'.length));
+        const base = await readEdgeTenantSubscriptionContract(env, tid);
+        if (!base || !base.clientSignatureDataUrl) {
+          return jsonResponse({ error: 'Kontrak tenant belum ditandatangani oleh Owner studio.' }, 400);
+        }
+        const providerSig =
+          customProviderSig || base.providerSignatureDataUrl || billingCfg.providerSignatureDataUrl;
+        const updatedContract: EdgeSubscriptionContractSignature = {
+          ...base,
+          verificationStatus: 'verified',
+          verifiedAt: nowIso,
+          verifiedBy,
+          verificationNotes,
+          rejectedAt: undefined,
+          rejectionReason: undefined,
+          providerSignatureDataUrl: providerSig,
+          providerSignedAt: providerSig ? base.providerSignedAt || nowIso : base.providerSignedAt,
+          providerSignedByName:
+            base.providerSignedByName || billingCfg.providerName || 'Media Creative Digital',
+          signatureHash:
+            base.signatureHash ||
+            `SIG-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`,
+        };
+        await persistEdgeTenantContractEntry(env, tid, updatedContract);
+        if (updatedContract.orderId) {
+          const orders = await readEdgeSubscriptionOrders(env);
+          const linked = orders.find((o) => o.id === updatedContract.orderId);
+          if (linked) {
+            await persistEdgeSubscriptionOrders(
+              env,
+              orders.map((o) => (o.id === linked.id ? { ...o, contractData: updatedContract } : o))
+            );
+          }
+        }
+        const { contracts } = await listEdgeContractsForSuperAdmin(env);
+        const refreshed = contracts.find((c) => c.key === key);
+        return jsonResponse({ ok: true, contract: refreshed });
+      }
+
+      return jsonResponse({ error: 'Format kunci kontrak tidak valid.' }, 400);
+    }
+
+    if (
+      subPath.startsWith('super-admin/contracts/') &&
+      subPath.endsWith('/reject') &&
+      method === 'POST'
+    ) {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (auth.user.role !== 'Super Admin') {
+        return jsonResponse({ error: 'Hanya Super Admin yang dapat menolak kontrak.' }, 403);
+      }
+      const key = decodeURIComponent(
+        subPath.slice('super-admin/contracts/'.length, -'/reject'.length)
+      ).trim();
+      const body = await parseJsonBody(request);
+      const nowIso = new Date().toISOString();
+      const rejectionReason =
+        (typeof body.reason === 'string' && body.reason.trim().slice(0, 500)) ||
+        'Tanda tangan atau data identitas perlu diperbaiki oleh Owner studio.';
+
+      if (key.startsWith('order:')) {
+        const orderId = key.slice('order:'.length);
+        const orders = await readEdgeSubscriptionOrders(env);
+        const target = orders.find((o) => o.id === orderId);
+        if (!target || !target.contractData?.clientSignatureDataUrl) {
+          return jsonResponse({ error: 'Kontrak order yang dapat ditolak tidak ditemukan.' }, 404);
+        }
+        const updatedContract: EdgeSubscriptionContractSignature = {
+          ...target.contractData,
+          verificationStatus: 'rejected',
+          rejectedAt: nowIso,
+          rejectionReason,
+          verifiedAt: undefined,
+          verifiedBy: undefined,
+        };
+        const updatedOrder: EdgeTenantSubscriptionOrder = {
+          ...target,
+          contractData: updatedContract,
+        };
+        await persistEdgeSubscriptionOrders(
+          env,
+          orders.map((o) => (o.id === target.id ? updatedOrder : o))
+        );
+        const tenantSnap = await readEdgeTenantSubscriptionContract(env, target.tenantId);
+        if (
+          tenantSnap &&
+          (tenantSnap.orderId === target.id ||
+            tenantSnap.contractNumber === updatedContract.contractNumber)
+        ) {
+          await persistEdgeTenantContractEntry(env, target.tenantId, updatedContract);
+        }
+        const { contracts } = await listEdgeContractsForSuperAdmin(env);
+        const refreshed = contracts.find((c) => c.key === key);
+        return jsonResponse({ ok: true, contract: refreshed });
+      }
+
+      if (key.startsWith('tenant:')) {
+        const tid = sanitizeTenantId(key.slice('tenant:'.length));
+        const base = await readEdgeTenantSubscriptionContract(env, tid);
+        if (!base || !base.clientSignatureDataUrl) {
+          return jsonResponse({ error: 'Kontrak tenant yang dapat ditolak tidak ditemukan.' }, 404);
+        }
+        const updatedContract: EdgeSubscriptionContractSignature = {
+          ...base,
+          verificationStatus: 'rejected',
+          rejectedAt: nowIso,
+          rejectionReason,
+          verifiedAt: undefined,
+          verifiedBy: undefined,
+        };
+        await persistEdgeTenantContractEntry(env, tid, updatedContract);
+        if (updatedContract.orderId) {
+          const orders = await readEdgeSubscriptionOrders(env);
+          const linked = orders.find((o) => o.id === updatedContract.orderId);
+          if (linked) {
+            await persistEdgeSubscriptionOrders(
+              env,
+              orders.map((o) => (o.id === linked.id ? { ...o, contractData: updatedContract } : o))
+            );
+          }
+        }
+        const { contracts } = await listEdgeContractsForSuperAdmin(env);
+        const refreshed = contracts.find((c) => c.key === key);
+        return jsonResponse({ ok: true, contract: refreshed });
+      }
+
+      return jsonResponse({ error: 'Format kunci kontrak tidak valid.' }, 400);
     }
 
     if (
@@ -4205,21 +5445,91 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const orderId = decodeURIComponent(
         subPath.slice('super-admin/subscription-orders/'.length, -'/approve'.length)
       ).trim();
-      const orders = await readEdgeSubscriptionOrders(env);
+      const [orders, billingCfg] = await Promise.all([
+        readEdgeSubscriptionOrders(env),
+        readEdgePlatformBillingConfig(env),
+      ]);
       const target = orders.find((o) => o.id === orderId);
       if (!target) {
         return jsonResponse({ error: 'Order langganan tidak ditemukan.' }, 404);
       }
       try {
-        const result = await subscribeEdgeTenantToService(env, target.tenantId, target.serviceId);
         const nowIso = new Date().toISOString();
+        const confirmedBy = auth.user.name || 'Super Admin';
+        const history = [...(target.paymentHistory || [])];
+        const waitingIdx = history.findIndex((p) => p.status === 'waiting_confirmation');
+        const pendingPayment = waitingIdx >= 0 ? history[waitingIdx] : null;
+        const effectiveStage: EdgeSubscriptionPaymentRecord['stage'] = pendingPayment
+          ? pendingPayment.stage
+          : target.paidAmount > 0 && target.remainingAmount > 0
+          ? 'pelunasan'
+          : target.paymentPlan === 'dp'
+          ? 'dp'
+          : 'full';
+        const payAmount = pendingPayment
+          ? pendingPayment.amount
+          : effectiveStage === 'pelunasan'
+          ? target.remainingAmount
+          : effectiveStage === 'dp'
+          ? target.dpAmount || Math.round((target.amount * (target.dpPercentage || 30)) / 100)
+          : target.amount;
+
+        const newPaidAmount = Math.min(target.amount, (target.paidAmount || 0) + payAmount);
+        const newRemainingAmount = Math.max(0, target.amount - newPaidAmount);
+        const isNowFull = newRemainingAmount <= 0 || effectiveStage === 'full' || effectiveStage === 'pelunasan';
+        const effectiveTrialDays = clampEdgeInt(target.trialDays || billingCfg.trialDays, 3, 1, 30);
+
+        if (waitingIdx >= 0) {
+          history[waitingIdx] = {
+            ...history[waitingIdx],
+            status: 'confirmed',
+            confirmedAt: nowIso,
+            confirmedBy,
+            rejectionReason: undefined,
+          };
+        } else {
+          history.push({
+            id: `subpay-${crypto.randomUUID()}`,
+            stage: effectiveStage,
+            amount: payAmount,
+            paymentMethod: target.paymentMethod,
+            paymentBankName: target.paymentBankName,
+            paymentSenderName: target.paymentSenderName,
+            paymentReceiptUrl: target.paymentReceiptUrl,
+            paymentNotes: target.paymentNotes,
+            status: 'confirmed',
+            submittedAt: target.paidSubmittedAt || nowIso,
+            confirmedAt: nowIso,
+            confirmedBy,
+          });
+        }
+
+        const result = await subscribeEdgeTenantToService(env, target.tenantId, target.serviceId, {
+          durationCount: target.durationCount,
+          billingCycle: target.billingCycle,
+          unitPrice: target.unitPrice,
+          serviceName: target.serviceName,
+          mode: isNowFull ? 'active' : 'trial',
+          trialDays: effectiveTrialDays,
+          paidAmount: isNowFull ? target.amount : newPaidAmount,
+          remainingAmount: isNowFull ? 0 : newRemainingAmount,
+          totalAmount: target.amount,
+          activeOrderId: target.id,
+        });
+
         const updatedOrder: EdgeTenantSubscriptionOrder = {
           ...target,
-          status: 'confirmed',
-          confirmedAt: nowIso,
-          confirmedBy: auth.user.name || 'Super Admin',
+          paidAmount: isNowFull ? target.amount : newPaidAmount,
+          remainingAmount: isNowFull ? 0 : newRemainingAmount,
+          status: isNowFull ? 'confirmed' : 'trial_active',
+          trialStartedAt: !isNowFull ? nowIso : target.trialStartedAt,
+          trialEndsAt: !isNowFull ? result.subscription.expiresAt : target.trialEndsAt,
+          dpConfirmedAt: !isNowFull ? nowIso : target.dpConfirmedAt,
+          confirmedAt: isNowFull ? nowIso : target.confirmedAt,
+          confirmedBy,
           rejectionReason: undefined,
           activatedExpiresAt: result.subscription.expiresAt,
+          paymentHistory: history,
         };
         await persistEdgeSubscriptionOrders(
           env,
@@ -4260,20 +5570,30 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (!target) {
         return jsonResponse({ error: 'Order langganan tidak ditemukan.' }, 404);
       }
-      if (target.status === 'confirmed') {
+      if (target.status === 'confirmed' && target.remainingAmount <= 0) {
         return jsonResponse(
-          { error: 'Order yang sudah terkonfirmasi aktif tidak dapat ditolak.' },
+          { error: 'Order yang sudah terkonfirmasi lunas tidak dapat ditolak.' },
           400
         );
       }
       const body = await parseJsonBody(request);
+      const cleanReason =
+        typeof body.reason === 'string' && body.reason.trim()
+          ? body.reason.trim().slice(0, 300)
+          : 'Bukti pembayaran belum sesuai. Silakan periksa dan kirim ulang bukti transfer.';
+      const history = [...(target.paymentHistory || [])];
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].status === 'waiting_confirmation') {
+          history[i] = { ...history[i], status: 'rejected', rejectionReason: cleanReason };
+          break;
+        }
+      }
+      const hasConfirmedDp = target.paidAmount > 0 && target.remainingAmount > 0;
       const updatedOrder: EdgeTenantSubscriptionOrder = {
         ...target,
-        status: 'rejected',
-        rejectionReason:
-          typeof body.reason === 'string' && body.reason.trim()
-            ? body.reason.trim().slice(0, 300)
-            : 'Bukti pembayaran belum sesuai. Silakan periksa dan kirim ulang bukti transfer.',
+        status: hasConfirmedDp ? 'trial_active' : 'rejected',
+        rejectionReason: cleanReason,
+        paymentHistory: history,
       };
       await persistEdgeSubscriptionOrders(
         env,
@@ -4388,15 +5708,22 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
 
       const publicBankAccounts = Array.isArray(db.cashAccounts)
         ? (db.cashAccounts as Array<Record<string, unknown>>)
-            .filter((a) => a.type === 'bank' && a.isActive !== false)
+            .filter(
+              (a) =>
+                (a.type === 'bank' || a.type === 'qris') &&
+                a.isActive !== false &&
+                a.showInCheckout !== false
+            )
             .map((a) => ({
               id: a.id,
               name: a.name,
-              type: 'bank',
+              type: a.type === 'qris' ? 'qris' : 'bank',
               accountNumber: a.accountNumber,
               accountHolder: a.accountHolder,
               openingBalance: 0,
               isActive: true,
+              showInCheckout: true,
+              qrisImageUrl: a.type === 'qris' ? a.qrisImageUrl : undefined,
             }))
         : [];
 
@@ -4936,15 +6263,22 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
 
       const bankAccounts = cashRows
         .map(mapRowToCashAccount)
-        .filter((a) => a.type === 'bank' && a.isActive !== false)
+        .filter(
+          (a) =>
+            (a.type === 'bank' || a.type === 'qris') &&
+            a.isActive !== false &&
+            a.showInCheckout !== false
+        )
         .map((a) => ({
           id: a.id,
           name: a.name,
-          type: 'bank',
+          type: a.type === 'qris' ? 'qris' : 'bank',
           accountNumber: a.accountNumber,
           accountHolder: a.accountHolder,
           openingBalance: 0,
           isActive: true,
+          showInCheckout: true,
+          qrisImageUrl: a.type === 'qris' ? a.qrisImageUrl : undefined,
         }));
 
       const paymentHistory = txRows
@@ -5158,15 +6492,58 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         accounts.find((a) => a.type === 'bank' && a.isActive !== false) ||
         accounts[0];
 
+      const existingTxs = txRows.map(mapRowToTx);
+      const verifiedPaidFromTxs = existingTxs
+        .filter(
+          (t) =>
+            t.direction === 'in' &&
+            String(t.bookingId || '') === String(matched.id) &&
+            (!t.verificationStatus || t.verificationStatus === 'verified')
+        )
+        .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+      const profileValForDp =
+        configRows[0]?.profile && typeof configRows[0].profile === 'object'
+          ? (configRows[0].profile as Record<string, unknown>)
+          : {};
+      const dpPercentage = Math.min(100, Math.max(1, Number(profileValForDp.dpPercentage) || 30));
+
       const totalPrice = Math.max(0, Number(matched.totalPrice) || 0);
-      const dpPaid = Math.max(0, Number(matched.dpPaid) || 0);
+      const dpPaid = Math.max(Number(matched.dpPaid) || 0, verifiedPaidFromTxs);
       const remaining = Math.max(0, totalPrice - dpPaid);
-      const rawAmount = Number(body.amount) || 0;
+      const rawAmount = Math.round(Number(body.amount) || 0);
+
+      if (dpPaid === 0 && remaining > 0) {
+        const minDpRequired = Math.min(remaining, Math.round((totalPrice * dpPercentage) / 100));
+        if (rawAmount > 0 && rawAmount < minDpRequired) {
+          return jsonResponse(
+            {
+              error: `Nominal pembayaran pertama minimal DP ${dpPercentage}% (Rp ${minDpRequired.toLocaleString('id-ID')}).`,
+            },
+            400
+          );
+        }
+        if (rawAmount <= 0) {
+          return jsonResponse(
+            {
+              error: `Mohon isi nominal pembayaran pertama minimal DP ${dpPercentage}% (Rp ${minDpRequired.toLocaleString('id-ID')}).`,
+            },
+            400
+          );
+        }
+      }
+
+      if (remaining > 0 && rawAmount > remaining) {
+        return jsonResponse(
+          { error: `Nominal melebihi sisa tagihan (Rp ${remaining.toLocaleString('id-ID')}).` },
+          400
+        );
+      }
+
       const amount = Math.max(
         1,
         Math.min(
           Math.max(remaining, totalPrice, 500000000),
-          Math.round(rawAmount > 0 ? rawAmount : remaining || totalPrice)
+          rawAmount > 0 ? rawAmount : remaining || totalPrice
         )
       );
 
@@ -5175,7 +6552,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         methodRaw === 'QRIS' ? 'QRIS' : methodRaw === 'Tunai' ? 'Tunai' : 'Transfer Bank';
       const categoryRaw = String(body.category || '').trim();
       const category: 'dp' | 'pelunasan' =
-        categoryRaw === 'pelunasan' || (dpPaid > 0 && amount >= remaining) ? 'pelunasan' : 'dp';
+        categoryRaw === 'pelunasan' || (remaining > 0 && amount >= remaining) ? 'pelunasan' : 'dp';
 
       const senderName = String(body.senderName || '').trim().slice(0, 120) || undefined;
       const extraNotes = String(body.notes || '').trim().slice(0, 260);
@@ -5183,7 +6560,6 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const todayStr = nowIso.split('T')[0];
       const ym = todayStr.slice(0, 7).replace('-', '');
       const tCode = normalizeEdgeTenantCode(domainTenant.tenantCode) || '01';
-      const existingTxs = txRows.map(mapRowToTx);
       const seqRegex =
         tCode === '01'
           ? new RegExp(`^BY(?:01)?${ym}(\\d{4,})$`)
@@ -5615,9 +6991,22 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           : undefined;
 
       const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
-      const [txRows, bookingRows] = await Promise.all([
+      const [txRows, bookingRows, cashRows, configRows, tenantRows] = await Promise.all([
         sbSelect(sb.url, sb.serviceKey, 'mua_payment_transactions', tenantFilter),
         sbSelect(sb.url, sb.serviceKey, 'mua_bookings', tenantFilter),
+        sbSelect(sb.url, sb.serviceKey, 'mua_cash_accounts', tenantFilter).catch(() => []),
+        sbSelect(
+          sb.url,
+          sb.serviceKey,
+          'mua_atelier_config',
+          `id=eq.${encodeURIComponent(tid)}&select=profile`
+        ).catch(() => []),
+        sbSelect(
+          sb.url,
+          sb.serviceKey,
+          'mua_tenants',
+          `id=eq.${encodeURIComponent(tid)}&select=tenant_code,name`
+        ).catch(() => []),
       ]);
       const allTxs = txRows.map(mapRowToTx) as Array<Record<string, unknown>>;
       const targetIdx = allTxs.findIndex((t) => String(t.id) === txId);
@@ -5625,52 +7014,857 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         return jsonResponse({ error: 'Transaksi pembayaran tidak ditemukan.' }, 404);
       }
 
+      const existingTx = allTxs[targetIdx];
+      const accounts = cashRows.map(mapRowToCashAccount);
       const nowIso = new Date().toISOString();
+      const actorName = auth.user.name || auth.user.username || 'Admin';
+
+      let editedAmount = Number(existingTx.amount) || 0;
+      if (action === 'verify' && body.amount !== undefined && body.amount !== null && body.amount !== '') {
+        const parsedAmount = Math.round(Number(body.amount));
+        if (Number.isFinite(parsedAmount) && parsedAmount > 0 && parsedAmount <= 500000000) {
+          editedAmount = parsedAmount;
+        }
+      }
+
+      let editedAccountId = String(existingTx.accountId || '');
+      let editedAccountName = String(existingTx.accountName || '');
+      if (action === 'verify' && body.accountId) {
+        const reqAccId = String(body.accountId).trim();
+        const matchedAcc = accounts.find((a) => a.id === reqAccId);
+        if (matchedAcc) {
+          editedAccountId = String(matchedAcc.id || '');
+          editedAccountName = String(matchedAcc.name || '');
+        }
+      }
+
+      let editedMethod = String(existingTx.method || 'Transfer Bank');
+      if (action === 'verify' && body.method) {
+        const mRaw = String(body.method).trim();
+        if (mRaw === 'Transfer Bank' || mRaw === 'QRIS' || mRaw === 'Tunai') {
+          editedMethod = mRaw;
+        }
+      }
+
+      let editedCategory = String(existingTx.category || 'dp');
+      if (action === 'verify' && (body.category === 'dp' || body.category === 'pelunasan')) {
+        editedCategory = body.category;
+      }
+
+      let editedDate = String(existingTx.date || nowIso.split('T')[0]);
+      if (action === 'verify' && typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date.trim())) {
+        editedDate = body.date.trim();
+      }
+
+      const editedNotes =
+        action === 'verify' && typeof body.notes === 'string'
+          ? body.notes.trim().slice(0, 300)
+          : String(existingTx.notes || '');
+
       const updatedTx: Record<string, unknown> = {
-        ...allTxs[targetIdx],
+        ...existingTx,
+        amount: editedAmount,
+        accountId: editedAccountId,
+        accountName: editedAccountName,
+        method: editedMethod,
+        category: editedCategory,
+        date: editedDate,
+        notes: editedNotes,
         verificationStatus: action === 'verify' ? 'verified' : 'rejected',
-        verifiedBy: auth.user.name || auth.user.username || 'Admin',
+        verifiedBy: actorName,
         verifiedAt: nowIso,
-        rejectionReason,
+        rejectionReason: action === 'reject' ? rejectionReason : undefined,
       };
       allTxs[targetIdx] = updatedTx;
 
       await sbUpsert(sb.url, sb.serviceKey, 'mua_payment_transactions', [mapTxToRow(updatedTx, tid)]);
 
       let updatedBooking: Record<string, unknown> | undefined;
-      if (updatedTx.bookingId) {
-        const bookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
-        const matchedBooking = bookings.find(
-          (b) => String(b.id) === String(updatedTx.bookingId)
+      let blNewlyIssued = false;
+      const bookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
+      const matchedBooking = updatedTx.bookingId
+        ? bookings.find((b) => String(b.id) === String(updatedTx.bookingId))
+        : undefined;
+
+      if (matchedBooking) {
+        const verifiedIncomingTotal = allTxs
+          .filter(
+            (t) =>
+              t.direction === 'in' &&
+              String(t.bookingId || '') === String(matchedBooking.id) &&
+              (!t.verificationStatus || t.verificationStatus === 'verified')
+          )
+          .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+        const totalPrice = Math.max(0, Number(matchedBooking.totalPrice) || 0);
+        const nextPaymentStatus =
+          verifiedIncomingTotal >= totalPrice && totalPrice > 0
+            ? 'paid_in_full'
+            : verifiedIncomingTotal > 0
+            ? 'dp_paid'
+            : 'unpaid';
+
+        let nextBlCode = matchedBooking.blCode ? String(matchedBooking.blCode) : '';
+        let nextStatus = String(matchedBooking.status || 'pending');
+        let nextSoConfirmedAt = matchedBooking.soConfirmedAt;
+        let nextBlConfirmedAt = matchedBooking.blConfirmedAt;
+
+        if (action === 'verify' && verifiedIncomingTotal > 0) {
+          if (!nextBlCode) {
+            const tCode = normalizeEdgeTenantCode(String(tenantRows[0]?.tenant_code || '01')) || '01';
+            const ym = nowIso.slice(0, 7).replace('-', '');
+            const blRegex =
+              tCode === '01'
+                ? new RegExp(`^BL(?:01)?${ym}(\\d{4,})$`)
+                : new RegExp(`^BL${tCode}${ym}(\\d{4,})$`);
+            let maxBlSeq = 0;
+            for (const b of bookings) {
+              const m = String(b.blCode || '').trim().match(blRegex);
+              if (m) {
+                const seq = parseInt(m[1], 10);
+                if (!Number.isNaN(seq) && seq > maxBlSeq) maxBlSeq = seq;
+              }
+            }
+            nextBlCode = `BL${tCode}${ym}${String(maxBlSeq + 1).padStart(4, '0')}`;
+            blNewlyIssued = true;
+          }
+          if (nextStatus === 'pending') {
+            nextStatus = 'confirmed';
+          }
+          if (!nextSoConfirmedAt) nextSoConfirmedAt = nowIso;
+          if (!nextBlConfirmedAt) nextBlConfirmedAt = nowIso;
+        }
+
+        updatedBooking = {
+          ...matchedBooking,
+          dpPaid: verifiedIncomingTotal,
+          paymentStatus: nextPaymentStatus,
+          status: nextStatus,
+          blCode: nextBlCode || matchedBooking.blCode,
+          soConfirmedAt: nextSoConfirmedAt,
+          blConfirmedAt: nextBlConfirmedAt,
+        };
+        await sbUpsert(sb.url, sb.serviceKey, 'mua_bookings', [mapBookingToRow(updatedBooking, tid)]);
+      }
+
+      let clientNotified = false;
+      let ownerNotified = false;
+      try {
+        const profileVal =
+          configRows[0]?.profile && typeof configRows[0].profile === 'object'
+            ? (configRows[0].profile as Record<string, unknown>)
+            : {};
+        const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+        const ownerPhone = normalizeServerPhone(
+          String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || '')
         );
-        if (matchedBooking) {
-          const verifiedIncomingTotal = allTxs
-            .filter(
-              (t) =>
-                t.direction === 'in' &&
-                String(t.bookingId || '') === String(matchedBooking.id) &&
-                (!t.verificationStatus || t.verificationStatus === 'verified')
-            )
-            .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+        const clientPhone = normalizeServerPhone(String(matchedBooking?.clientPhone || ''));
+        const soCode = String(updatedBooking?.soCode || matchedBooking?.bookingCode || '-');
+        const inCode = String(updatedBooking?.inCode || updatedTx.invoiceCode || '-');
+        const blCode = String(updatedBooking?.blCode || '-');
+        const formattedAmount = `Rp ${editedAmount.toLocaleString('id-ID')}`;
+        const newDpPaid = Number(updatedBooking?.dpPaid ?? 0);
+        const totalPrice = Number(updatedBooking?.totalPrice ?? 0);
+        const remainingAfter = Math.max(0, totalPrice - newDpPaid);
+        const isPaidFull = updatedBooking?.paymentStatus === 'paid_in_full';
 
-          const totalPrice = Math.max(0, Number(matchedBooking.totalPrice) || 0);
-          const nextPaymentStatus =
-            verifiedIncomingTotal >= totalPrice && totalPrice > 0
-              ? 'paid_in_full'
-              : verifiedIncomingTotal > 0
-              ? 'dp_paid'
-              : 'unpaid';
+        if (action === 'verify') {
+          if (clientPhone) {
+            const clientMsg = [
+              `*Pembayaran Terverifikasi* — ${atelierName}`,
+              '',
+              `Halo Kak *${String(matchedBooking?.clientName || updatedTx.clientName || 'Pelanggan')}*,`,
+              `Pembayaran Anda telah kami verifikasi dan resmi tercatat.`,
+              '',
+              `No. Kwitansi: *${String(updatedTx.receiptCode || '-')}*`,
+              `SO / Invoice: ${soCode} / ${inCode}`,
+              blCode !== '-' ? `Kode Booking List: *${blCode}*` : null,
+              `Nominal: *${formattedAmount}* (${editedCategory === 'pelunasan' ? 'Pelunasan' : 'DP'})`,
+              `Metode: ${editedMethod} (${editedAccountName})`,
+              `Status Pembayaran: *${isPaidFull ? 'LUNAS' : 'DP / Sebagian Diterima'}*`,
+              remainingAfter > 0
+                ? `Sisa Tagihan: Rp ${remainingAfter.toLocaleString('id-ID')}`
+                : 'Sisa Tagihan: *Rp 0 (Lunas)*',
+              blNewlyIssued ? '\nJadwal acara Anda kini telah resmi masuk ke Booking List studio kami.' : null,
+              '',
+              'Terima kasih atas kepercayaannya!',
+            ]
+              .filter((line) => line !== null)
+              .join('\n');
+            const cRes = await sendFonnteEdgeMessage(env, clientPhone, clientMsg, tid);
+            clientNotified = Boolean(cRes.status);
+          }
 
-          updatedBooking = {
-            ...matchedBooking,
-            dpPaid: verifiedIncomingTotal,
-            paymentStatus: nextPaymentStatus,
-          };
-          await sbUpsert(sb.url, sb.serviceKey, 'mua_bookings', [mapBookingToRow(updatedBooking, tid)]);
+          if (ownerPhone) {
+            const ownerMsg = [
+              `*Konfirmasi Pembayaran Di-Approve* — ${atelierName}`,
+              '',
+              `Diverifikasi oleh: *${actorName}*`,
+              `Client: ${String(matchedBooking?.clientName || updatedTx.clientName || '-')}`,
+              `No. Kwitansi: ${String(updatedTx.receiptCode || '-')}`,
+              `Dokumen: SO ${soCode} / IN ${inCode}${blCode !== '-' ? ` / BL ${blCode}` : ''}`,
+              `Nominal Masuk Kas: *${formattedAmount}*`,
+              `Akun Kas/Bank: *${editedAccountName}* (${editedMethod})`,
+              `Status Booking: *${String(updatedBooking?.status || '-').toUpperCase()}* (${isPaidFull ? 'LUNAS' : `Sisa Rp ${remainingAfter.toLocaleString('id-ID')}`})`,
+            ].join('\n');
+            const oRes = await sendFonnteEdgeMessage(env, ownerPhone, ownerMsg, tid);
+            ownerNotified = Boolean(oRes.status);
+          }
+        } else if (action === 'reject' && clientPhone) {
+          const rejectMsg = [
+            `*Bukti Pembayaran Perlu Diperbaiki* — ${atelierName}`,
+            '',
+            `Halo Kak *${String(matchedBooking?.clientName || updatedTx.clientName || 'Pelanggan')}*,`,
+            `Mohon maaf, bukti pembayaran Anda dengan rincian berikut belum dapat kami verifikasi:`,
+            '',
+            `No. Kwitansi: ${String(updatedTx.receiptCode || '-')}`,
+            `SO / Invoice: ${soCode} / ${inCode}`,
+            `Nominal: ${formattedAmount}`,
+            `Alasan: *${rejectionReason}*`,
+            '',
+            'Silakan unggah ulang bukti transfer yang sesuai melalui halaman *Cek Pesanan* di website kami. Terima kasih.',
+          ].join('\n');
+          const cRes = await sendFonnteEdgeMessage(env, clientPhone, rejectMsg, tid);
+          clientNotified = Boolean(cRes.status);
+        }
+      } catch {
+        // Best-effort notification failure must never roll back DB state
+      }
+
+      return jsonResponse({
+        ok: true,
+        transaction: updatedTx,
+        booking: updatedBooking,
+        blNewlyIssued,
+        clientNotified,
+        ownerNotified,
+      });
+    }
+
+    const bookingCancelMatch = subPath.match(/^bookings\/([^/]+)\/cancel$/);
+    if (bookingCancelMatch && method === 'POST') {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (!['Super Admin', 'Owner', 'Admin'].includes(auth.user.role)) {
+        return jsonResponse({ error: 'Anda tidak memiliki hak akses.' }, 403);
+      }
+      const sb = getSupabaseServerCreds(env);
+      if (!sb) return jsonResponse({ error: 'Database belum terkonfigurasi di server.' }, 503);
+
+      const bookingId = decodeURIComponent(bookingCancelMatch[1]);
+      const tid = auth.effectiveTenantId || 'default';
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const reason = String(body.reason || '').trim();
+      if (!bookingId || reason.length < 3) {
+        return jsonResponse({ error: 'Alasan pembatalan wajib diisi minimal 3 karakter.' }, 400);
+      }
+
+      const isSafeReceipt = (raw?: unknown): boolean => {
+        const s = String(raw || '').trim();
+        if (!s) return false;
+        if (/^\/api\/media\/r2\/(?:tenants\/[a-z0-9_-]+\/)?[a-z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(s) && !s.includes('..')) return true;
+        if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(s)) return true;
+        try {
+          const parsed = new URL(s);
+          return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password;
+        } catch {
+          return false;
+        }
+      };
+
+      const computeRefund = (policyRaw: unknown, pctRaw: unknown, amtRaw: unknown, paid: number) => {
+        const safePaid = Math.max(0, Math.round(paid));
+        const policy =
+          policyRaw === 'percent' || policyRaw === 'custom' || policyRaw === 'full'
+            ? (policyRaw as 'percent' | 'custom' | 'full')
+            : 'forfeit';
+        if (safePaid <= 0 || policy === 'forfeit') {
+          return { refundPolicy: 'forfeit' as const, refundPercent: 0, refundAmount: 0 };
+        }
+        if (policy === 'full') return { refundPolicy: 'full' as const, refundPercent: 100, refundAmount: safePaid };
+        if (policy === 'percent') {
+          const pct = Math.max(0, Math.min(100, Math.round(Number(pctRaw) || 0)));
+          return { refundPolicy: 'percent' as const, refundPercent: pct, refundAmount: Math.min(safePaid, Math.round((safePaid * pct) / 100)) };
+        }
+        const customAmt = Math.max(0, Math.min(safePaid, Math.round(Number(amtRaw) || 0)));
+        return { refundPolicy: 'custom' as const, refundPercent: safePaid > 0 ? Math.round((customAmt / safePaid) * 100) : 0, refundAmount: customAmt };
+      };
+
+      const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
+      const [bookingRows, txRows, cashRows, configRows, tenantRows] = await Promise.all([
+        sbSelect(sb.url, sb.serviceKey, 'mua_bookings', tenantFilter),
+        sbSelect(sb.url, sb.serviceKey, 'mua_payment_transactions', tenantFilter),
+        sbSelect(sb.url, sb.serviceKey, 'mua_cash_accounts', tenantFilter).catch(() => []),
+        sbSelect(sb.url, sb.serviceKey, 'mua_atelier_config', `id=eq.${encodeURIComponent(tid)}&select=profile`).catch(() => []),
+        sbSelect(sb.url, sb.serviceKey, 'mua_tenants', `id=eq.${encodeURIComponent(tid)}&select=tenant_code,name`).catch(() => []),
+      ]);
+
+      const allBookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
+      const target = allBookings.find((b) => String(b.id || '') === bookingId);
+      if (!target) return jsonResponse({ error: 'Data pesanan / Booking List tidak ditemukan.' }, 404);
+      if (String(target.status || '') === 'cancelled') return jsonResponse({ error: 'Acara ini sudah berstatus dibatalkan.' }, 409);
+      if (String(target.status || '') === 'completed') return jsonResponse({ error: 'Acara yang sudah selesai tidak dapat dibatalkan.' }, 409);
+
+      const allTxs = txRows.map(mapRowToTx) as Array<Record<string, unknown>>;
+      const accounts = cashRows.map(mapRowToCashAccount) as Array<Record<string, unknown>>;
+      const verifiedPaid = allTxs
+        .filter((t) => String(t.bookingId || '') === bookingId && String(t.direction || '') === 'in' && (!t.verificationStatus || String(t.verificationStatus) === 'verified'))
+        .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+      const paidTotal = Math.max(verifiedPaid, Number(target.dpPaid) || 0);
+      const { refundPolicy, refundPercent, refundAmount } = computeRefund(body.refundPolicy, body.refundPercent, body.refundAmount, paidTotal);
+
+      let refundAccountId = '';
+      let refundAccountName = '';
+      if (refundAmount > 0) {
+        const matchedAcc = accounts.find((a) => String(a.id || '') === String(body.refundAccountId || '').trim()) || accounts[0];
+        if (!matchedAcc) return jsonResponse({ error: 'Akun Kas / Bank sumber refund tidak ditemukan.' }, 400);
+        refundAccountId = String(matchedAcc.id || '');
+        refundAccountName = String(matchedAcc.name || '');
+      }
+
+      const mRaw = String(body.refundMethod || 'Transfer Bank').trim();
+      const refundMethod: 'Transfer Bank' | 'Tunai' | 'QRIS' = mRaw === 'Tunai' ? 'Tunai' : mRaw === 'QRIS' ? 'QRIS' : 'Transfer Bank';
+      const refundDateRaw = String(body.refundDate || '').trim();
+      const nowIso = new Date().toISOString();
+      const refundDate = /^\d{4}-\d{2}-\d{2}$/.test(refundDateRaw) ? refundDateRaw : nowIso.slice(0, 10);
+      const refundReceiptUrl = isSafeReceipt(body.refundReceiptUrl) ? String(body.refundReceiptUrl).trim() : undefined;
+      const sendWhatsApp = body.sendWhatsApp !== false;
+      const actorName = auth.user.name || auth.user.username || auth.user.email;
+      const actorRole = auth.user.role;
+
+      if (actorRole === 'Admin') {
+        const updatedBooking = {
+          ...target,
+          cancellationRequest: {
+            status: 'pending' as const,
+            reason,
+            refundPolicy,
+            refundPercent,
+            refundAmount,
+            refundAccountId: refundAccountId || undefined,
+            refundAccountName: refundAccountName || undefined,
+            refundMethod: refundAmount > 0 ? refundMethod : undefined,
+            refundDate: refundAmount > 0 ? refundDate : undefined,
+            refundReceiptUrl,
+            sendWhatsApp,
+            requestedBy: actorName,
+            requestedByRole: actorRole,
+            requestedAt: nowIso,
+          },
+        };
+        await sbUpsert(sb.url, sb.serviceKey, 'mua_bookings', [mapBookingToRow(updatedBooking, tid)]);
+        let ownerNotified = false;
+        try {
+          const profileVal = configRows[0]?.profile && typeof configRows[0].profile === 'object' ? (configRows[0].profile as Record<string, unknown>) : {};
+          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+          const ownerPhone = normalizeServerPhone(String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || ''));
+          if (ownerPhone) {
+            const blCode = String(target.blCode || target.soCode || target.bookingCode || '-');
+            const msg = [
+              `*Pengajuan Pembatalan Acara (Butuh Approval)* — ${atelierName}`,
+              '',
+              `Diajukan oleh Admin: *${actorName}*`,
+              `Client: ${String(target.clientName || '-')}`,
+              `Kode Booking: *${blCode}*`,
+              `Alasan: ${reason}`,
+              `Usulan Refund: *Rp ${refundAmount.toLocaleString('id-ID')}* (${refundPercent}%)`,
+              '',
+              'Silakan buka menu *Approval* di dashboard untuk menyetujui atau menolak.',
+            ].join('\n');
+            const oRes = await sendFonnteEdgeMessage(env, ownerPhone, msg, tid);
+            ownerNotified = Boolean(oRes.status);
+          }
+        } catch {
+          // best effort
+        }
+        return jsonResponse({ ok: true, mode: 'requested', booking: updatedBooking, ownerNotified });
+      }
+
+      // Owner / Super Admin executes cancellation immediately
+      const pendingToReject = allTxs.filter(
+        (t) => String(t.bookingId || '') === bookingId && String(t.direction || '') === 'in' && String(t.verificationStatus || '') === 'pending'
+      );
+      if (pendingToReject.length > 0) {
+        await sbUpsert(
+          sb.url,
+          sb.serviceKey,
+          'mua_payment_transactions',
+          pendingToReject.map((ptx) =>
+            mapTxToRow({ ...ptx, verificationStatus: 'rejected', rejectionReason: 'Acara dibatalkan', verifiedBy: actorName, verifiedAt: nowIso }, tid)
+          )
+        );
+      }
+
+      let refundTransaction: Record<string, unknown> | null = null;
+      let refundReceiptCode = '';
+      if (refundAmount > 0) {
+        const tCode = normalizeEdgeTenantCode(String(tenantRows[0]?.tenant_code || '01')) || '01';
+        const parts = refundDate.split('-');
+        const ym = parts.length >= 2 ? `${parts[0]}${parts[1]}` : nowIso.slice(0, 7).replace('-', '');
+        const rx = tCode === '01' ? new RegExp(`^RF(?:${tCode})?${ym}(\\d{4,})$`) : new RegExp(`^RF${tCode}${ym}(\\d{4,})$`);
+        let maxSeq = 0;
+        for (const tx of allTxs) {
+          const m = String(tx.receiptCode || '').trim().match(rx);
+          if (m) {
+            const seq = parseInt(m[1], 10);
+            if (!Number.isNaN(seq) && seq > maxSeq) maxSeq = seq;
+          }
+        }
+        refundReceiptCode = `RF${tCode}${ym}${String(maxSeq + 1).padStart(4, '0')}`;
+        const docRef = String(target.inCode || target.blCode || target.soCode || target.bookingCode || '-');
+        refundTransaction = {
+          id: `tx_rf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          receiptCode: refundReceiptCode,
+          date: refundDate,
+          bookingId,
+          clientCode: target.clientCode ? String(target.clientCode) : undefined,
+          clientName: target.clientName ? String(target.clientName) : undefined,
+          invoiceCode: docRef,
+          accountId: refundAccountId,
+          accountName: refundAccountName || 'Kas Utama',
+          direction: 'out',
+          category: 'refund',
+          amount: refundAmount,
+          method: refundMethod,
+          notes: `Refund Pembatalan ${docRef} (${refundPercent}%): ${reason}`,
+          createdAt: nowIso,
+          verificationStatus: 'verified',
+          receiptUrl: refundReceiptUrl,
+          submittedBy: 'admin',
+          verifiedBy: actorName,
+          verifiedAt: nowIso,
+        };
+        await sbUpsert(sb.url, sb.serviceKey, 'mua_payment_transactions', [mapTxToRow(refundTransaction, tid)]);
+      }
+
+      const updatedBooking = {
+        ...target,
+        status: 'cancelled',
+        cancelledAt: nowIso,
+        cancelledBy: actorName,
+        cancellationReason: reason,
+        refundPolicy,
+        refundPercent,
+        refundAmount,
+        refundAccountId: refundAccountId || undefined,
+        refundAccountName: refundAccountName || undefined,
+        refundMethod: refundAmount > 0 ? refundMethod : undefined,
+        refundDate: refundAmount > 0 ? refundDate : undefined,
+        refundReceiptUrl,
+        refundReceiptCode: refundReceiptCode || undefined,
+        cancellationRequest: {
+          status: 'approved',
+          reason,
+          refundPolicy,
+          refundPercent,
+          refundAmount,
+          refundAccountId: refundAccountId || undefined,
+          refundAccountName: refundAccountName || undefined,
+          refundMethod: refundAmount > 0 ? refundMethod : undefined,
+          refundDate: refundAmount > 0 ? refundDate : undefined,
+          refundReceiptUrl,
+          refundReceiptCode: refundReceiptCode || undefined,
+          sendWhatsApp,
+          requestedBy: actorName,
+          requestedByRole: actorRole,
+          requestedAt: nowIso,
+          reviewedBy: actorName,
+          reviewedAt: nowIso,
+        },
+      };
+      await sbUpsert(sb.url, sb.serviceKey, 'mua_bookings', [mapBookingToRow(updatedBooking, tid)]);
+
+      let clientNotified = false;
+      let ownerNotified = false;
+      if (sendWhatsApp) {
+        try {
+          const profileVal = configRows[0]?.profile && typeof configRows[0].profile === 'object' ? (configRows[0].profile as Record<string, unknown>) : {};
+          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+          const ownerPhone = normalizeServerPhone(String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || ''));
+          const clientPhone = normalizeServerPhone(String(target.clientPhone || ''));
+          const soCode = String(target.soCode || target.bookingCode || '-');
+          const inCode = String(target.inCode || '-');
+          const blCode = String(target.blCode || '-');
+          const refundText = refundAmount > 0
+            ? `Pengembalian Dana (Refund): *Rp ${refundAmount.toLocaleString('id-ID')}* (${refundPercent}%) via ${refundMethod}${refundReceiptCode ? ` [${refundReceiptCode}]` : ''}`
+            : 'Kebijakan Dana: *Tidak ada pengembalian dana (DP Hangus / 0%)*';
+          if (clientPhone) {
+            const cRes = await sendFonnteEdgeMessage(env, clientPhone, [
+              `*Pemberitahuan Pembatalan Acara* — ${atelierName}`, '',
+              `Halo Kak *${String(target.clientName || 'Pelanggan')}*,`,
+              `Dengan ini kami mengonfirmasi bahwa jadwal pesanan Anda telah dibatalkan.`, '',
+              `Dokumen: SO ${soCode} / IN ${inCode}${blCode !== '-' ? ` / BL ${blCode}` : ''}`,
+              `Alasan: ${reason}`, refundText, '',
+              'Jika ada pertanyaan lebih lanjut, silakan hubungi admin kami. Terima kasih.',
+            ].join('\n'), tid);
+            clientNotified = Boolean(cRes.status);
+          }
+          if (ownerPhone) {
+            const oRes = await sendFonnteEdgeMessage(env, ownerPhone, [
+              `*Acara Dibatalkan* — ${atelierName}`, '',
+              `Dieksekusi oleh: *${actorName}*`,
+              `Client: ${String(target.clientName || '-')}`,
+              `Dokumen: SO ${soCode} / IN ${inCode}${blCode !== '-' ? ` / BL ${blCode}` : ''}`,
+              `Alasan: ${reason}`, refundText,
+            ].join('\n'), tid);
+            ownerNotified = Boolean(oRes.status);
+          }
+        } catch {
+          // best effort
         }
       }
 
-      return jsonResponse({ ok: true, transaction: updatedTx, booking: updatedBooking });
+      return jsonResponse({
+        ok: true,
+        mode: 'cancelled',
+        booking: updatedBooking,
+        refundTransaction,
+        rejectedPendingCount: pendingToReject.length,
+        clientNotified,
+        ownerNotified,
+      });
+    }
+
+    const bookingCancelApprovalMatch = subPath.match(/^bookings\/([^/]+)\/cancel-approval$/);
+    if (bookingCancelApprovalMatch && method === 'POST') {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (!['Super Admin', 'Owner'].includes(auth.user.role)) {
+        return jsonResponse({ error: 'Hanya Owner atau Super Admin yang dapat memproses approval.' }, 403);
+      }
+      const sb = getSupabaseServerCreds(env);
+      if (!sb) return jsonResponse({ error: 'Database belum terkonfigurasi di server.' }, 503);
+
+      const bookingId = decodeURIComponent(bookingCancelApprovalMatch[1]);
+      const tid = auth.effectiveTenantId || 'default';
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const action = body.action === 'reject' ? 'reject' : 'approve';
+      const reviewNotes = String(body.reviewNotes || '').trim();
+
+      const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
+      const [bookingRows, txRows, cashRows, configRows, tenantRows] = await Promise.all([
+        sbSelect(sb.url, sb.serviceKey, 'mua_bookings', tenantFilter),
+        sbSelect(sb.url, sb.serviceKey, 'mua_payment_transactions', tenantFilter),
+        sbSelect(sb.url, sb.serviceKey, 'mua_cash_accounts', tenantFilter).catch(() => []),
+        sbSelect(sb.url, sb.serviceKey, 'mua_atelier_config', `id=eq.${encodeURIComponent(tid)}&select=profile`).catch(() => []),
+        sbSelect(sb.url, sb.serviceKey, 'mua_tenants', `id=eq.${encodeURIComponent(tid)}&select=tenant_code,name`).catch(() => []),
+      ]);
+
+      const allBookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
+      const target = allBookings.find((b) => String(b.id || '') === bookingId);
+      if (!target) return jsonResponse({ error: 'Data pesanan tidak ditemukan.' }, 404);
+      const pendingReq = target.cancellationRequest && typeof target.cancellationRequest === 'object' ? (target.cancellationRequest as Record<string, unknown>) : null;
+      if (!pendingReq || String(pendingReq.status || '') !== 'pending') {
+        return jsonResponse({ error: 'Tidak ada pengajuan pembatalan berstatus pending.' }, 409);
+      }
+
+      const actorName = auth.user.name || auth.user.username || auth.user.email;
+      const nowIso = new Date().toISOString();
+
+      if (action === 'reject') {
+        const updatedBooking = {
+          ...target,
+          cancellationRequest: {
+            ...pendingReq,
+            status: 'rejected',
+            reviewedBy: actorName,
+            reviewedAt: nowIso,
+            reviewNotes: reviewNotes || 'Pengajuan pembatalan ditolak.',
+          },
+        };
+        await sbUpsert(sb.url, sb.serviceKey, 'mua_bookings', [mapBookingToRow(updatedBooking, tid)]);
+        return jsonResponse({ ok: true, action: 'reject', booking: updatedBooking });
+      }
+
+      const allTxs = txRows.map(mapRowToTx) as Array<Record<string, unknown>>;
+      const accounts = cashRows.map(mapRowToCashAccount) as Array<Record<string, unknown>>;
+      const verifiedPaid = allTxs
+        .filter((t) => String(t.bookingId || '') === bookingId && String(t.direction || '') === 'in' && (!t.verificationStatus || String(t.verificationStatus) === 'verified'))
+        .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+      const paidTotal = Math.max(verifiedPaid, Number(target.dpPaid) || 0);
+
+      const policyRaw = body.refundPolicy !== undefined ? body.refundPolicy : pendingReq.refundPolicy;
+      const policy = policyRaw === 'percent' || policyRaw === 'custom' || policyRaw === 'full' ? (policyRaw as 'percent' | 'custom' | 'full') : 'forfeit';
+      let refundPercent = 0;
+      let refundAmount = 0;
+      if (paidTotal > 0 && policy !== 'forfeit') {
+        if (policy === 'full') {
+          refundPercent = 100;
+          refundAmount = paidTotal;
+        } else if (policy === 'percent') {
+          refundPercent = Math.max(0, Math.min(100, Math.round(Number(body.refundPercent !== undefined ? body.refundPercent : pendingReq.refundPercent) || 0)));
+          refundAmount = Math.min(paidTotal, Math.round((paidTotal * refundPercent) / 100));
+        } else {
+          refundAmount = Math.max(0, Math.min(paidTotal, Math.round(Number(body.refundAmount !== undefined ? body.refundAmount : pendingReq.refundAmount) || 0)));
+          refundPercent = paidTotal > 0 ? Math.round((refundAmount / paidTotal) * 100) : 0;
+        }
+      }
+
+      const pendingToReject = allTxs.filter(
+        (t) => String(t.bookingId || '') === bookingId && String(t.direction || '') === 'in' && String(t.verificationStatus || '') === 'pending'
+      );
+      if (pendingToReject.length > 0) {
+        await sbUpsert(
+          sb.url,
+          sb.serviceKey,
+          'mua_payment_transactions',
+          pendingToReject.map((ptx) =>
+            mapTxToRow({ ...ptx, verificationStatus: 'rejected', rejectionReason: 'Acara dibatalkan', verifiedBy: actorName, verifiedAt: nowIso }, tid)
+          )
+        );
+      }
+
+      const mRaw = String(body.refundMethod || pendingReq.refundMethod || 'Transfer Bank').trim();
+      const refundMethod: 'Transfer Bank' | 'Tunai' | 'QRIS' = mRaw === 'Tunai' ? 'Tunai' : mRaw === 'QRIS' ? 'QRIS' : 'Transfer Bank';
+      const refundDateRaw = String(body.refundDate || pendingReq.refundDate || '').trim();
+      const refundDate = /^\d{4}-\d{2}-\d{2}$/.test(refundDateRaw) ? refundDateRaw : nowIso.slice(0, 10);
+      const rawRefundReceipt = String(body.refundReceiptUrl !== undefined ? body.refundReceiptUrl : (pendingReq.refundReceiptUrl || '')).trim();
+      const refundReceiptUrl = (() => {
+        if (!rawRefundReceipt) return undefined;
+        if (/^\/api\/media\/r2\/(?:tenants\/[a-z0-9_-]+\/)?[a-z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(rawRefundReceipt) && !rawRefundReceipt.includes('..')) return rawRefundReceipt;
+        if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(rawRefundReceipt)) return rawRefundReceipt;
+        try {
+          const parsed = new URL(rawRefundReceipt);
+          return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password ? rawRefundReceipt : undefined;
+        } catch {
+          return undefined;
+        }
+      })();
+      const sendWhatsApp = body.sendWhatsApp !== undefined ? Boolean(body.sendWhatsApp) : pendingReq.sendWhatsApp !== false;
+
+      let refundAccountId = '';
+      let refundAccountName = '';
+      let refundReceiptCode = '';
+      let refundTransaction: Record<string, unknown> | null = null;
+      if (refundAmount > 0) {
+        const matchedAcc = accounts.find((a) => String(a.id || '') === String(body.refundAccountId || pendingReq.refundAccountId || '')) || accounts[0];
+        refundAccountId = String(matchedAcc?.id || '');
+        refundAccountName = String(matchedAcc?.name || 'Kas Utama');
+        const tCode = normalizeEdgeTenantCode(String(tenantRows[0]?.tenant_code || '01')) || '01';
+        const parts = refundDate.split('-');
+        const ym = parts.length >= 2 ? `${parts[0]}${parts[1]}` : nowIso.slice(0, 7).replace('-', '');
+        const rx = tCode === '01' ? new RegExp(`^RF(?:${tCode})?${ym}(\\d{4,})$`) : new RegExp(`^RF${tCode}${ym}(\\d{4,})$`);
+        let maxSeq = 0;
+        for (const tx of allTxs) {
+          const m = String(tx.receiptCode || '').trim().match(rx);
+          if (m) {
+            const seq = parseInt(m[1], 10);
+            if (!Number.isNaN(seq) && seq > maxSeq) maxSeq = seq;
+          }
+        }
+        refundReceiptCode = `RF${tCode}${ym}${String(maxSeq + 1).padStart(4, '0')}`;
+        const docRef = String(target.inCode || target.blCode || target.soCode || target.bookingCode || '-');
+        refundTransaction = {
+          id: `tx_rf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          receiptCode: refundReceiptCode,
+          date: refundDate,
+          bookingId,
+          clientCode: target.clientCode ? String(target.clientCode) : undefined,
+          clientName: target.clientName ? String(target.clientName) : undefined,
+          invoiceCode: docRef,
+          accountId: refundAccountId,
+          accountName: refundAccountName,
+          direction: 'out',
+          category: 'refund',
+          amount: refundAmount,
+          method: refundMethod,
+          notes: `Refund Pembatalan ${docRef} (${refundPercent}%): ${String(pendingReq.reason || '')}`,
+          createdAt: nowIso,
+          verificationStatus: 'verified',
+          receiptUrl: refundReceiptUrl,
+          submittedBy: 'admin',
+          verifiedBy: actorName,
+          verifiedAt: nowIso,
+        };
+        await sbUpsert(sb.url, sb.serviceKey, 'mua_payment_transactions', [mapTxToRow(refundTransaction, tid)]);
+      }
+
+      const updatedBooking = {
+        ...target,
+        status: 'cancelled',
+        cancelledAt: nowIso,
+        cancelledBy: actorName,
+        cancellationReason: String(pendingReq.reason || 'Pembatalan acara'),
+        refundPolicy: policy,
+        refundPercent,
+        refundAmount,
+        refundAccountId: refundAccountId || undefined,
+        refundAccountName: refundAccountName || undefined,
+        refundMethod: refundAmount > 0 ? refundMethod : undefined,
+        refundDate: refundAmount > 0 ? refundDate : undefined,
+        refundReceiptUrl,
+        refundReceiptCode: refundReceiptCode || undefined,
+        cancellationRequest: {
+          ...pendingReq,
+          status: 'approved',
+          refundPolicy: policy,
+          refundPercent,
+          refundAmount,
+          refundAccountId: refundAccountId || undefined,
+          refundAccountName: refundAccountName || undefined,
+          refundMethod: refundAmount > 0 ? refundMethod : undefined,
+          refundDate: refundAmount > 0 ? refundDate : undefined,
+          refundReceiptUrl,
+          refundReceiptCode: refundReceiptCode || undefined,
+          reviewedBy: actorName,
+          reviewedAt: nowIso,
+          reviewNotes: reviewNotes || undefined,
+        },
+      };
+      await sbUpsert(sb.url, sb.serviceKey, 'mua_bookings', [mapBookingToRow(updatedBooking, tid)]);
+
+      let clientNotified = false;
+      let ownerNotified = false;
+      if (sendWhatsApp) {
+        try {
+          const profileVal = configRows[0]?.profile && typeof configRows[0].profile === 'object' ? (configRows[0].profile as Record<string, unknown>) : {};
+          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+          const ownerPhone = normalizeServerPhone(String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || ''));
+          const clientPhone = normalizeServerPhone(String(target.clientPhone || ''));
+          const soCode = String(target.soCode || target.bookingCode || '-');
+          const inCode = String(target.inCode || '-');
+          const blCode = String(target.blCode || '-');
+          const refundText = refundAmount > 0
+            ? `Pengembalian Dana (Refund): *Rp ${refundAmount.toLocaleString('id-ID')}* (${refundPercent}%) via ${refundMethod}${refundReceiptCode ? ` [${refundReceiptCode}]` : ''}`
+            : 'Kebijakan Dana: *Tidak ada pengembalian dana (DP Hangus / 0%)*';
+          if (clientPhone) {
+            const cRes = await sendFonnteEdgeMessage(env, clientPhone, [
+              `*Pemberitahuan Pembatalan Acara* — ${atelierName}`, '',
+              `Halo Kak *${String(target.clientName || 'Pelanggan')}*,`,
+              `Dengan ini kami mengonfirmasi bahwa jadwal pesanan Anda telah dibatalkan.`, '',
+              `Dokumen: SO ${soCode} / IN ${inCode}${blCode !== '-' ? ` / BL ${blCode}` : ''}`,
+              `Alasan: ${String(pendingReq.reason || '-')}`, refundText, '',
+              'Jika ada pertanyaan lebih lanjut, silakan hubungi admin kami. Terima kasih.',
+            ].join('\n'), tid);
+            clientNotified = Boolean(cRes.status);
+          }
+          if (ownerPhone) {
+            const oRes = await sendFonnteEdgeMessage(env, ownerPhone, [
+              `*Approval Pembatalan Disetujui* — ${atelierName}`, '',
+              `Disetujui oleh: *${actorName}*`,
+              `Client: ${String(target.clientName || '-')}`,
+              `Dokumen: SO ${soCode} / IN ${inCode}${blCode !== '-' ? ` / BL ${blCode}` : ''}`,
+              `Alasan: ${String(pendingReq.reason || '-')}`, refundText,
+            ].join('\n'), tid);
+            ownerNotified = Boolean(oRes.status);
+          }
+        } catch {
+          // best effort
+        }
+      }
+
+      return jsonResponse({
+        ok: true,
+        action: 'approve',
+        booking: updatedBooking,
+        refundTransaction,
+        rejectedPendingCount: pendingToReject.length,
+        clientNotified,
+        ownerNotified,
+      });
+    }
+
+    if (subPath === 'admin/notifications' && method === 'GET') {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (!['Super Admin', 'Owner', 'Admin'].includes(auth.user.role)) {
+        return jsonResponse({ error: 'Anda tidak memiliki hak akses.' }, 403);
+      }
+      const sb = getSupabaseServerCreds(env);
+      const tid = auth.effectiveTenantId || 'default';
+      if (!sb) {
+        return jsonResponse({
+          ok: true,
+          tenantId: tid,
+          pendingPaymentsCount: 0,
+          pendingBookingsCount: 0,
+          totalUnread: 0,
+          items: [],
+          latestSignature: '0|0|',
+        });
+      }
+
+      const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
+      const [txRows, bookingRows] = await Promise.all([
+        sbSelect(sb.url, sb.serviceKey, 'mua_payment_transactions', tenantFilter),
+        sbSelect(sb.url, sb.serviceKey, 'mua_bookings', tenantFilter),
+      ]);
+
+      const pendingTxs = txRows
+        .map(mapRowToTx)
+        .filter((t) => t.direction === 'in' && t.verificationStatus === 'pending')
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+      const allBookingsNotif = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
+      const pendingBookings = allBookingsNotif
+        .filter((b) => String(b.status || '') === 'pending')
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+      const pendingCancellations = allBookingsNotif
+        .filter((b) => {
+          const reqObj =
+            b.cancellationRequest && typeof b.cancellationRequest === 'object'
+              ? (b.cancellationRequest as Record<string, unknown>)
+              : null;
+          return String(b.status || '') !== 'cancelled' && String(reqObj?.status || '') === 'pending';
+        })
+        .sort((a, b) => {
+          const reqA = (a.cancellationRequest || {}) as Record<string, unknown>;
+          const reqB = (b.cancellationRequest || {}) as Record<string, unknown>;
+          return String(reqB.requestedAt || '').localeCompare(String(reqA.requestedAt || ''));
+        });
+
+      const items = [
+        ...pendingCancellations.slice(0, 10).map((b) => {
+          const reqObj = (b.cancellationRequest || {}) as Record<string, unknown>;
+          return {
+            id: `cancel_${String(b.id)}`,
+            type: 'cancellation_pending' as const,
+            title: `Approval Pembatalan (${String(b.blCode || b.soCode || '-')})`,
+            subtitle: `${String(b.clientName || 'Client')} · Refund Rp ${(Number(reqObj.refundAmount) || 0).toLocaleString('id-ID')} (${Number(reqObj.refundPercent) || 0}%)`,
+            refCode: String(b.blCode || b.soCode || b.bookingCode || ''),
+            amount: Number(reqObj.refundAmount) || 0,
+            createdAt: String(reqObj.requestedAt || b.createdAt || ''),
+            targetTab: 'approvals' as const,
+          };
+        }),
+        ...pendingTxs.slice(0, 10).map((tx) => ({
+          id: String(tx.id),
+          type: 'payment_pending' as const,
+          title: `Bukti Transfer (${String(tx.receiptCode || '-')})`,
+          subtitle: `${String(tx.clientName || 'Client')} · Rp ${(Number(tx.amount) || 0).toLocaleString('id-ID')} · ${String(tx.method || 'Transfer Bank')}`,
+          refCode: String(tx.invoiceCode || ''),
+          amount: Number(tx.amount) || 0,
+          createdAt: String(tx.createdAt || ''),
+          targetTab: 'payment-receive' as const,
+        })),
+        ...pendingBookings.slice(0, 10).map((b) => ({
+          id: String(b.id),
+          type: 'booking_pending' as const,
+          title: `Sales Order Baru (${String(b.soCode || b.bookingCode || '-')})`,
+          subtitle: `${String(b.clientName || 'Client')} · ${String(b.serviceName || 'Layanan')}`,
+          refCode: String(b.inCode || b.soCode || b.bookingCode || ''),
+          amount: Number(b.totalPrice) || 0,
+          createdAt: String(b.createdAt || ''),
+          targetTab: 'sales-order' as const,
+        })),
+      ]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, 15);
+
+      const latestTs = items[0]?.createdAt || '';
+      const latestSignature = `${pendingTxs.length}|${pendingBookings.length}|${pendingCancellations.length}|${latestTs}`;
+
+      return jsonResponse({
+        ok: true,
+        tenantId: tid,
+        pendingPaymentsCount: pendingTxs.length,
+        pendingBookingsCount: pendingBookings.length,
+        pendingCancellationsCount: pendingCancellations.length,
+        totalUnread: pendingTxs.length + pendingBookings.length + pendingCancellations.length,
+        items,
+        latestSignature,
+      });
     }
 
     // 6. CLOUDFLARE R2 MEDIA ROUTES (SUPPORTS NATIVE BINDING OR S3 SIGV4)

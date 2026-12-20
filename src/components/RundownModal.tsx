@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Booking, RundownItem, MUAProfile } from '../types/mua';
 import { formatIndonesianDate } from '../lib/fonnte';
+import { useConfirm } from './common/ConfirmDialog';
 import {
   Clock,
   Calendar,
@@ -34,6 +35,7 @@ export const RundownModal: React.FC<RundownModalProps> = ({
   canEdit = true,
   onSaveRundown,
 }) => {
+  const confirm = useConfirm();
   const [rundownItems, setRundownItems] = useState<RundownItem[]>([]);
   const [assignedAssistant, setAssignedAssistant] = useState<string>('');
   const [newTime, setNewTime] = useState<string>('');
@@ -128,7 +130,18 @@ export const RundownModal: React.FC<RundownModalProps> = ({
     setNewActivity('');
   };
 
-  const handleDeleteItem = (id: string) => {
+  const handleDeleteItem = async (id: string) => {
+    const target = rundownItems.find((i) => i.id === id);
+    const ok = await confirm({
+      title: 'Hapus Sesi Rundown?',
+      description: target
+        ? `Sesi "${target.activity}" (${target.time}) akan dihapus dari jadwal rundown ini.`
+        : 'Sesi rundown ini akan dihapus dari daftar.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus',
+      cancelLabel: 'Tidak',
+    });
+    if (!ok) return;
     setRundownItems(rundownItems.filter((i) => i.id !== id));
   };
 

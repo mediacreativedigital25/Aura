@@ -231,3 +231,123 @@ export function generateNextExpenseCode(
   return `CE${tCode}${ym}${String(maxSeq + 1).padStart(4, '0')}`;
 }
 
+const DOC_CODE_SEQ_REGEX = /^([A-Z]+)(?:[A-Z0-9]*?)(20\d{2}(?:0[1-9]|1[0-2]))(\d+)$/;
+
+/**
+ * Compares two document codes descending (newest / highest number first).
+ * Handles codes with optional tenantCode + YYYYMM + sequence (e.g. SO012026120005, IN012026120004,
+ * BL012026120003, BY012026120002, KB012026120001, CE012026120001).
+ */
+export function compareDocumentCodesDesc(a?: string, b?: string): number {
+  const strA = String(a || '').trim().toUpperCase();
+  const strB = String(b || '').trim().toUpperCase();
+  if (!strA && !strB) return 0;
+  if (!strA) return 1;
+  if (!strB) return -1;
+
+  const matchA = strA.match(DOC_CODE_SEQ_REGEX);
+  const matchB = strB.match(DOC_CODE_SEQ_REGEX);
+
+  if (matchA && matchB) {
+    const ymDiff = Number(matchB[2]) - Number(matchA[2]);
+    if (ymDiff !== 0) return ymDiff;
+    if (matchA[1] === matchB[1]) {
+      const seqDiff = Number(matchB[3]) - Number(matchA[3]);
+      if (seqDiff !== 0) return seqDiff;
+    }
+  }
+
+  return strB.localeCompare(strA, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+export function sortBookingsNewestFirst(
+  list: Booking[],
+  primaryField: 'so' | 'in' | 'bl' | 'bill' = 'so'
+): Booking[] {
+  return [...list].sort((a, b) => {
+    const getCode = (item: Booking) => {
+      if (primaryField === 'in') return item.inCode;
+      if (primaryField === 'bl') return item.blCode;
+      if (primaryField === 'bill') return item.inCode || item.blCode || item.soCode || item.bookingCode;
+      return item.soCode || item.bookingCode;
+    };
+
+    const codeA = getCode(a);
+    const codeB = getCode(b);
+
+    // For bill view where prefixes may mix (e.g. IN vs SO), only compare by code if both share the same prefix
+    const prefixA = String(codeA || '').trim().toUpperCase().match(/^([A-Z]+)/)?.[1] || '';
+    const prefixB = String(codeB || '').trim().toUpperCase().match(/^([A-Z]+)/)?.[1] || '';
+
+    if (primaryField !== 'bill' || (prefixA && prefixA === prefixB)) {
+      const codeDiff = compareDocumentCodesDesc(codeA, codeB);
+      if (codeDiff !== 0) return codeDiff;
+    }
+
+    const timeA = new Date(
+      (primaryField === 'in'
+        ? a.inCreatedAt
+        : primaryField === 'bl'
+        ? a.blConfirmedAt
+        : primaryField === 'bill'
+        ? a.inCreatedAt || a.createdAt
+        : a.createdAt) ||
+        a.createdAt ||
+        0
+    ).getTime();
+    const timeB = new Date(
+      (primaryField === 'in'
+        ? b.inCreatedAt
+        : primaryField === 'bl'
+        ? b.blConfirmedAt
+        : primaryField === 'bill'
+        ? b.inCreatedAt || b.createdAt
+        : b.createdAt) ||
+        b.createdAt ||
+        0
+    ).getTime();
+    if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeB !== timeA) {
+      return timeB - timeA;
+    }
+
+    return compareDocumentCodesDesc(a.soCode || a.bookingCode, b.soCode || b.bookingCode);
+  });
+}
+
+export function sortByNewestCodeOrDate<T extends { date?: string; createdAt?: string }>(
+  list: T[],
+  getCode: (item: T) => string | undefined
+): T[] {
+  return [...list].sort((a, b) => {
+    const codeDiff = compareDocumentCodesDesc(getCode(a), getCode(b));
+    if (codeDiff !== 0) return codeDiff;
+
+    const dateA = String(a.date || '').trim();
+    const dateB = String(b.date || '').trim();
+    if (dateA !== dateB) return dateB.localeCompare(dateA);
+
+    const timeA = new Date(a.createdAt || 0).getTime();
+    const timeB = new Date(b.createdAt || 0).getTime();
+    if (!Number.isNaN(timeA) && !Number.isNaN(timeB)) return timeB - timeA;
+    return 0;
+  });
+}
+
+export function sortByNewestDateThenCode<T extends { date?: string; createdAt?: string }>(
+  list: T[],
+  getCode: (item: T) => string | undefined
+): T[] {
+  return [...list].sort((a, b) => {
+    const dateA = String(a.date || '').trim();
+    const dateB = String(b.date || '').trim();
+    if (dateA !== dateB) return dateB.localeCompare(dateA);
+
+    const timeA = new Date(a.createdAt || 0).getTime();
+    const timeB = new Date(b.createdAt || 0).getTime();
+    if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeB !== timeA) {
+      return timeB - timeA;
+    }
+
+    return compareDocumentCodesDesc(getCode(a), getCode(b));
+  });
+}

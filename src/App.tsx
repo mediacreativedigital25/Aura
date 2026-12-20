@@ -322,6 +322,7 @@ export default function App() {
         cashAccounts={cashAccounts}
         paymentTransactions={paymentTransactions}
         onAddCashAccount={(acc) => store.addCashAccount(acc)}
+        onUpdateCashAccount={(acc) => store.updateCashAccount(acc)}
         onDeleteCashAccount={(id) => store.deleteCashAccount(id)}
         onAddPaymentTransaction={(tx) => store.addPaymentTransaction(tx)}
         onDeletePaymentTransaction={(id) => store.deletePaymentTransaction(id)}

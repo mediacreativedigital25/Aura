@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   ChangelogCategory,
   ChangelogChangeItem,
@@ -77,6 +78,7 @@ export const ChangelogPanel: React.FC<ChangelogPanelProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const confirm = useConfirm();
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [pageSize, setPageSize] = useState<PageSizeOption>(10);
@@ -236,12 +238,18 @@ export const ChangelogPanel: React.FC<ChangelogPanelProps> = ({
     setModalOpen(false);
   };
 
-  const handleDelete = (id: string, version: string) => {
+  const handleDelete = async (id: string, version: string) => {
     if (!canManage) return;
-    if (confirm(`Hapus catatan rilis versi ${version}?`)) {
-      const nextEntries = sortedList.filter((it) => it.id !== id);
-      onSaveChangelogs(nextEntries);
-    }
+    const ok = await confirm({
+      title: `Hapus Catatan Rilis ${version}?`,
+      description: 'Catatan versi ini akan dihapus dari riwayat changelog sistem.',
+      confirmLabel: 'Ya, Hapus',
+      cancelLabel: 'Tidak',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    const nextEntries = sortedList.filter((it) => it.id !== id);
+    onSaveChangelogs(nextEntries);
   };
 
   const hasActiveFilters = Boolean(

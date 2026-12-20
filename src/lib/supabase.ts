@@ -153,6 +153,8 @@ CREATE TABLE IF NOT EXISTS mua_cash_accounts (
   account_holder TEXT,
   opening_balance BIGINT NOT NULL DEFAULT 0,
   is_active BOOLEAN DEFAULT true,
+  show_in_checkout BOOLEAN NOT NULL DEFAULT true,
+  qris_image_url TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -230,6 +232,8 @@ ALTER TABLE mua_portfolio ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAU
 ALTER TABLE mua_reviews ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
 ALTER TABLE mua_schedule_blocks ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
 ALTER TABLE mua_cash_accounts ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE mua_cash_accounts ADD COLUMN IF NOT EXISTS show_in_checkout BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE mua_cash_accounts ADD COLUMN IF NOT EXISTS qris_image_url TEXT;
 ALTER TABLE mua_payment_transactions ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
 ALTER TABLE mua_atelier_config ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
 ALTER TABLE mua_users ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';

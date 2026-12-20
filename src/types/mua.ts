@@ -87,7 +87,9 @@ export type MessageTemplateKey =
   | 'reminder_h3'
   | 'reminder_h1'
   | 'reminder_h0'
-  | 'event_completed_review';
+  | 'event_completed_review'
+  | 'tenant_created_credential'
+  | 'user_created_credential';
 
 export interface MessageTemplateItem {
   enabled: boolean;
@@ -115,6 +117,29 @@ export interface RundownItem {
 }
 
 export type PaymentStatus = 'unpaid' | 'dp_paid' | 'paid_in_full';
+
+export type CancellationRefundPolicy = 'forfeit' | 'percent' | 'custom' | 'full';
+
+export interface BookingCancellationRecord {
+  status: 'pending' | 'approved' | 'rejected';
+  reason: string;
+  refundPolicy: CancellationRefundPolicy;
+  refundPercent: number;
+  refundAmount: number;
+  refundAccountId?: string;
+  refundAccountName?: string;
+  refundMethod?: 'Transfer Bank' | 'Tunai' | 'QRIS';
+  refundDate?: string;
+  refundReceiptUrl?: string;
+  refundReceiptCode?: string;
+  sendWhatsApp?: boolean;
+  requestedBy: string;
+  requestedByRole: UserRole;
+  requestedAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNotes?: string;
+}
 
 export interface Booking {
   id: string;
@@ -190,6 +215,19 @@ export interface Booking {
     lastSentAt?: string;
   };
   reminderLogs?: ReminderLog[];
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancellationReason?: string;
+  refundPolicy?: CancellationRefundPolicy;
+  refundPercent?: number;
+  refundAmount?: number;
+  refundAccountId?: string;
+  refundAccountName?: string;
+  refundMethod?: 'Transfer Bank' | 'Tunai' | 'QRIS';
+  refundDate?: string;
+  refundReceiptUrl?: string;
+  refundReceiptCode?: string;
+  cancellationRequest?: BookingCancellationRecord;
 }
 
 export interface PortfolioItem {
@@ -496,6 +534,10 @@ export interface GlobalServiceItem {
   division: string;
   billingCycle: BillingCycle;
   defaultPrice: number;
+  minDuration?: number;
+  monthlyPrice?: number;
+  yearlyPrice?: number;
+  yearlyMinDuration?: number;
   description: string;
   features?: string[];
   isPopular?: boolean;
@@ -505,8 +547,27 @@ export interface GlobalServiceItem {
 export type SubscriptionOrderStatus =
   | 'pending_payment'
   | 'waiting_confirmation'
+  | 'trial_active'
   | 'confirmed'
   | 'rejected';
+
+export type SubscriptionPaymentStage = 'dp' | 'pelunasan' | 'full';
+
+export interface SubscriptionPaymentRecord {
+  id: string;
+  stage: SubscriptionPaymentStage;
+  amount: number;
+  paymentMethod: 'transfer_bank' | 'qris' | 'virtual_account';
+  paymentBankName?: string;
+  paymentSenderName?: string;
+  paymentReceiptUrl?: string;
+  paymentNotes?: string;
+  status: 'waiting_confirmation' | 'confirmed' | 'rejected';
+  submittedAt: string;
+  confirmedAt?: string;
+  confirmedBy?: string;
+  rejectionReason?: string;
+}
 
 export interface TenantSubscriptionOrder {
   id: string;
@@ -518,7 +579,19 @@ export interface TenantSubscriptionOrder {
   serviceCode: string;
   serviceName: string;
   billingCycle: BillingCycle;
+  unitPrice?: number;
+  durationCount?: number;
+  minDuration?: number;
   amount: number;
+  paymentPlan?: 'dp' | 'full';
+  dpPercentage?: number;
+  dpAmount?: number;
+  paidAmount?: number;
+  remainingAmount?: number;
+  trialDays?: number;
+  trialStartedAt?: string;
+  trialEndsAt?: string;
+  dpConfirmedAt?: string;
   paymentMethod: 'transfer_bank' | 'qris' | 'virtual_account';
   paymentBankName?: string;
   paymentSenderName?: string;
@@ -533,6 +606,56 @@ export interface TenantSubscriptionOrder {
   confirmedBy?: string;
   rejectionReason?: string;
   activatedExpiresAt?: string;
+  paymentHistory?: SubscriptionPaymentRecord[];
+  contractData?: SubscriptionContractSignature;
+}
+
+export type ContractVerificationStatus = 'pending_verification' | 'verified' | 'rejected';
+
+export interface SubscriptionContractSignature {
+  contractNumber?: string;
+  orderId?: string;
+  ownerName: string;
+  businessName: string;
+  businessField: string;
+  whatsappNumber?: string;
+  agreementDate?: string;
+  clientSignatureDataUrl?: string;
+  clientSignedAt?: string;
+  clientSignedByName?: string;
+  providerSignatureDataUrl?: string;
+  providerSignedAt?: string;
+  providerSignedByName?: string;
+  signatureHash?: string;
+  verificationStatus?: ContractVerificationStatus;
+  verifiedAt?: string;
+  verifiedBy?: string;
+  verificationNotes?: string;
+  rejectedAt?: string;
+  rejectionReason?: string;
+}
+
+export interface SuperAdminContractListItem {
+  key: string;
+  sourceType: 'order' | 'tenant';
+  tenantId: string;
+  tenantSlug: string;
+  tenantName: string;
+  primaryDomain?: string;
+  ownerEmail?: string;
+  orderId?: string;
+  invoiceCode?: string;
+  serviceName?: string;
+  billingCycle?: BillingCycle;
+  durationCount?: number;
+  amount?: number;
+  paidAmount?: number;
+  remainingAmount?: number;
+  orderStatus?: SubscriptionOrderStatus;
+  createdAt?: string;
+  contractNumber: string;
+  verificationStatus: 'unsigned' | ContractVerificationStatus;
+  contractData: SubscriptionContractSignature;
 }
 
 export interface PlatformBillingConfig {
@@ -542,6 +665,11 @@ export interface PlatformBillingConfig {
   qrisImageUrl?: string;
   qrisNote?: string;
   whatsappContact?: string;
+  dpPercentage?: number;
+  trialDays?: number;
+  providerName?: string;
+  providerTagline?: string;
+  providerSignatureDataUrl?: string;
 }
 
 export interface TenantSummary {
@@ -569,11 +697,13 @@ export interface AuthUser {
 export interface CashBankAccount {
   id: string;
   name: string;
-  type: 'cash' | 'bank';
+  type: 'cash' | 'bank' | 'qris';
   accountNumber?: string;
   accountHolder?: string;
   openingBalance: number;
   isActive: boolean;
+  showInCheckout?: boolean;
+  qrisImageUrl?: string;
 }
 
 export type PaymentVerificationStatus = 'pending' | 'verified' | 'rejected';
@@ -589,7 +719,7 @@ export interface PaymentTransaction {
   accountId: string;
   accountName: string;
   direction: 'in' | 'out';
-  category: 'dp' | 'pelunasan' | 'lainnya' | 'operasional' | 'transfer';
+  category: 'dp' | 'pelunasan' | 'lainnya' | 'operasional' | 'transfer' | 'refund';
   amount: number;
   method: 'Transfer Bank' | 'Tunai' | 'QRIS';
   notes?: string;

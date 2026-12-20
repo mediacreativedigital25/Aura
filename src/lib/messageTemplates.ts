@@ -45,6 +45,17 @@ export const TEMPLATE_VARIABLES: TemplateVariableDef[] = [
   { token: '{artistName}', label: 'Nama Artist', example: 'Kak Aura' },
   { token: '{whatsappNumber}', label: 'WhatsApp Studio', example: '6281234567890' },
   { token: '{orderTrackingLink}', label: 'Link Cek Pesanan', example: 'https://studio.id/#pesanan/SO-2612-001' },
+  { token: '{tenantName}', label: 'Nama Studio / Tenant', example: 'Aura Atelier Studio' },
+  { token: '{tenantSlug}', label: 'Kode / Slug Tenant', example: 'aura-atelier' },
+  { token: '{domainUrl}', label: 'Domain Utama Studio', example: 'https://aura-atelier.aura-atelier.id' },
+  { token: '{loginUrl}', label: 'Link Login Dashboard', example: 'https://aura-atelier.aura-atelier.id/dashboard/' },
+  { token: '{ownerName}', label: 'Nama Owner', example: 'Mk. Nisa' },
+  { token: '{ownerEmail}', label: 'Email / Username Owner', example: 'owner@aura-atelier.id' },
+  { token: '{ownerPassword}', label: 'Password Sementara', example: 'Aura2026Secure!' },
+  { token: '{userName}', label: 'Nama Pengguna / Admin / Client', example: 'Siti Aminah' },
+  { token: '{userEmail}', label: 'Email / Username Akun', example: 'admin@studio.id' },
+  { token: '{userPassword}', label: 'Password Akun Baru', example: 'Admin2026Secure!' },
+  { token: '{role}', label: 'Peran Akun', example: 'Admin' },
 ];
 
 export const MESSAGE_TEMPLATE_DEFINITIONS: MessageTemplateDefinition[] = [
@@ -168,9 +179,79 @@ export const MESSAGE_TEMPLATE_DEFINITIONS: MessageTemplateDefinition[] = [
     automationSupported: true,
     suggestedVariables: ['{clientName}', '{serviceName}', '{atelierName}', '{artistName}', '{orderTrackingLink}'],
   },
+  {
+    key: 'tenant_created_credential',
+    category: 'orders',
+    categoryLabel: 'Pesanan & Pembayaran',
+    label: 'Notifikasi Kredensial & Akses Tenant Baru',
+    shortLabel: 'Kredensial Tenant',
+    triggerDescription: 'Dikirim kepada Owner saat studio/tenant baru dan akun Owner berhasil dibuat.',
+    automationSupported: false,
+    suggestedVariables: ['{tenantName}', '{domainUrl}', '{loginUrl}', '{ownerName}', '{ownerEmail}', '{ownerPassword}'],
+  },
+  {
+    key: 'user_created_credential',
+    category: 'orders',
+    categoryLabel: 'Pesanan & Pembayaran',
+    label: 'Notifikasi Kredensial Akun Admin & Client Baru',
+    shortLabel: 'Kredensial Akun Staff',
+    triggerDescription: 'Dikirim saat akun Admin atau Client baru berhasil ditambahkan.',
+    automationSupported: false,
+    suggestedVariables: ['{userName}', '{role}', '{loginUrl}', '{userEmail}', '{userPassword}', '{atelierName}'],
+  },
 ];
 
 export const DEFAULT_MESSAGE_TEMPLATES: MessageTemplatesMap = {
+  user_created_credential: {
+    enabled: true,
+    content: `Halo Kak *{userName}*, 👋
+
+Selamat! Akun *{role}* Anda pada studio *{atelierName}* telah berhasil dibuat dan siap digunakan.
+
+🌐 *INFORMASI AKSES DASHBOARD*
+• Nama Studio: *{atelierName}*
+• Login URL: *{loginUrl}*
+
+🔐 *KREDENSIAL AKUN {role}*
+• Nama: *{userName}*
+• Peran: *{role}*
+• Email / Username: *{userEmail}*
+• Password Sementara: *{userPassword}*
+
+📋 *CATATAN PENTING:*
+1. Simpan informasi login di atas dengan aman.
+2. Segera ganti password melalui menu *Profil Akun & Keamanan* setelah pertama kali masuk.
+
+Terima kasih! 🚀`,
+  },
+  tenant_created_credential: {
+    enabled: true,
+    content: `Halo Kak *{ownerName}*, 👋
+
+Selamat! Studio Anda di platform *Media Creative Digital* telah berhasil diaktivasi dan siap digunakan.
+
+Berikut adalah informasi akses resmi untuk pengelolaan studio *{tenantName}*:
+
+🌐 *INFORMASI AKSES STUDIO*
+• Nama Studio: *{tenantName}*
+• Domain Studio: *{domainUrl}*
+• Domain Login: *{loginUrl}*
+
+🔐 *KREDENSIAL AKUN OWNER*
+• Peran: *Owner Studio*
+• Username / Email: *{ownerEmail}*
+• Password Sementara: *{ownerPassword}*
+
+📋 *CATATAN PENTING:*
+1. Simpan informasi login di atas dengan aman.
+2. Anda disarankan segera mengganti password melalui menu *Profil Akun & Keamanan* setelah pertama kali masuk.
+3. Gunakan dashboard untuk mengatur profil, katalog paket, portofolio, serta memantau pesanan dan langganan.
+
+Jika ada pertanyaan atau kendala teknis, silakan hubungi tim support kami. Terima kasih! 🚀
+
+Hormat kami,
+*MEDIA CREATIVE DIGITAL*`,
+  },
   order_created: {
     enabled: true,
     content: `*NOTIFIKASI PESANAN DIBUAT* ✨
@@ -465,6 +546,18 @@ export function renderMessageTemplate(
     lastPaidAmount?: number;
     overdueDays?: number;
     appUrl?: string;
+    tenantName?: string;
+    tenantSlug?: string;
+    domainUrl?: string;
+    loginUrl?: string;
+    ownerName?: string;
+    ownerEmail?: string;
+    ownerPassword?: string;
+    userName?: string;
+    userEmail?: string;
+    username?: string;
+    userPassword?: string;
+    role?: string;
   }
 ): string {
   const total = Number(booking.totalPrice || 0);
@@ -499,6 +592,9 @@ export function renderMessageTemplate(
     ? `${baseUrl}/#pesanan/${trackingCode}`
     : `#pesanan/${trackingCode}`;
 
+  const defaultDomain = baseUrl || 'https://studio.id';
+  const defaultLogin = baseUrl ? `${baseUrl}/dashboard/` : 'https://studio.id/dashboard/';
+
   const replacements: Record<string, string> = {
     '{clientName}': booking.clientName || 'Kak Client',
     '{soCode}': soCode,
@@ -518,6 +614,18 @@ export function renderMessageTemplate(
     '{artistName}': profile.artistName || 'Tim Studio',
     '{whatsappNumber}': profile.whatsappNumber || '6281234567890',
     '{orderTrackingLink}': orderTrackingLink,
+    '{tenantName}': extra?.tenantName || profile.atelierName || 'Studio MUA',
+    '{tenantSlug}': extra?.tenantSlug || 'studio',
+    '{domainUrl}': extra?.domainUrl || defaultDomain,
+    '{loginUrl}': extra?.loginUrl || defaultLogin,
+    '{ownerName}': extra?.ownerName || 'Owner Studio',
+    '{ownerEmail}': extra?.ownerEmail || 'owner@studio.id',
+    '{ownerPassword}': extra?.ownerPassword || '********',
+    '{userName}': extra?.userName || booking.clientName || 'Pengguna Baru',
+    '{userEmail}': extra?.userEmail || extra?.username || 'user@studio.id',
+    '{username}': extra?.username || 'user',
+    '{userPassword}': extra?.userPassword || '********',
+    '{role}': extra?.role || 'Admin',
   };
 
   let output = templateText || '';

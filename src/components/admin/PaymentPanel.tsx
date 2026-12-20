@@ -22,10 +22,20 @@ import {
   PageSizeOption,
 } from './AdminFilterToolbar';
 import { isTxVerified, verifyPaymentTransaction } from '../../lib/store';
-import { getActiveDocumentTenantCode, normalizeTenantCode } from '../../lib/documentCodes';
+import {
+  getActiveDocumentTenantCode,
+  normalizeTenantCode,
+  sortBookingsNewestFirst,
+  sortByNewestCodeOrDate,
+  sortByNewestDateThenCode,
+} from '../../lib/documentCodes';
+import { readAndCompressImage, uploadMediaAsset } from '../../lib/imageUpload';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   Wallet,
   Landmark,
+  QrCode,
+  Upload,
   Plus,
   Printer,
   Download,
@@ -40,6 +50,8 @@ import {
   XCircle,
   Eye,
   AlertTriangle,
+  Pencil,
+  ArrowLeft,
 } from 'lucide-react';
 
 interface PaymentPanelProps {
@@ -52,12 +64,14 @@ interface PaymentPanelProps {
   authToken?: string;
   onUpdateBooking: (booking: Booking) => void;
   onAddCashAccount: (account: CashBankAccount) => void;
+  onUpdateCashAccount?: (account: CashBankAccount) => void;
   onDeleteCashAccount: (id: string) => void;
   onAddPaymentTransaction: (tx: PaymentTransaction) => void;
   onDeletePaymentTransaction: (id: string) => void;
   onOpenInvoice: (booking: Booking) => void;
   onViewReceipt?: (url: string) => void;
   onSwitchToBills?: () => void;
+  onSwitchToReceive?: () => void;
 }
 
 function getTodayDateString(): string {
@@ -106,13 +120,16 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   authToken,
   onUpdateBooking,
   onAddCashAccount,
+  onUpdateCashAccount,
   onDeleteCashAccount,
   onAddPaymentTransaction,
   onDeletePaymentTransaction,
   onOpenInvoice,
   onViewReceipt,
   onSwitchToBills,
+  onSwitchToReceive,
 }) => {
+  const confirm = useConfirm();
   // List Tagihan (Unpaid Bills) State
   const [billsSearch, setBillsSearch] = useState('');
   const [billsFilter, setBillsFilter] = useState<'all' | 'unpaid' | 'dp' | 'overdue'>('all');
@@ -137,6 +154,30 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   const [rejectionReasonInput, setRejectionReasonInput] = useState('');
   const [verifyError, setVerifyError] = useState('');
 
+  // Full-Page Detail / Edit & Verifikasi Pembayaran State
+  const [reviewTargetTx, setReviewTargetTx] = useState<PaymentTransaction | null>(null);
+  const [reviewAmount, setReviewAmount] = useState('');
+  const [reviewAccountId, setReviewAccountId] = useState('');
+  const [reviewMethod, setReviewMethod] = useState<'Transfer Bank' | 'QRIS' | 'Tunai'>('Transfer Bank');
+  const [reviewCategory, setReviewCategory] = useState<'dp' | 'pelunasan'>('dp');
+  const [reviewDate, setReviewDate] = useState(getTodayDateString);
+  const [reviewNotes, setReviewNotes] = useState('');
+  const [reviewRejectMode, setReviewRejectMode] = useState(false);
+  const [reviewRejectReason, setReviewRejectReason] = useState('');
+
+  const openReviewModal = (tx: PaymentTransaction) => {
+    setVerifyError('');
+    setReviewTargetTx(tx);
+    setReviewAmount(String(tx.amount || 0));
+    setReviewAccountId(tx.accountId || cashAccounts[0]?.id || '');
+    setReviewMethod(tx.method || 'Transfer Bank');
+    setReviewCategory(tx.category === 'pelunasan' ? 'pelunasan' : 'dp');
+    setReviewDate(tx.date || getTodayDateString());
+    setReviewNotes(tx.notes || '');
+    setReviewRejectMode(false);
+    setReviewRejectReason('');
+  };
+
   // Modal Terima Pembayaran State (shared across List Tagihan & Terima Pembayaran)
   const [receiveModalOpen, setReceiveModalOpen] = useState(false);
   const [selectedBookingId, setSelectedBookingId] = useState('');
@@ -158,10 +199,15 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   const [cashPage, setCashPage] = useState(1);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [newAccName, setNewAccName] = useState('');
-  const [newAccType, setNewAccType] = useState<'cash' | 'bank'>('bank');
+  const [newAccType, setNewAccType] = useState<'cash' | 'bank' | 'qris'>('bank');
   const [newAccNumber, setNewAccNumber] = useState('');
   const [newAccHolder, setNewAccHolder] = useState('');
   const [newAccOpening, setNewAccOpening] = useState<number>(0);
+  const [newAccShowInCheckout, setNewAccShowInCheckout] = useState<boolean>(true);
+  const [newAccQrisImageUrl, setNewAccQrisImageUrl] = useState<string>('');
+  const [isUploadingNewQris, setIsUploadingNewQris] = useState<boolean>(false);
+  const [uploadingQrisAccountId, setUploadingQrisAccountId] = useState<string | null>(null);
+  const [qrisUploadError, setQrisUploadError] = useState<string>('');
 
   const [mutationModalOpen, setMutationModalOpen] = useState(false);
   const [mutDirection, setMutDirection] = useState<'in' | 'out'>('out');
@@ -178,7 +224,10 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   const [reportView, setReportView] = useState<'cashflow' | 'receivables' | 'accounts' | 'services'>('cashflow');
 
   const activeBookings = bookings.filter((b) => b.status !== 'cancelled');
-  const outstandingBookings = activeBookings.filter((b) => Math.max(0, b.totalPrice - b.dpPaid) > 0);
+  const outstandingBookings = sortBookingsNewestFirst(
+    activeBookings.filter((b) => Math.max(0, b.totalPrice - b.dpPaid) > 0),
+    'bill'
+  );
 
   // Account Balances Calculation (only verified transactions affect balance)
   const accountStats = cashAccounts.map((acc) => {
@@ -285,9 +334,75 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     setTimeout(() => setReceiveNotice(''), 4500);
   };
 
+  const uploadQrisImageFile = async (file: File): Promise<string> => {
+    try {
+      const uploaded = await uploadMediaAsset(file, {
+        folder: 'misc',
+        maxWidth: 900,
+        quality: 0.9,
+        authToken,
+      });
+      return uploaded.url;
+    } catch {
+      return await readAndCompressImage(file, 900, 0.88, true);
+    }
+  };
+
+  const handleNewQrisFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setQrisUploadError('');
+    setIsUploadingNewQris(true);
+    try {
+      const url = await uploadQrisImageFile(file);
+      setNewAccQrisImageUrl(url);
+    } catch (err: unknown) {
+      setQrisUploadError(
+        err instanceof Error ? err.message : 'Gagal memproses gambar QRIS.'
+      );
+    } finally {
+      setIsUploadingNewQris(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleCardQrisFileChange = async (
+    acc: CashBankAccount,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file || !onUpdateCashAccount) return;
+    setQrisUploadError('');
+    setUploadingQrisAccountId(acc.id);
+    try {
+      const url = await uploadQrisImageFile(file);
+      onUpdateCashAccount({
+        id: acc.id,
+        name: acc.name,
+        type: acc.type,
+        accountNumber: acc.accountNumber,
+        accountHolder: acc.accountHolder,
+        openingBalance: acc.openingBalance,
+        isActive: acc.isActive,
+        showInCheckout: acc.showInCheckout,
+        qrisImageUrl: url,
+      });
+      setReceiveNotice(`Gambar QRIS untuk ${acc.name} berhasil diperbarui.`);
+      setTimeout(() => setReceiveNotice(''), 4000);
+    } catch (err: unknown) {
+      setQrisUploadError(
+        err instanceof Error ? err.message : 'Gagal memproses gambar QRIS.'
+      );
+    } finally {
+      setUploadingQrisAccountId(null);
+      e.target.value = '';
+    }
+  };
+
   const handleCreateAccount = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAccName.trim()) return;
+    const isCheckoutType = newAccType === 'bank' || newAccType === 'qris';
     onAddCashAccount({
       id: `acc-${Date.now()}`,
       name: newAccName.trim(),
@@ -296,12 +411,17 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       accountHolder: newAccHolder.trim() || undefined,
       openingBalance: Math.max(0, newAccOpening),
       isActive: true,
+      showInCheckout: isCheckoutType ? newAccShowInCheckout : false,
+      qrisImageUrl: newAccType === 'qris' && newAccQrisImageUrl ? newAccQrisImageUrl : undefined,
     });
     setAccountModalOpen(false);
     setNewAccName('');
     setNewAccNumber('');
     setNewAccHolder('');
     setNewAccOpening(0);
+    setNewAccShowInCheckout(true);
+    setNewAccQrisImageUrl('');
+    setQrisUploadError('');
   };
 
   const handleSubmitMutation = (e: React.FormEvent) => {
@@ -532,12 +652,26 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       (b) => computeBookingOverdueDays(b) > 0
     ).length;
 
+    // Map pending incoming proofs per bookingId so List Tagihan shows real-time verification state
+    const pendingByBookingMap = new Map<string, { count: number; total: number }>();
+    for (const tx of paymentTransactions) {
+      if (tx.direction !== 'in' || tx.verificationStatus !== 'pending' || !tx.bookingId) continue;
+      const cur = pendingByBookingMap.get(tx.bookingId) || { count: 0, total: 0 };
+      pendingByBookingMap.set(tx.bookingId, {
+        count: cur.count + 1,
+        total: cur.total + tx.amount,
+      });
+    }
+    const pendingBillsCount = outstandingBookings.filter((b) =>
+      pendingByBookingMap.has(b.id)
+    ).length;
+
     const filteredBills = outstandingBookings.filter((b) => {
       const overdueDays = computeBookingOverdueDays(b);
       if (billsFilter === 'unpaid' && b.dpPaid > 0) return false;
       if (billsFilter === 'dp' && b.dpPaid <= 0) return false;
       if (billsFilter === 'overdue' && overdueDays <= 0) return false;
-      if (!matchesDateRange(b.eventDate, billsDateFrom, billsDateTo)) return false;
+      if (!matchesDateRange(b.inCreatedAt || b.createdAt, billsDateFrom, billsDateTo)) return false;
 
       const q = billsSearch.trim().toLowerCase();
       if (!q) return true;
@@ -561,7 +695,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       <div className="space-y-4">
         <AdminFilterToolbar
           showDateRange
-          dateLabel="Rentang Tgl Acara"
+          dateLabel="Rentang Tgl Transaksi"
           dateFrom={billsDateFrom}
           dateTo={billsDateTo}
           onDateFromChange={(v) => {
@@ -623,6 +757,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
               </p>
               <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
                 {unpaidZeroCount} belum bayar · {dpOnlyCount} DP terbayar
+                {pendingBillsCount > 0 ? ` · ${pendingBillsCount} pending verifikasi` : ''}
               </p>
             </div>
             <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
@@ -645,7 +780,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
             </div>
           </div>
 
-          {/* Unpaid Bills Table - Mantis Style */}
+          {/* Unpaid Bills Table - Read-Only (No Actions) */}
           <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[13px] text-[#262626]">
@@ -654,9 +789,9 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                     <th className="p-3.5 w-10">No</th>
                     <th className="p-3.5">Kode Client</th>
                     <th className="p-3.5">Dokumen</th>
-                    <th className="p-3.5">Klien &amp; Acara</th>
-                    <th className="p-3.5 text-right">Netto</th>
-                    <th className="p-3.5 text-right">Terbayar</th>
+                    <th className="p-3.5">Tanggal</th>
+                    <th className="p-3.5">Nama Client</th>
+                    <th className="p-3.5 text-right">Tagihan</th>
                     <th className="p-3.5 text-right">Sisa Tagihan</th>
                     <th className="p-3.5">Status</th>
                   </tr>
@@ -666,26 +801,25 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                     const rowNo = (pagedBills.startIdx || 1) + idx;
                     const remaining = Math.max(0, b.totalPrice - b.dpPaid);
                     const overdueDays = computeBookingOverdueDays(b);
+                    const pendingInfo = pendingByBookingMap.get(b.id);
+                    const primaryDoc = b.inCode || b.blCode || b.soCode || b.bookingCode;
                     return (
                       <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
                         <td className="p-3.5 tabular-nums text-[#8C8C8C]">{rowNo}</td>
                         <td className="p-3.5 font-mono font-semibold text-slate-800 tabular-nums whitespace-nowrap">
                           {b.clientCode || '-'}
                         </td>
-                        <td className="p-3.5 font-mono text-[#262626] tabular-nums whitespace-nowrap">
-                          {b.inCode || b.blCode || b.soCode || b.bookingCode}
+                        <td className="p-3.5 font-mono font-semibold text-[#262626] tabular-nums whitespace-nowrap">
+                          {primaryDoc}
                         </td>
-                        <td className="p-3.5">
-                          <span className="font-semibold text-[#262626] block">{b.clientName}</span>
-                          <span className="text-[11px] text-[#8C8C8C]">
-                            {b.serviceName} · {formatIndonesianDate(b.eventDate)}
-                          </span>
+                        <td className="p-3.5 tabular-nums whitespace-nowrap">
+                          {formatIndonesianDate(b.inCreatedAt || b.createdAt)}
+                        </td>
+                        <td className="p-3.5 font-semibold text-[#262626]">
+                          {b.clientName}
                         </td>
                         <td className="p-3.5 text-right font-medium tabular-nums whitespace-nowrap">
                           {formatRupiah(b.totalPrice)}
-                        </td>
-                        <td className="p-3.5 text-right text-[#389E0D] font-medium tabular-nums whitespace-nowrap">
-                          {formatRupiah(b.dpPaid)}
                         </td>
                         <td className="p-3.5 text-right font-bold text-[#D48806] tabular-nums whitespace-nowrap">
                           {formatRupiah(remaining)}
@@ -696,10 +830,16 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                               b.dpPaid > 0 ? 'text-[#D48806]' : 'text-[#CF1322]'
                             }`}
                           >
-                            {b.dpPaid > 0 ? 'DP Terbayar' : 'Belum Bayar'}
+                            {b.dpPaid > 0 ? 'DP / Cicilan' : 'Belum Bayar'}
                           </span>
+                          {pendingInfo && (
+                            <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-[#FFFBE6] border border-[#FFE58F] text-[10px] font-semibold text-[#AD6800] tabular-nums">
+                              <Clock className="w-2.5 h-2.5" />
+                              Pending {formatRupiah(pendingInfo.total)}
+                            </span>
+                          )}
                           {overdueDays > 0 && (
-                            <span className="text-[11px] text-[#CF1322] tabular-nums">
+                            <span className="text-[11px] text-[#CF1322] tabular-nums block mt-0.5">
                               Terlambat {overdueDays} hari
                             </span>
                           )}
@@ -755,7 +895,15 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     const handleVerifyAction = async (
       tx: PaymentTransaction,
       action: 'verify' | 'reject',
-      reason?: string
+      reason?: string,
+      edits?: {
+        amount?: number;
+        accountId?: string;
+        method?: 'Transfer Bank' | 'QRIS' | 'Tunai';
+        category?: 'dp' | 'pelunasan';
+        date?: string;
+        notes?: string;
+      }
     ) => {
       if (!authToken) {
         setVerifyError('Sesi login tidak ditemukan. Silakan masuk ulang.');
@@ -769,19 +917,38 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
           txId: tx.id,
           action,
           rejectionReason: reason,
+          ...(edits || {}),
         });
         if (res.ok) {
           if (res.booking) {
             onUpdateBooking(res.booking);
           }
-          setReceiveNotice(
-            action === 'verify'
-              ? `Pembayaran ${tx.receiptCode} (${formatRupiah(tx.amount)}) berhasil diverifikasi dan masuk ke kas.`
-              : `Bukti pembayaran ${tx.receiptCode} ditolak.`
-          );
+          const finalAmount = edits?.amount ?? tx.amount;
+          if (action === 'verify') {
+            const blNote =
+              res.blNewlyIssued && res.booking?.blCode
+                ? ` Kode BL ${res.booking.blCode} otomatis terbit & status naik ke Confirmed.`
+                : '';
+            const waNotes: string[] = [];
+            if (res.clientNotified) waNotes.push('Client');
+            if (res.ownerNotified) waNotes.push('Owner');
+            const waSuffix =
+              waNotes.length > 0 ? ` Notifikasi WA terkirim ke ${waNotes.join(' & ')}.` : '';
+            setReceiveNotice(
+              `Pembayaran ${tx.receiptCode} (${formatRupiah(finalAmount)}) berhasil di-approve dan masuk ke kas.${blNote}${waSuffix}`
+            );
+          } else {
+            const waSuffix = res.clientNotified
+              ? ' Info penolakan telah dikirim ke WhatsApp client.'
+              : '';
+            setReceiveNotice(`Bukti pembayaran ${tx.receiptCode} ditolak.${waSuffix}`);
+          }
+          setReviewTargetTx(null);
+          setReviewRejectMode(false);
+          setReviewRejectReason('');
           setRejectTargetTx(null);
           setRejectionReasonInput('');
-          setTimeout(() => setReceiveNotice(''), 6000);
+          setTimeout(() => setReceiveNotice(''), 7000);
         } else {
           setVerifyError(res.error || 'Gagal memproses verifikasi pembayaran.');
         }
@@ -790,24 +957,27 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       }
     };
 
-    const filteredHistory = incomingPayments.filter((tx) => {
-      const txStatus = tx.verificationStatus || 'verified';
-      if (historyStatusFilter !== 'all' && txStatus !== historyStatusFilter) return false;
-      if (historyCategoryFilter !== 'all' && tx.category !== historyCategoryFilter) return false;
-      if (historyAccountFilter !== 'all' && tx.accountId !== historyAccountFilter) return false;
-      if (!matchesDateRange(tx.date, historyDateFrom, historyDateTo)) return false;
-      const q = historySearch.trim().toLowerCase();
-      if (!q) return true;
-      return (
-        tx.receiptCode.toLowerCase().includes(q) ||
-        (tx.clientName || '').toLowerCase().includes(q) ||
-        (tx.clientCode || '').toLowerCase().includes(q) ||
-        (tx.invoiceCode || '').toLowerCase().includes(q) ||
-        (tx.senderName || '').toLowerCase().includes(q) ||
-        (tx.notes || '').toLowerCase().includes(q) ||
-        tx.accountName.toLowerCase().includes(q)
-      );
-    });
+    const filteredHistory = sortByNewestCodeOrDate(
+      incomingPayments.filter((tx) => {
+        const txStatus = tx.verificationStatus || 'verified';
+        if (historyStatusFilter !== 'all' && txStatus !== historyStatusFilter) return false;
+        if (historyCategoryFilter !== 'all' && tx.category !== historyCategoryFilter) return false;
+        if (historyAccountFilter !== 'all' && tx.accountId !== historyAccountFilter) return false;
+        if (!matchesDateRange(tx.date, historyDateFrom, historyDateTo)) return false;
+        const q = historySearch.trim().toLowerCase();
+        if (!q) return true;
+        return (
+          tx.receiptCode.toLowerCase().includes(q) ||
+          (tx.clientName || '').toLowerCase().includes(q) ||
+          (tx.clientCode || '').toLowerCase().includes(q) ||
+          (tx.invoiceCode || '').toLowerCase().includes(q) ||
+          (tx.senderName || '').toLowerCase().includes(q) ||
+          (tx.notes || '').toLowerCase().includes(q) ||
+          tx.accountName.toLowerCase().includes(q)
+        );
+      }),
+      (tx) => tx.receiptCode
+    );
 
     const pagedHistory = paginateList(filteredHistory, historyPageSize, historyPage);
     const hasHistoryFilters = Boolean(
@@ -818,6 +988,450 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
         historyCategoryFilter !== 'all' ||
         historyStatusFilter !== 'all'
     );
+
+    if (reviewTargetTx) {
+      const linked = bookings.find((b) => b.id === reviewTargetTx.bookingId);
+      const totalBill = linked?.totalPrice || 0;
+      const paidSoFar = linked?.dpPaid || 0;
+      const remainingBill = Math.max(0, totalBill - paidSoFar);
+      const txStatus = reviewTargetTx.verificationStatus || 'verified';
+      const isPending = txStatus === 'pending';
+      const isRejected = txStatus === 'rejected';
+      const isBusy = verifyingTxId === reviewTargetTx.id;
+      const parsedAmount = Math.max(0, parseInt(reviewAmount.replace(/[^\d]/g, ''), 10) || 0);
+
+      return (
+        <>
+          <div className="space-y-4 max-w-5xl">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  setReviewTargetTx(null);
+                  setReviewRejectMode(false);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E6EBF1] hover:border-[#1677FF] text-xs font-medium text-[#595959] hover:text-[#1677FF] transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Kembali ke Daftar Pembayaran</span>
+              </button>
+
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                  isPending
+                    ? 'bg-[#FFFBE6] text-[#AD6800] border-[#FFE58F]'
+                    : isRejected
+                    ? 'bg-[#FFF1F0] text-[#CF1322] border-[#FFA39E]'
+                    : 'bg-[#F6FFED] text-[#389E0D] border-[#B7EB8F]'
+                }`}
+              >
+                {isPending ? (
+                  <Clock className="w-3.5 h-3.5" />
+                ) : isRejected ? (
+                  <XCircle className="w-3.5 h-3.5" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isPending
+                    ? 'Pending Verifikasi'
+                    : isRejected
+                    ? 'Ditolak'
+                    : 'Terverifikasi'}
+                </span>
+              </span>
+            </div>
+
+            <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_2px_8px_rgba(0,0,0,0.04)] overflow-hidden text-xs">
+              <div className="px-5 py-4 border-b border-[#F0F0F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#1677FF] block">
+                    {isPending ? 'Detail & Verifikasi Pembayaran' : 'Detail Bukti Pembayaran'}
+                  </span>
+                  <h3 className="text-base sm:text-lg font-bold text-[#262626] font-mono mt-0.5">
+                    {reviewTargetTx.receiptCode}
+                  </h3>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {linked && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenInvoice(linked)}
+                      className="px-3 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-[#F0F0F0] border border-[#E6EBF1] text-[#595959] font-medium inline-flex items-center gap-1.5"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Print Faktur</span>
+                    </button>
+                  )}
+                  {!isPending && linked && remainingBill > 0 && linked.status !== 'cancelled' && (
+                    <button
+                      type="button"
+                      onClick={() => openReceiveModalForBooking(linked)}
+                      className="px-3 py-1.5 rounded-lg bg-[#1677FF] hover:bg-[#0958D9] text-white font-medium inline-flex items-center gap-1.5"
+                    >
+                      <Receipt className="w-3.5 h-3.5" />
+                      <span>Catat Bayar Sisa</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-4 sm:p-5 space-y-4">
+                {verifyError && (
+                  <div className="p-3 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-[#A8071A] text-xs flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{verifyError}</span>
+                  </div>
+                )}
+
+                {isRejected && reviewTargetTx.rejectionReason && (
+                  <div className="p-3 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-[#A8071A] text-xs">
+                    <strong>Alasan Ditolak:</strong> {reviewTargetTx.rejectionReason}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                  {/* Left: Proof preview */}
+                  <div className="md:col-span-5 space-y-3">
+                    <div className="rounded-xl border border-[#E6EBF1] bg-[#FAFAFA] overflow-hidden">
+                      <div className="px-3 py-2 border-b border-[#F0F0F0] flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-[#595959]">Foto Bukti Transfer</span>
+                        {reviewTargetTx.receiptUrl && onViewReceipt && (
+                          <button
+                            type="button"
+                            onClick={() => onViewReceipt(reviewTargetTx.receiptUrl!)}
+                            className="text-[#1677FF] hover:underline font-medium inline-flex items-center gap-1"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Perbesar</span>
+                          </button>
+                        )}
+                      </div>
+                      {reviewTargetTx.receiptUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => onViewReceipt?.(reviewTargetTx.receiptUrl!)}
+                          className="w-full block bg-white p-2"
+                          title="Klik untuk memperbesar bukti transfer"
+                        >
+                          <img
+                            src={reviewTargetTx.receiptUrl}
+                            alt={`Bukti ${reviewTargetTx.receiptCode}`}
+                            className="w-full max-h-72 object-contain rounded-lg mx-auto"
+                          />
+                        </button>
+                      ) : (
+                        <div className="p-8 text-center text-[#8C8C8C] text-[11px]">
+                          Tidak ada lampiran gambar bukti transfer.
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-[#E6EBF1] bg-[#FAFAFA] p-3 space-y-1.5 text-[11px]">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#8C8C8C]">Nama Pengirim</span>
+                        <span className="font-semibold text-[#262626] text-right">
+                          {reviewTargetTx.senderName || '-'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#8C8C8C]">Tanggal Transaksi</span>
+                        <span className="text-[#595959] tabular-nums text-right">
+                          {formatIndonesianDate(reviewTargetTx.date)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#8C8C8C]">Dikirim Pada</span>
+                        <span className="text-[#595959] tabular-nums text-right">
+                          {reviewTargetTx.createdAt
+                            ? new Date(reviewTargetTx.createdAt).toLocaleString('id-ID')
+                            : formatIndonesianDate(reviewTargetTx.date)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#8C8C8C]">Sumber Input</span>
+                        <span className="text-[#595959] text-right">
+                          {reviewTargetTx.submittedBy === 'client' ? 'Client (Cek Pesanan)' : 'Admin Studio'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right: SO -> IN -> BL info + editable/read-only fields */}
+                  <div className="md:col-span-7 space-y-3.5">
+                    {linked && (
+                      <div className="rounded-xl border border-[#D6E4FF] bg-[#F0F7FF] p-3.5 space-y-2 text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-[#1677FF] uppercase tracking-wider text-[10px]">
+                            Ringkasan Pesanan (SO → Invoice → BL)
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-white border border-[#91CAFF] text-[#0958D9] font-semibold capitalize">
+                            {linked.status}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className="bg-white rounded-lg p-2 border border-[#E6F4FF]">
+                            <span className="block text-[10px] text-[#8C8C8C]">Sales Order</span>
+                            <span className="font-mono font-semibold text-[#262626] truncate block">
+                              {linked.soCode || linked.bookingCode}
+                            </span>
+                          </div>
+                          <div className="bg-white rounded-lg p-2 border border-[#E6F4FF]">
+                            <span className="block text-[10px] text-[#8C8C8C]">Invoice</span>
+                            <span className="font-mono font-semibold text-[#262626] truncate block">
+                              {linked.inCode || reviewTargetTx.invoiceCode || '-'}
+                            </span>
+                          </div>
+                          <div className="bg-white rounded-lg p-2 border border-[#E6F4FF]">
+                            <span className="block text-[10px] text-[#8C8C8C]">Booking List</span>
+                            <span className="font-mono font-semibold text-[#1677FF] truncate block">
+                              {linked.blCode || 'Terbit saat Approve'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap justify-between gap-1 pt-1 border-t border-[#D6E4FF]">
+                          <span className="text-[#595959]">
+                            Client: <strong className="text-[#262626]">{linked.clientName}</strong>
+                          </span>
+                          <span className="text-[#595959] truncate max-w-[240px]">
+                            {linked.serviceName}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] tabular-nums">
+                          <div>
+                            <span className="text-[#8C8C8C] block text-[10px]">Total Tagihan</span>
+                            <strong className="text-[#262626]">{formatRupiah(totalBill)}</strong>
+                          </div>
+                          <div>
+                            <span className="text-[#8C8C8C] block text-[10px]">Sudah Masuk</span>
+                            <strong className="text-[#389E0D]">{formatRupiah(paidSoFar)}</strong>
+                          </div>
+                          <div>
+                            <span className="text-[#8C8C8C] block text-[10px]">Sisa Tagihan</span>
+                            <strong className="text-[#D48806]">{formatRupiah(remainingBill)}</strong>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {isPending ? (
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#595959] mb-1">
+                              Nominal Masuk (Rp) *
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={reviewAmount}
+                              onChange={(e) => setReviewAmount(e.target.value)}
+                              className="w-full h-9 px-3 border border-[#E6EBF1] rounded-lg bg-[#FAFAFA] text-[#262626] font-semibold tabular-nums focus:outline-none focus:border-[#1677FF] focus:bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#595959] mb-1">
+                              Tanggal Bayar
+                            </label>
+                            <input
+                              type="date"
+                              value={reviewDate}
+                              onChange={(e) => setReviewDate(e.target.value)}
+                              className="w-full h-9 px-3 border border-[#E6EBF1] rounded-lg bg-[#FAFAFA] text-[#262626] focus:outline-none focus:border-[#1677FF] focus:bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#595959] mb-1">
+                              Akun Kas / Bank Tujuan
+                            </label>
+                            <select
+                              value={reviewAccountId}
+                              onChange={(e) => setReviewAccountId(e.target.value)}
+                              className="w-full h-9 px-2.5 border border-[#E6EBF1] rounded-lg bg-[#FAFAFA] text-[#262626] focus:outline-none focus:border-[#1677FF] focus:bg-white"
+                            >
+                              {cashAccounts.map((acc) => (
+                                <option key={acc.id} value={acc.id}>
+                                  {acc.name} {acc.accountNumber ? `(${acc.accountNumber})` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#595959] mb-1">
+                              Metode Pembayaran
+                            </label>
+                            <select
+                              value={reviewMethod}
+                              onChange={(e) => setReviewMethod(e.target.value as 'Transfer Bank' | 'QRIS' | 'Tunai')}
+                              className="w-full h-9 px-2.5 border border-[#E6EBF1] rounded-lg bg-[#FAFAFA] text-[#262626] focus:outline-none focus:border-[#1677FF] focus:bg-white"
+                            >
+                              <option value="Transfer Bank">Transfer Bank</option>
+                              <option value="QRIS">QRIS</option>
+                              <option value="Tunai">Tunai</option>
+                            </select>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-semibold text-[#595959] mb-1">
+                              Kategori Pembayaran
+                            </label>
+                            <select
+                              value={reviewCategory}
+                              onChange={(e) => setReviewCategory(e.target.value as 'dp' | 'pelunasan')}
+                              className="w-full h-9 px-2.5 border border-[#E6EBF1] rounded-lg bg-[#FAFAFA] text-[#262626] focus:outline-none focus:border-[#1677FF] focus:bg-white"
+                            >
+                              <option value="dp">DP / Cicilan Pembayaran</option>
+                              <option value="pelunasan">Pelunasan</option>
+                            </select>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-semibold text-[#595959] mb-1">
+                              Catatan Transaksi
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={reviewNotes}
+                              onChange={(e) => setReviewNotes(e.target.value)}
+                              placeholder="Catatan verifikasi atau referensi mutasi..."
+                              className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg bg-[#FAFAFA] text-[#262626] focus:outline-none focus:border-[#1677FF] focus:bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        {reviewRejectMode && (
+                          <div className="p-3 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] space-y-2">
+                            <label className="block text-[11px] font-semibold text-[#CF1322]">
+                              Alasan Penolakan Bukti Transfer *
+                            </label>
+                            <textarea
+                              rows={2}
+                              autoFocus
+                              value={reviewRejectReason}
+                              onChange={(e) => setReviewRejectReason(e.target.value)}
+                              placeholder="Contoh: Foto buram / nominal transfer tidak sesuai / dana belum masuk mutasi rekening."
+                              className="w-full px-3 py-2 border border-[#FFA39E] rounded-lg bg-white text-[#262626] focus:outline-none focus:border-[#CF1322]"
+                            />
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
+                        <div>
+                          <span className="text-[10px] text-[#8C8C8C] block">Nominal</span>
+                          <strong className="text-base text-[#262626] tabular-nums">
+                            {formatRupiah(reviewTargetTx.amount)}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-[#8C8C8C] block">Kategori</span>
+                          <strong className="text-[#262626]">
+                            {reviewTargetTx.category === 'pelunasan' ? 'Pelunasan' : 'DP / Cicilan'}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-[#8C8C8C] block">Akun Kas / Bank</span>
+                          <span className="font-medium text-[#262626]">
+                            {reviewTargetTx.accountName}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-[#8C8C8C] block">Metode</span>
+                          <span className="font-medium text-[#262626]">
+                            {reviewTargetTx.method}
+                          </span>
+                        </div>
+                        {reviewTargetTx.notes && (
+                          <div className="col-span-2 pt-2 border-t border-[#F0F0F0]">
+                            <span className="text-[10px] text-[#8C8C8C] block">Catatan</span>
+                            <p className="text-[#262626]">{reviewTargetTx.notes}</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {isPending && (
+                <div className="px-5 py-3.5 bg-[#FAFAFA] border-t border-[#F0F0F0] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => {
+                      setReviewTargetTx(null);
+                      setReviewRejectMode(false);
+                    }}
+                    className="w-full sm:w-auto px-4 py-2 rounded-xl border border-[#D9D9D9] bg-white text-[#595959] hover:border-[#1677FF] hover:text-[#1677FF] font-semibold"
+                  >
+                    Batal
+                  </button>
+                  <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        if (!reviewRejectMode) {
+                          setReviewRejectMode(true);
+                          return;
+                        }
+                        const reason =
+                          reviewRejectReason.trim() ||
+                          'Bukti transfer tidak sesuai atau belum terbaca.';
+                        const ok = await confirm({
+                          title: 'Tolak Bukti Pembayaran?',
+                          description: `Bukti ${reviewTargetTx.receiptCode} akan ditolak dengan alasan "${reason}". Info penolakan dikirim ke WhatsApp client.`,
+                          variant: 'danger',
+                          confirmLabel: 'Ya, Tolak',
+                          cancelLabel: 'Tidak',
+                        });
+                        if (!ok) return;
+                        await handleVerifyAction(reviewTargetTx, 'reject', reason);
+                      }}
+                      className="w-full sm:w-auto px-4 py-2 rounded-xl bg-white hover:bg-[#FFF1F0] text-[#CF1322] border border-[#FFA39E] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <XCircle className="w-4 h-4" />
+                      <span>{reviewRejectMode ? 'Konfirmasi Tolak' : 'Tolak Bukti'}</span>
+                    </button>
+                    {!reviewRejectMode && (
+                      <button
+                        type="button"
+                        disabled={isBusy || parsedAmount <= 0}
+                        onClick={async () => {
+                          const targetAccName =
+                            cashAccounts.find((a) => a.id === reviewAccountId)?.name ||
+                            reviewTargetTx.accountName;
+                          const ok = await confirm({
+                            title: 'Approve & Masukkan Kas?',
+                            description: `Setujui ${reviewTargetTx.receiptCode} sebesar ${formatRupiah(parsedAmount)} ke "${targetAccName}"?${linked && !linked.blCode ? ' Kode Booking List (BL) otomatis terbit.' : ''} Konfirmasi dikirim ke Client & Owner.`,
+                            variant: 'primary',
+                            confirmLabel: 'Ya, Approve',
+                            cancelLabel: 'Tidak',
+                          });
+                          if (!ok) return;
+                          await handleVerifyAction(reviewTargetTx, 'verify', undefined, {
+                            amount: parsedAmount,
+                            accountId: reviewAccountId,
+                            method: reviewMethod,
+                            category: reviewCategory,
+                            date: reviewDate,
+                            notes: reviewNotes,
+                          });
+                        }}
+                        className="w-full sm:w-auto px-4 py-2 rounded-xl bg-[#52C41A] hover:bg-[#389E0D] text-white font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>{isBusy ? 'Memproses...' : 'Approve & Masukkan Kas'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+          {renderReceivePaymentModal()}
+        </>
+      );
+    }
 
     return (
       <>
@@ -1002,39 +1616,25 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
             </div>
           </div>
 
-          {/* Incoming Payment History Ledger - Mantis Style */}
+          {/* Incoming Payment History Ledger - Standardized Clean Columns */}
           <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[13px] text-[#262626]">
                 <thead className="bg-[#FAFAFA] border-b border-[#F0F0F0] text-[#8C8C8C] font-semibold uppercase tracking-wider text-[11px]">
                   <tr>
                     <th className="p-3.5 w-10">No</th>
-                    <th className="p-3.5">Kode Bukti</th>
+                    <th className="p-3.5">Kode Client</th>
+                    <th className="p-3.5">Kode BY</th>
                     <th className="p-3.5">Tanggal</th>
-                    <th className="p-3.5">Klien &amp; Dokumen</th>
-                    <th className="p-3.5">Jenis</th>
-                    <th className="p-3.5">Akun Kas / Bank</th>
-                    <th className="p-3.5">Metode</th>
-                    <th className="p-3.5">Status</th>
+                    <th className="p-3.5">Nama Client</th>
                     <th className="p-3.5 text-right">Nominal</th>
+                    <th className="p-3.5">Status</th>
                     <th className="p-3.5 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F0F0F0]">
                   {pagedHistory.pagedItems.map((tx, idx) => {
                     const rowNo = (pagedHistory.startIdx || 1) + idx;
-                    const linkedBooking = tx.bookingId
-                      ? bookings.find((b) => b.id === tx.bookingId)
-                      : undefined;
-                    const linkedRemaining = linkedBooking
-                      ? Math.max(0, linkedBooking.totalPrice - linkedBooking.dpPaid)
-                      : 0;
-                    const categoryLabel =
-                      tx.category === 'pelunasan'
-                        ? 'Pelunasan'
-                        : tx.category === 'dp'
-                        ? 'DP / Cicilan'
-                        : 'Lainnya';
                     const txStatus = tx.verificationStatus || 'verified';
                     const isPending = txStatus === 'pending';
                     const isRejected = txStatus === 'rejected';
@@ -1048,44 +1648,29 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                         }`}
                       >
                         <td className="p-3.5 tabular-nums text-[#8C8C8C]">{rowNo}</td>
+                        <td className="p-3.5 font-mono font-medium text-slate-800 whitespace-nowrap">
+                          {tx.clientCode || '-'}
+                        </td>
                         <td className="p-3.5 font-mono font-semibold text-[#262626] whitespace-nowrap">
                           {tx.receiptCode}
                         </td>
                         <td className="p-3.5 tabular-nums whitespace-nowrap">
                           {formatIndonesianDate(tx.date)}
                         </td>
-                        <td className="p-3.5">
-                          <span className="font-semibold text-[#262626] block">
-                            {tx.clientName || tx.notes || '-'}
-                          </span>
-                          <span className="text-[11px] text-[#8C8C8C] font-mono">
-                            {tx.clientCode ? `${tx.clientCode} · ` : ''}
-                            {tx.invoiceCode || tx.category.toUpperCase()}
-                            {tx.senderName ? ` · a/n ${tx.senderName}` : ''}
-                          </span>
-                          {isRejected && tx.rejectionReason && (
-                            <span className="block text-[11px] text-[#CF1322] mt-0.5">
-                              Alasan: {tx.rejectionReason}
-                            </span>
-                          )}
+                        <td className="p-3.5 font-semibold text-[#262626]">
+                          {tx.clientName || tx.notes || '-'}
                         </td>
-                        <td className="p-3.5 whitespace-nowrap">
-                          <span
-                            className={`text-xs font-medium ${
-                              tx.category === 'pelunasan'
-                                ? 'text-[#389E0D]'
-                                : tx.category === 'dp'
-                                ? 'text-[#D48806]'
-                                : 'text-slate-600'
-                            }`}
-                          >
-                            {categoryLabel}
-                          </span>
+                        <td
+                          className={`p-3.5 text-right font-semibold tabular-nums whitespace-nowrap ${
+                            isRejected
+                              ? 'text-[#8C8C8C] line-through'
+                              : isPending
+                              ? 'text-[#D48806]'
+                              : 'text-[#389E0D]'
+                          }`}
+                        >
+                          {formatRupiah(tx.amount)}
                         </td>
-                        <td className="p-3.5 font-medium text-slate-800 whitespace-nowrap">
-                          {tx.accountName}
-                        </td>
-                        <td className="p-3.5 text-slate-600 whitespace-nowrap">{tx.method}</td>
                         <td className="p-3.5 whitespace-nowrap">
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
@@ -1110,76 +1695,27 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                               : 'Terverifikasi'}
                           </span>
                         </td>
-                        <td
-                          className={`p-3.5 text-right font-semibold tabular-nums whitespace-nowrap ${
-                            isRejected
-                              ? 'text-[#8C8C8C] line-through'
-                              : isPending
-                              ? 'text-[#D48806]'
-                              : 'text-[#389E0D]'
-                          }`}
-                        >
-                          {isRejected ? '' : '+ '}
-                          {formatRupiah(tx.amount)}
-                        </td>
                         <td className="p-3.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
-                            {tx.receiptUrl && onViewReceipt && (
-                              <button
-                                type="button"
-                                onClick={() => onViewReceipt(tx.receiptUrl!)}
-                                className="p-1.5 text-[#1677FF] bg-[#E6F4FF] hover:bg-[#BAE0FF] border border-[#91CAFF] rounded-lg transition-colors"
-                                title="Lihat Bukti Transfer"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => openReviewModal(tx)}
+                              className="p-1.5 text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] border border-[#E6EBF1] rounded-lg transition-colors"
+                              title="Detail Pembayaran"
+                              aria-label={`Detail ${tx.receiptCode}`}
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
                             {isPending && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => handleVerifyAction(tx, 'verify')}
-                                  className="px-2.5 py-1.5 bg-[#52C41A] hover:bg-[#389E0D] disabled:opacity-50 text-white rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center gap-1 whitespace-nowrap"
-                                  title="Verifikasi bukti pembayaran ini"
-                                >
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>{isBusy ? 'Memproses...' : 'Verifikasi'}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => {
-                                    setRejectTargetTx(tx);
-                                    setRejectionReasonInput('');
-                                  }}
-                                  className="px-2.5 py-1.5 bg-white hover:bg-[#FFF1F0] text-[#CF1322] border border-[#FFA39E] rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center gap-1 whitespace-nowrap"
-                                  title="Tolak bukti pembayaran ini"
-                                >
-                                  <XCircle className="w-3.5 h-3.5" />
-                                  <span>Tolak</span>
-                                </button>
-                              </>
-                            )}
-                            {!isPending && linkedBooking && linkedRemaining > 0 && (
                               <button
                                 type="button"
-                                onClick={() => openReceiveModalForBooking(linkedBooking)}
-                                className="px-2.5 py-1.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap"
-                                title="Terima pembayaran lanjutan untuk tagihan ini"
+                                disabled={isBusy}
+                                onClick={() => openReviewModal(tx)}
+                                className="p-1.5 text-[#1677FF] bg-[#E6F4FF] hover:bg-[#BAE0FF] border border-[#91CAFF] rounded-lg transition-colors disabled:opacity-50"
+                                title="Edit & Verifikasi Pembayaran"
+                                aria-label={`Edit dan verifikasi ${tx.receiptCode}`}
                               >
-                                <Receipt className="w-3.5 h-3.5 text-white" />
-                                <span>Bayar Sisa</span>
-                              </button>
-                            )}
-                            {linkedBooking && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenInvoice(linkedBooking)}
-                                className="p-1.5 text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] border border-[#E6EBF1] rounded-lg transition-colors"
-                                title="Lihat / Print Faktur"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
+                                <Pencil className="w-3.5 h-3.5" />
                               </button>
                             )}
                           </div>
@@ -1189,7 +1725,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                   })}
                   {filteredHistory.length === 0 && (
                     <tr>
-                      <td colSpan={10} className="p-10 text-center text-[#8C8C8C]">
+                      <td colSpan={8} className="p-10 text-center text-[#8C8C8C]">
                         <p>
                           {incomingPayments.length === 0
                             ? 'Belum ada riwayat penerimaan pembayaran.'
@@ -1315,21 +1851,24 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   // MODE 2: KAS / BANK
   // =========================================================================
   if (mode === 'cashbank') {
-    const filteredLedger = paymentTransactions.filter((t) => {
-      if (!isTxVerified(t)) return false;
-      if (cashAccountFilter !== 'all' && t.accountId !== cashAccountFilter) return false;
-      if (cashDirectionFilter !== 'all' && t.direction !== cashDirectionFilter) return false;
-      if (!matchesDateRange(t.date, cashDateFrom, cashDateTo)) return false;
-      const q = cashSearch.trim().toLowerCase();
-      if (!q) return true;
-      return (
-        t.receiptCode.toLowerCase().includes(q) ||
-        t.accountName.toLowerCase().includes(q) ||
-        (t.clientName || '').toLowerCase().includes(q) ||
-        (t.invoiceCode || '').toLowerCase().includes(q) ||
-        (t.notes || '').toLowerCase().includes(q)
-      );
-    });
+    const filteredLedger = sortByNewestDateThenCode(
+      paymentTransactions.filter((t) => {
+        if (!isTxVerified(t)) return false;
+        if (cashAccountFilter !== 'all' && t.accountId !== cashAccountFilter) return false;
+        if (cashDirectionFilter !== 'all' && t.direction !== cashDirectionFilter) return false;
+        if (!matchesDateRange(t.date, cashDateFrom, cashDateTo)) return false;
+        const q = cashSearch.trim().toLowerCase();
+        if (!q) return true;
+        return (
+          t.receiptCode.toLowerCase().includes(q) ||
+          t.accountName.toLowerCase().includes(q) ||
+          (t.clientName || '').toLowerCase().includes(q) ||
+          (t.invoiceCode || '').toLowerCase().includes(q) ||
+          (t.notes || '').toLowerCase().includes(q)
+        );
+      }),
+      (t) => t.receiptCode
+    );
 
     const pagedLedger = paginateList(filteredLedger, cashPageSize, cashPage);
     const hasCashFilters = Boolean(
@@ -1461,6 +2000,8 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                     <div className="w-7 h-7 rounded-lg bg-[#F5F5F5] text-[#595959] flex items-center justify-center shrink-0">
                       {acc.type === 'cash' ? (
                         <Wallet className="w-3.5 h-3.5" />
+                      ) : acc.type === 'qris' ? (
+                        <QrCode className="w-3.5 h-3.5 text-[#1677FF]" />
                       ) : (
                         <Landmark className="w-3.5 h-3.5" />
                       )}
@@ -1468,14 +2009,29 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                     <div className="min-w-0">
                       <h4 className="text-xs font-semibold text-[#262626] truncate">{acc.name}</h4>
                       <span className="text-[10px] text-[#8C8C8C] font-mono block truncate">
-                        {acc.accountNumber || (acc.type === 'cash' ? 'Kas Tunai' : 'Rekening')}
+                        {acc.accountNumber ||
+                          (acc.type === 'cash'
+                            ? 'Kas Tunai'
+                            : acc.type === 'qris'
+                            ? 'QRIS'
+                            : 'Rekening')}
                       </span>
                     </div>
                   </div>
                   {acc.txCount === 0 && cashAccounts.length > 1 && (
                     <button
                       type="button"
-                      onClick={() => onDeleteCashAccount(acc.id)}
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: `Hapus Akun "${acc.name}"?`,
+                          description: 'Akun kas/bank/QRIS ini akan dihapus permanen dari daftar.',
+                          confirmLabel: 'Ya, Hapus',
+                          cancelLabel: 'Tidak',
+                          variant: 'danger',
+                        });
+                        if (!ok) return;
+                        onDeleteCashAccount(acc.id);
+                      }}
                       className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded shrink-0"
                       title="Hapus akun"
                     >
@@ -1487,15 +2043,117 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                 <p className="financial-amount text-lg font-bold text-[#262626] mt-2 tabular-nums">
                   {formatRupiah(acc.currentBalance)}
                 </p>
+
+                {acc.type === 'qris' && (
+                  <div className="mt-2.5 p-2 rounded-lg bg-[#FAFAFA] border border-[#E6EBF1] flex items-center gap-2.5">
+                    {acc.qrisImageUrl ? (
+                      <img
+                        src={acc.qrisImageUrl}
+                        alt={`QRIS ${acc.name}`}
+                        className="w-12 h-12 rounded border border-[#E6EBF1] bg-white object-contain shrink-0"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded border border-dashed border-[#D9D9D9] bg-white flex items-center justify-center text-[#8C8C8C] shrink-0">
+                        <QrCode className="w-5 h-5" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <span className="block text-[10px] text-[#595959] truncate">
+                        {acc.qrisImageUrl ? 'Gambar QRIS siap dipakai' : 'Belum ada gambar QRIS'}
+                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <label
+                          className={`px-2 py-1 rounded-md border text-[10px] font-medium inline-flex items-center gap-1 transition-colors ${
+                            onUpdateCashAccount
+                              ? 'bg-white border-[#91CAFF] text-[#1677FF] hover:bg-[#E6F4FF] cursor-pointer'
+                              : 'bg-[#F5F5F5] border-[#E6EBF1] text-[#8C8C8C] cursor-not-allowed'
+                          }`}
+                        >
+                          <Upload className="w-3 h-3" />
+                          <span>
+                            {uploadingQrisAccountId === acc.id
+                              ? 'Mengunggah...'
+                              : acc.qrisImageUrl
+                              ? 'Ganti QRIS'
+                              : 'Upload QRIS'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            disabled={!onUpdateCashAccount || uploadingQrisAccountId === acc.id}
+                            onChange={(e) => handleCardQrisFileChange(acc, e)}
+                            className="hidden"
+                          />
+                        </label>
+                        {acc.qrisImageUrl && onUpdateCashAccount && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateCashAccount({
+                                id: acc.id,
+                                name: acc.name,
+                                type: acc.type,
+                                accountNumber: acc.accountNumber,
+                                accountHolder: acc.accountHolder,
+                                openingBalance: acc.openingBalance,
+                                isActive: acc.isActive,
+                                showInCheckout: acc.showInCheckout,
+                                qrisImageUrl: undefined,
+                              })
+                            }
+                            className="px-2 py-1 rounded-md text-[10px] text-[#CF1322] hover:bg-[#FFF1F0] transition-colors"
+                          >
+                            Hapus
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between text-[11px] font-semibold tabular-nums">
                 <span className="text-[#389E0D]">+{formatRupiah(acc.totalIn)}</span>
                 <span className="text-[#CF1322]">-{formatRupiah(acc.totalOut)}</span>
               </div>
+
+              {acc.type === 'bank' || acc.type === 'qris' ? (
+                <label className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center gap-2 cursor-pointer select-none text-[11px] text-[#595959] hover:text-[#1677FF] transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={acc.showInCheckout !== false}
+                    onChange={(e) => {
+                      if (!onUpdateCashAccount) return;
+                      onUpdateCashAccount({
+                        id: acc.id,
+                        name: acc.name,
+                        type: acc.type,
+                        accountNumber: acc.accountNumber,
+                        accountHolder: acc.accountHolder,
+                        openingBalance: acc.openingBalance,
+                        isActive: acc.isActive,
+                        showInCheckout: e.target.checked,
+                        qrisImageUrl: acc.qrisImageUrl,
+                      });
+                    }}
+                    disabled={!onUpdateCashAccount}
+                    className="w-3.5 h-3.5 rounded border-[#D9D9D9] text-[#1677FF] accent-[#1677FF] cursor-pointer"
+                  />
+                  <span className="font-medium">Tampilkan di halaman checkout</span>
+                </label>
+              ) : (
+                <div className="mt-2 pt-2 border-t border-[#F0F0F0] text-[10px] text-[#8C8C8C]">
+                  Khusus pencatatan internal (tidak tampil di checkout)
+                </div>
+              )}
             </div>
           ))}
         </div>
+        {qrisUploadError && (
+          <div className="p-2.5 rounded-lg bg-[#FFF1F0] border border-[#FFA39E] text-[#CF1322] text-xs">
+            {qrisUploadError}
+          </div>
+        )}
 
         {/* Ledger Table */}
         <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-xs">
@@ -1524,6 +2182,11 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                       <span className="font-semibold text-[#262626] block">
                         {tx.clientName ? `${tx.clientName} (${tx.invoiceCode || tx.clientCode || '-'})` : tx.notes}
                       </span>
+                      {tx.category === 'refund' && (
+                        <span className="inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded bg-[#FFF1F0] border border-[#FFA39E] text-[#CF1322] text-[10px] font-semibold mr-1.5">
+                          Refund Pembatalan
+                        </span>
+                      )}
                       {tx.clientName && tx.notes && (
                         <span className="text-[11px] text-[#8C8C8C]">{tx.notes}</span>
                       )}
@@ -1538,14 +2201,26 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                       {!tx.bookingId ? (
                         <button
                           type="button"
-                          onClick={() => onDeletePaymentTransaction(tx.id)}
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: 'Hapus Catatan Mutasi Ini?',
+                              description: `Mutasi ${tx.receiptCode || ''} sebesar ${formatRupiah(tx.amount)} akan dihapus dan saldo akan dihitung ulang.`,
+                              confirmLabel: 'Ya, Hapus',
+                              cancelLabel: 'Tidak',
+                              variant: 'danger',
+                            });
+                            if (!ok) return;
+                            onDeletePaymentTransaction(tx.id);
+                          }}
                           className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] rounded-lg hover:bg-[#FFF1F0] transition-colors"
                           title="Hapus catatan mutasi"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       ) : (
-                        <span className="text-[10px] text-[#8C8C8C] font-mono">Invoice</span>
+                        <span className="text-[10px] text-[#8C8C8C] font-mono">
+                          {tx.category === 'refund' ? 'Refund' : 'Invoice'}
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -1602,10 +2277,13 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                     <label className="block font-semibold text-[#595959] mb-1">Tipe *</label>
                     <select
                       value={newAccType}
-                      onChange={(e) => setNewAccType(e.target.value as 'cash' | 'bank')}
+                      onChange={(e) =>
+                        setNewAccType(e.target.value as 'cash' | 'bank' | 'qris')
+                      }
                       className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] focus:outline-none"
                     >
                       <option value="bank">Rekening Bank</option>
+                      <option value="qris">QRIS (Upload Gambar)</option>
                       <option value="cash">Kas Tunai</option>
                     </select>
                   </div>
@@ -1622,17 +2300,21 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-semibold text-[#595959] mb-1">No. Rekening</label>
+                    <label className="block font-semibold text-[#595959] mb-1">
+                      {newAccType === 'qris' ? 'NMID / ID Merchant' : 'No. Rekening'}
+                    </label>
                     <input
                       type="text"
-                      placeholder="Opsional"
+                      placeholder={newAccType === 'qris' ? 'Opsional (mis. ID1020...)' : 'Opsional'}
                       value={newAccNumber}
                       onChange={(e) => setNewAccNumber(e.target.value)}
                       className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-[#595959] mb-1">Atas Nama</label>
+                    <label className="block font-semibold text-[#595959] mb-1">
+                      {newAccType === 'qris' ? 'Nama Merchant' : 'Atas Nama'}
+                    </label>
                     <input
                       type="text"
                       placeholder="Opsional"
@@ -1642,6 +2324,84 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                     />
                   </div>
                 </div>
+                {newAccType === 'qris' && (
+                  <div className="p-3 rounded-lg bg-[#FAFAFA] border border-[#E6EBF1] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#262626] inline-flex items-center gap-1.5">
+                        <QrCode className="w-3.5 h-3.5 text-[#1677FF]" />
+                        <span>Upload Gambar QRIS</span>
+                      </span>
+                      {newAccQrisImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setNewAccQrisImageUrl('')}
+                          className="text-[11px] text-[#CF1322] hover:underline"
+                        >
+                          Hapus Gambar
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3">
+                      {newAccQrisImageUrl ? (
+                        <img
+                          src={newAccQrisImageUrl}
+                          alt="Preview QRIS"
+                          className="w-20 h-20 rounded-lg border border-[#E6EBF1] bg-white object-contain shrink-0"
+                        />
+                      ) : (
+                        <div className="w-20 h-20 rounded-lg border border-dashed border-[#D9D9D9] bg-white flex flex-col items-center justify-center text-[#8C8C8C] shrink-0">
+                          <QrCode className="w-6 h-6 mb-0.5" />
+                          <span className="text-[9px]">Belum ada</span>
+                        </div>
+                      )}
+                      <div className="space-y-1.5 text-[11px] text-[#595959]">
+                        <p className="leading-snug">
+                          Unggah foto atau screenshot kode QRIS resmi tenant (PNG/JPG/WEBP).
+                        </p>
+                        <label className="px-3 py-1.5 bg-white hover:bg-[#E6F4FF] border border-[#91CAFF] text-[#1677FF] rounded-lg font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>
+                            {isUploadingNewQris
+                              ? 'Mengunggah...'
+                              : newAccQrisImageUrl
+                              ? 'Ganti Gambar QRIS'
+                              : 'Pilih Gambar QRIS'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            disabled={isUploadingNewQris}
+                            onChange={handleNewQrisFileChange}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                    {qrisUploadError && (
+                      <p className="text-[11px] text-[#CF1322]">{qrisUploadError}</p>
+                    )}
+                  </div>
+                )}
+                {(newAccType === 'bank' || newAccType === 'qris') && (
+                  <label className="flex items-start gap-2.5 p-3 rounded-lg bg-[#F5F9FF] border border-[#D6E4FF] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={newAccShowInCheckout}
+                      onChange={(e) => setNewAccShowInCheckout(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 rounded border-[#91CAFF] accent-[#1677FF] cursor-pointer shrink-0"
+                    />
+                    <span className="space-y-0.5">
+                      <span className="block font-semibold text-[#262626]">
+                        Tampilkan di halaman checkout
+                      </span>
+                      <span className="block text-[11px] text-[#595959] font-normal">
+                        {newAccType === 'qris'
+                          ? 'Jika dicentang, gambar QRIS ini tampil pada halaman checkout, lacak pesanan, dan invoice pelanggan.'
+                          : 'Jika dicentang, rekening ini juga tampil pada halaman checkout, lacak pesanan, dan invoice pelanggan.'}
+                      </span>
+                    </span>
+                  </label>
+                )}
                 <div className="pt-3 border-t border-[#F0F0F0] flex justify-end gap-2">
                   <button
                     type="button"
@@ -1802,12 +2562,15 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   // =========================================================================
   // MODE 3: LAPORAN PEMBAYARAN & KEUANGAN
   // =========================================================================
-  const filteredTxForReport = paymentTransactions.filter((t) => {
-    if (!isTxVerified(t)) return false;
-    if (reportDateFrom && t.date < reportDateFrom) return false;
-    if (reportDateTo && t.date > reportDateTo) return false;
-    return true;
-  });
+  const filteredTxForReport = sortByNewestDateThenCode(
+    paymentTransactions.filter((t) => {
+      if (!isTxVerified(t)) return false;
+      if (reportDateFrom && t.date < reportDateFrom) return false;
+      if (reportDateTo && t.date > reportDateTo) return false;
+      return true;
+    }),
+    (t) => t.receiptCode
+  );
 
   const periodCashIn = filteredTxForReport
     .filter((t) => t.direction === 'in' && isTxVerified(t))

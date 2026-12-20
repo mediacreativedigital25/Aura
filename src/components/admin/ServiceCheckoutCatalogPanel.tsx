@@ -8,6 +8,7 @@ import {
 import { formatRupiah } from '../../lib/fonnte';
 import { getPackageDivision } from '../../lib/bookingCategories';
 import { AdminFilterToolbar, ADMIN_SELECT_CLS } from './AdminFilterToolbar';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   CalendarCheck2,
   CheckCircle2,
@@ -41,6 +42,7 @@ export const ServiceCheckoutCatalogPanel: React.FC<ServiceCheckoutCatalogPanelPr
   onEditPackage,
   onDeletePackage,
 }) => {
+  const confirm = useConfirm();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDivision, setSelectedDivision] = useState<string>('all');
   const [selectedEventType, setSelectedEventType] = useState<string>('all');
@@ -264,7 +266,16 @@ export const ServiceCheckoutCatalogPanel: React.FC<ServiceCheckoutCatalogPanelPr
                         {onDeletePackage && (
                           <button
                             type="button"
-                            onClick={() => onDeletePackage(pkg.id)}
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: 'Hapus Paket Layanan?',
+                                description: `Paket "${pkg.name}" akan dihapus dari katalog layanan. Tindakan ini tidak dapat dibatalkan.`,
+                                variant: 'danger',
+                                confirmLabel: 'Ya, Hapus',
+                                cancelLabel: 'Tidak',
+                              });
+                              if (ok) onDeletePackage(pkg.id);
+                            }}
                             className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0] rounded-md transition-colors"
                             title="Hapus Paket"
                           >

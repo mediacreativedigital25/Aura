@@ -3,6 +3,7 @@ import { HomepageConfig, HomepageSectionKey, MUAProfile, SectionStyleConfig } fr
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { isSectionStyleCustomized } from '../../lib/homepageStyles';
 import { SectionStyleEditor } from './SectionStyleEditor';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   Eye,
   EyeOff,
@@ -60,6 +61,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
   onPreviewHomepage,
   onOpenProfileSettings,
 }) => {
+  const confirm = useConfirm();
   const [draftConfig, setDraftConfig] = useState<HomepageConfig>(homepageConfig);
   const [activeSection, setActiveSection] = useState<SectionKey>('hero');
   const [editorTab, setEditorTab] = useState<'content' | 'style'>('content');
@@ -80,7 +82,15 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
     setTimeout(() => setSavedNotice(''), 4000);
   };
 
-  const handleReset = () => {
+  const handleReset = async () => {
+    const ok = await confirm({
+      title: 'Reset Pengaturan Beranda?',
+      description: 'Seluruh teks, urutan, dan gaya tampilan beranda akan dikembalikan ke pengaturan awal (default).',
+      variant: 'warning',
+      confirmLabel: 'Ya, Reset',
+      cancelLabel: 'Tidak',
+    });
+    if (!ok) return;
     onResetHomepageConfig();
     setSavedNotice('Pengaturan beranda dikembalikan ke tampilan awal (default).');
     setTimeout(() => setSavedNotice(''), 4000);

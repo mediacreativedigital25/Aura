@@ -54,6 +54,12 @@ import {
   submitSubscriptionOrderPayment,
   approveSubscriptionOrder,
   rejectSubscriptionOrder,
+  readTenantSubscriptionContract,
+  signTenantSubscriptionContract,
+  signProviderSubscriptionOrderContract,
+  listAllContractsForSuperAdmin,
+  verifySuperAdminContract,
+  rejectSuperAdminContract,
   DEFAULT_TENANT_RECORD,
   clearTenantRuntimeOverlay,
   type TenantServerRecord,
@@ -422,31 +428,38 @@ function isHttpsRequest(req: Request): boolean {
   return proto === 'https';
 }
 
+function isCrossSiteRequest(req: Request): boolean {
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+  return fetchSite === 'cross-site';
+}
+
 function setSessionCookie(req: Request, res: Response, token: string): void {
   const maxAge = Math.floor(TOKEN_TTL_MS / 1000);
   const https = isHttpsRequest(req);
+  const crossSite = https && isCrossSiteRequest(req);
   const attrs = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     `Max-Age=${maxAge}`,
     https ? 'Secure' : '',
-    https ? 'SameSite=None' : 'SameSite=Lax',
-    https ? 'Partitioned' : '',
+    crossSite ? 'SameSite=None' : 'SameSite=Lax',
+    crossSite ? 'Partitioned' : '',
   ].filter(Boolean);
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
 
 function clearSessionCookie(req: Request, res: Response): void {
   const https = isHttpsRequest(req);
+  const crossSite = https && isCrossSiteRequest(req);
   const attrs = [
     `${SESSION_COOKIE_NAME}=`,
     'Path=/',
     'HttpOnly',
     'Max-Age=0',
     https ? 'Secure' : '',
-    https ? 'SameSite=None' : 'SameSite=Lax',
-    https ? 'Partitioned' : '',
+    crossSite ? 'SameSite=None' : 'SameSite=Lax',
+    crossSite ? 'Partitioned' : '',
   ].filter(Boolean);
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -1002,8 +1015,10 @@ async function startServer() {
     requireRole(['Super Admin', 'Owner']),
     async (req: AuthenticatedRequest, res: Response) => {
       try {
+        const caller = req.authUser!;
+        const scopeAll = caller.role === 'Super Admin' && req.query.scope === 'all';
         const tid = req.effectiveTenantId || 'default';
-        const users = await readUsersFromDb(tid);
+        const users = scopeAll ? await readUsersFromDb() : await readUsersFromDb(tid);
         res.json({ users: users.map(sanitizeUser) });
       } catch (err: unknown) {
         res.status(502).json({
@@ -1027,7 +1042,7 @@ async function startServer() {
       }
 
       const caller = req.authUser!;
-      const tid = req.effectiveTenantId || sanitizeTenantId(caller.tenantId);
+      let targetTid = req.effectiveTenantId || sanitizeTenantId(caller.tenantId);
       const name = String(req.body?.name || '').trim();
       const username = normalizeUsername(String(req.body?.username || ''));
       const email = String(req.body?.email || '').trim().toLowerCase();
@@ -1067,7 +1082,20 @@ async function startServer() {
       }
 
       try {
-        const tenantUsers = await readUsersFromDb(tid);
+        if (caller.role === 'Super Admin' && req.body?.tenantId !== undefined && role !== 'Super Admin') {
+          const requestedTid = sanitizeTenantId(String(req.body.tenantId || ''));
+          const allTenants = await listTenantsFromDb();
+          const matchedTenant = allTenants.find((t) => t.id === requestedTid);
+          if (!matchedTenant) {
+            res.status(400).json({ error: 'Tenant tujuan tidak ditemukan atau tidak valid.' });
+            return;
+          }
+          targetTid = matchedTenant.id;
+        } else if (role === 'Super Admin') {
+          targetTid = 'default';
+        }
+
+        const tenantUsers = await readUsersFromDb(targetTid);
         if (tenantUsers.some((u) => u.email.toLowerCase() === email)) {
           res.status(409).json({ error: 'Email tersebut sudah terdaftar di studio ini.' });
           return;
@@ -1079,7 +1107,7 @@ async function startServer() {
 
         const newUser: StoredUser = {
           id: `user-${crypto.randomUUID()}`,
-          tenantId: role === 'Super Admin' ? 'default' : tid,
+          tenantId: role === 'Super Admin' ? 'default' : targetTid,
           username,
           email,
           name,
@@ -1170,6 +1198,37 @@ async function startServer() {
             }
           }
           target.role = nextRole;
+          if (nextRole === 'Super Admin') {
+            target.tenantId = 'default';
+          }
+        }
+
+        if (caller.role === 'Super Admin' && req.body?.tenantId !== undefined && target.role !== 'Super Admin') {
+          const requestedTid = sanitizeTenantId(String(req.body.tenantId || ''));
+          const allTenants = await listTenantsFromDb();
+          const matchedTenant = allTenants.find((t) => t.id === requestedTid);
+          if (!matchedTenant) {
+            res.status(400).json({ error: 'Tenant tujuan tidak ditemukan atau tidak valid.' });
+            return;
+          }
+          const destUsers = allUsers.filter(
+            (u) => u.id !== target.id && sanitizeTenantId(u.tenantId) === matchedTenant.id
+          );
+          const effectiveEmail =
+            req.body?.email !== undefined ? String(req.body.email).trim().toLowerCase() : target.email.toLowerCase();
+          const effectiveUsername =
+            req.body?.username !== undefined
+              ? normalizeUsername(String(req.body.username))
+              : target.username.toLowerCase();
+          if (destUsers.some((u) => u.email.toLowerCase() === effectiveEmail)) {
+            res.status(409).json({ error: 'Email akun sudah terdaftar di tenant tujuan.' });
+            return;
+          }
+          if (destUsers.some((u) => u.username.toLowerCase() === effectiveUsername)) {
+            res.status(409).json({ error: 'Username akun sudah digunakan di tenant tujuan.' });
+            return;
+          }
+          target.tenantId = matchedTenant.id;
         }
 
         if (req.body?.name !== undefined) {
@@ -1181,6 +1240,11 @@ async function startServer() {
           target.name = name;
         }
 
+        const effectiveCheckTid = sanitizeTenantId(target.tenantId);
+        const effectiveTenantUsers = allUsers.filter(
+          (u) => sanitizeTenantId(u.tenantId) === effectiveCheckTid
+        );
+
         if (req.body?.username !== undefined) {
           const username = normalizeUsername(String(req.body.username));
           if (!isValidUsername(username)) {
@@ -1188,7 +1252,7 @@ async function startServer() {
             return;
           }
           if (
-            tenantUsers.some(
+            effectiveTenantUsers.some(
               (u) => u.id !== target.id && u.username.toLowerCase() === username
             )
           ) {
@@ -1205,7 +1269,7 @@ async function startServer() {
             return;
           }
           if (
-            tenantUsers.some(
+            effectiveTenantUsers.some(
               (u) => u.id !== target.id && u.email.toLowerCase() === email
             )
           ) {
@@ -1729,13 +1793,15 @@ async function startServer() {
     async (req: AuthenticatedRequest, res: Response) => {
       try {
         const tid = req.effectiveTenantId || 'default';
-        const [services, tenants, subMeta, allOrders, platformBilling] = await Promise.all([
-          readPlatformServices(),
-          listTenantsFromDb(),
-          readAllTenantSubscriptionMeta(),
-          readSubscriptionOrders(),
-          readPlatformBillingConfig(),
-        ]);
+        const [services, tenants, subMeta, allOrders, platformBilling, contractMeta] =
+          await Promise.all([
+            readPlatformServices(),
+            listTenantsFromDb(),
+            readAllTenantSubscriptionMeta(),
+            readSubscriptionOrders(),
+            readPlatformBillingConfig(),
+            readTenantSubscriptionContract(tid),
+          ]);
         const baseTenant =
           tenants.find((t) => t.id === tid) || {
             ...DEFAULT_TENANT_RECORD,
@@ -1753,6 +1819,7 @@ async function startServer() {
           subscriptionMeta: m || null,
           tenantOrders: allOrders.filter((o) => o.tenantId === tid),
           platformBilling,
+          contractMeta,
         });
       } catch (err: unknown) {
         res.status(502).json({
@@ -1842,6 +1909,15 @@ async function startServer() {
         const order = await createSubscriptionCheckoutOrder({
           tenantId: targetTenantId,
           serviceId,
+          billingCycle:
+            req.body?.billingCycle === 'yearly'
+              ? 'yearly'
+              : req.body?.billingCycle === 'monthly'
+              ? 'monthly'
+              : undefined,
+          durationCount:
+            req.body?.durationCount !== undefined ? Number(req.body.durationCount) : undefined,
+          paymentPlan: req.body?.paymentPlan === 'dp' ? 'dp' : 'full',
           paymentMethod,
           paymentBankName:
             typeof req.body?.paymentBankName === 'string' ? req.body.paymentBankName : undefined,
@@ -1884,6 +1960,12 @@ async function startServer() {
           orderId,
           tenantId: req.effectiveTenantId || 'default',
           isSuperAdmin: req.authUser?.role === 'Super Admin',
+          paymentPlan:
+            req.body?.paymentPlan === 'dp'
+              ? 'dp'
+              : req.body?.paymentPlan === 'full'
+              ? 'full'
+              : undefined,
           paymentMethod,
           paymentBankName:
             typeof req.body?.paymentBankName === 'string' ? req.body.paymentBankName : undefined,
@@ -1898,6 +1980,42 @@ async function startServer() {
       } catch (err: unknown) {
         res.status(400).json({
           error: err instanceof Error ? err.message : 'Gagal mengirim bukti pembayaran.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/tenant/subscription-contract/sign',
+    requireAuth,
+    requireRole(['Super Admin', 'Owner']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const targetTenantId =
+        req.authUser?.role === 'Super Admin' &&
+        typeof req.body?.tenantId === 'string' &&
+        req.body.tenantId.trim()
+          ? sanitizeTenantId(req.body.tenantId)
+          : req.effectiveTenantId || 'default';
+      try {
+        const result = await signTenantSubscriptionContract({
+          tenantId: targetTenantId,
+          isSuperAdmin: req.authUser?.role === 'Super Admin',
+          orderId: typeof req.body?.orderId === 'string' ? req.body.orderId : undefined,
+          contractNumber:
+            typeof req.body?.contractNumber === 'string' ? req.body.contractNumber : undefined,
+          ownerName: String(req.body?.ownerName || ''),
+          businessName: String(req.body?.businessName || ''),
+          businessField:
+            typeof req.body?.businessField === 'string' ? req.body.businessField : undefined,
+          whatsappNumber:
+            typeof req.body?.whatsappNumber === 'string' ? req.body.whatsappNumber : undefined,
+          clientSignatureDataUrl: String(req.body?.clientSignatureDataUrl || ''),
+          signedByName: req.authUser?.name,
+        });
+        res.json({ ok: true, contract: result.contract, order: result.order || null });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal menyimpan tanda tangan kontrak.',
         });
       }
     }
@@ -1939,11 +2057,108 @@ async function startServer() {
           qrisNote: typeof req.body?.qrisNote === 'string' ? req.body.qrisNote : undefined,
           whatsappContact:
             typeof req.body?.whatsappContact === 'string' ? req.body.whatsappContact : undefined,
+          dpPercentage:
+            req.body?.dpPercentage !== undefined ? Number(req.body.dpPercentage) : undefined,
+          trialDays:
+            req.body?.trialDays !== undefined ? Number(req.body.trialDays) : undefined,
+          providerName:
+            typeof req.body?.providerName === 'string' ? req.body.providerName : undefined,
+          providerTagline:
+            typeof req.body?.providerTagline === 'string' ? req.body.providerTagline : undefined,
+          providerSignatureDataUrl:
+            typeof req.body?.providerSignatureDataUrl === 'string'
+              ? req.body.providerSignatureDataUrl
+              : undefined,
         });
         res.json({ ok: true, platformBilling });
       } catch (err: unknown) {
         res.status(502).json({
           error: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan rekening platform.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/super-admin/subscription-orders/:id/sign-contract',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const orderId = String(req.params.id || '').trim();
+      try {
+        const order = await signProviderSubscriptionOrderContract({
+          orderId,
+          providerSignatureDataUrl: String(req.body?.providerSignatureDataUrl || ''),
+          providerSignedByName: req.authUser?.name || 'Media Creative Digital',
+        });
+        res.json({ ok: true, order });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal menyimpan tanda tangan penyedia layanan.',
+        });
+      }
+    }
+  );
+
+  app.get(
+    '/api/super-admin/contracts',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        const result = await listAllContractsForSuperAdmin();
+        res.json(result);
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal memuat daftar kontrak tenant.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/super-admin/contracts/:key/verify',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const key = decodeURIComponent(String(req.params.key || '').trim());
+      try {
+        const contract = await verifySuperAdminContract({
+          key,
+          verifiedByName: req.authUser?.name || 'Super Admin',
+          verificationNotes:
+            typeof req.body?.verificationNotes === 'string'
+              ? req.body.verificationNotes
+              : undefined,
+          providerSignatureDataUrl:
+            typeof req.body?.providerSignatureDataUrl === 'string'
+              ? req.body.providerSignatureDataUrl
+              : undefined,
+        });
+        res.json({ ok: true, contract });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal memverifikasi kontrak.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/super-admin/contracts/:key/reject',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const key = decodeURIComponent(String(req.params.key || '').trim());
+      try {
+        const contract = await rejectSuperAdminContract({
+          key,
+          reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+        });
+        res.json({ ok: true, contract });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal menolak kontrak.',
         });
       }
     }
@@ -2128,15 +2343,22 @@ async function startServer() {
 
       const publicBankAccounts = Array.isArray(db.cashAccounts)
         ? (db.cashAccounts as Array<Record<string, unknown>>)
-            .filter((a) => a.type === 'bank' && a.isActive !== false)
+            .filter(
+              (a) =>
+                (a.type === 'bank' || a.type === 'qris') &&
+                a.isActive !== false &&
+                a.showInCheckout !== false
+            )
             .map((a) => ({
               id: a.id,
               name: a.name,
-              type: 'bank',
+              type: a.type === 'qris' ? 'qris' : 'bank',
               accountNumber: a.accountNumber,
               accountHolder: a.accountHolder,
               openingBalance: 0,
               isActive: true,
+              showInCheckout: true,
+              qrisImageUrl: a.type === 'qris' ? a.qrisImageUrl : undefined,
             }))
         : [];
 
@@ -2801,15 +3023,22 @@ async function startServer() {
 
       const bankAccounts = cashRows
         .map(mapRowToCashAccount)
-        .filter((a) => a.type === 'bank' && a.isActive !== false)
+        .filter(
+          (a) =>
+            (a.type === 'bank' || a.type === 'qris') &&
+            a.isActive !== false &&
+            a.showInCheckout !== false
+        )
         .map((a) => ({
           id: a.id,
           name: a.name,
-          type: 'bank',
+          type: a.type === 'qris' ? 'qris' : 'bank',
           accountNumber: a.accountNumber,
           accountHolder: a.accountHolder,
           openingBalance: 0,
           isActive: true,
+          showInCheckout: true,
+          qrisImageUrl: a.type === 'qris' ? a.qrisImageUrl : undefined,
         }));
 
       const paymentHistory = txRows
@@ -3062,11 +3291,56 @@ async function startServer() {
         accounts.find((a) => a.type === 'bank' && a.isActive !== false) ||
         accounts[0];
 
+      const existingTxs = txRows.map(mapRowToTx);
+      const verifiedPaidFromTxs = existingTxs
+        .filter(
+          (t) =>
+            t.direction === 'in' &&
+            String(t.bookingId || '') === String(matched.id) &&
+            (!t.verificationStatus || t.verificationStatus === 'verified')
+        )
+        .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+      const profileValForDp =
+        configRows[0]?.profile && typeof configRows[0].profile === 'object'
+          ? (configRows[0].profile as Record<string, unknown>)
+          : {};
+      const dpPercentage = Math.min(100, Math.max(1, Number(profileValForDp.dpPercentage) || 30));
+
       const totalPrice = Math.max(0, Number(matched.totalPrice) || 0);
-      const dpPaid = Math.max(0, Number(matched.dpPaid) || 0);
+      const dpPaid = Math.max(Number(matched.dpPaid) || 0, verifiedPaidFromTxs);
       const remaining = Math.max(0, totalPrice - dpPaid);
-      const rawAmount = Number(req.body?.amount) || 0;
-      const amount = Math.max(1, Math.min(Math.max(remaining, totalPrice, 500000000), Math.round(rawAmount > 0 ? rawAmount : remaining || totalPrice)));
+      const rawAmount = Math.round(Number(req.body?.amount) || 0);
+
+      if (dpPaid === 0 && remaining > 0) {
+        const minDpRequired = Math.min(remaining, Math.round((totalPrice * dpPercentage) / 100));
+        if (rawAmount > 0 && rawAmount < minDpRequired) {
+          res.status(400).json({
+            error: `Nominal pembayaran pertama minimal DP ${dpPercentage}% (Rp ${minDpRequired.toLocaleString('id-ID')}).`,
+          });
+          return;
+        }
+        if (rawAmount <= 0) {
+          res.status(400).json({
+            error: `Mohon isi nominal pembayaran pertama minimal DP ${dpPercentage}% (Rp ${minDpRequired.toLocaleString('id-ID')}).`,
+          });
+          return;
+        }
+      }
+
+      if (remaining > 0 && rawAmount > remaining) {
+        res.status(400).json({
+          error: `Nominal melebihi sisa tagihan (Rp ${remaining.toLocaleString('id-ID')}).`,
+        });
+        return;
+      }
+
+      const amount = Math.max(
+        1,
+        Math.min(
+          Math.max(remaining, totalPrice, 500000000),
+          rawAmount > 0 ? rawAmount : remaining || totalPrice
+        )
+      );
 
       const methodRaw = String(req.body?.method || 'Transfer Bank').trim();
       const method: 'Transfer Bank' | 'Tunai' | 'QRIS' =
@@ -3074,7 +3348,7 @@ async function startServer() {
 
       const categoryRaw = String(req.body?.category || '').trim();
       const category: 'dp' | 'pelunasan' =
-        categoryRaw === 'pelunasan' || (dpPaid > 0 && amount >= remaining)
+        categoryRaw === 'pelunasan' || (remaining > 0 && amount >= remaining)
           ? 'pelunasan'
           : 'dp';
 
@@ -3084,7 +3358,6 @@ async function startServer() {
       const todayStr = nowIso.split('T')[0];
       const ym = todayStr.slice(0, 7).replace('-', '');
       const tCode = normalizeTenantCode(domainTenant.tenantCode) || '01';
-      const existingTxs = txRows.map(mapRowToTx);
       const seqRegex =
         tCode === '01'
           ? new RegExp(`^BY(?:01)?${ym}(\\d{4,})$`)
@@ -3571,9 +3844,22 @@ async function startServer() {
 
       try {
         const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
-        const [txRows, bookingRows] = await Promise.all([
+        const [txRows, bookingRows, cashRows, configRows, tenantRows] = await Promise.all([
           selectSupabaseTable(creds.url, creds.serviceKey, 'mua_payment_transactions', tenantFilter),
           selectSupabaseTable(creds.url, creds.serviceKey, 'mua_bookings', tenantFilter),
+          selectSupabaseTable(creds.url, creds.serviceKey, 'mua_cash_accounts', tenantFilter).catch(() => []),
+          selectSupabaseTable(
+            creds.url,
+            creds.serviceKey,
+            'mua_atelier_config',
+            `id=eq.${encodeURIComponent(tid)}&select=profile`
+          ).catch(() => []),
+          selectSupabaseTable(
+            creds.url,
+            creds.serviceKey,
+            'mua_tenants',
+            `id=eq.${encodeURIComponent(tid)}&select=tenant_code,name`
+          ).catch(() => []),
         ]);
 
         const allTxs = txRows.map(mapRowToTx) as Array<Record<string, unknown>>;
@@ -3583,13 +3869,67 @@ async function startServer() {
           return;
         }
 
+        const existingTx = allTxs[targetIdx];
+        const accounts = cashRows.map(mapRowToCashAccount);
         const nowIso = new Date().toISOString();
+        const actorName = req.authUser?.name || req.authUser?.username || 'Admin';
+
+        // Optional admin edits before approving
+        let editedAmount = Number(existingTx.amount) || 0;
+        if (action === 'verify' && req.body?.amount !== undefined && req.body?.amount !== null && req.body?.amount !== '') {
+          const parsedAmount = Math.round(Number(req.body.amount));
+          if (Number.isFinite(parsedAmount) && parsedAmount > 0 && parsedAmount <= 500000000) {
+            editedAmount = parsedAmount;
+          }
+        }
+
+        let editedAccountId = String(existingTx.accountId || '');
+        let editedAccountName = String(existingTx.accountName || '');
+        if (action === 'verify' && req.body?.accountId) {
+          const reqAccId = String(req.body.accountId).trim();
+          const matchedAcc = accounts.find((a) => a.id === reqAccId);
+          if (matchedAcc) {
+            editedAccountId = String(matchedAcc.id || '');
+            editedAccountName = String(matchedAcc.name || '');
+          }
+        }
+
+        let editedMethod = String(existingTx.method || 'Transfer Bank');
+        if (action === 'verify' && req.body?.method) {
+          const mRaw = String(req.body.method).trim();
+          if (mRaw === 'Transfer Bank' || mRaw === 'QRIS' || mRaw === 'Tunai') {
+            editedMethod = mRaw;
+          }
+        }
+
+        let editedCategory = String(existingTx.category || 'dp');
+        if (action === 'verify' && (req.body?.category === 'dp' || req.body?.category === 'pelunasan')) {
+          editedCategory = req.body.category;
+        }
+
+        let editedDate = String(existingTx.date || nowIso.split('T')[0]);
+        if (action === 'verify' && typeof req.body?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.date.trim())) {
+          editedDate = req.body.date.trim();
+        }
+
+        const editedNotes =
+          action === 'verify' && typeof req.body?.notes === 'string'
+            ? req.body.notes.trim().slice(0, 300)
+            : String(existingTx.notes || '');
+
         const updatedTx: Record<string, unknown> = {
-          ...allTxs[targetIdx],
+          ...existingTx,
+          amount: editedAmount,
+          accountId: editedAccountId,
+          accountName: editedAccountName,
+          method: editedMethod,
+          category: editedCategory,
+          date: editedDate,
+          notes: editedNotes,
           verificationStatus: action === 'verify' ? 'verified' : 'rejected',
-          verifiedBy: req.authUser?.name || req.authUser?.username || 'Admin',
+          verifiedBy: actorName,
           verifiedAt: nowIso,
-          rejectionReason,
+          rejectionReason: action === 'reject' ? rejectionReason : undefined,
         };
 
         allTxs[targetIdx] = updatedTx;
@@ -3599,45 +3939,169 @@ async function startServer() {
         ]);
 
         let updatedBooking: Record<string, unknown> | undefined;
-        if (updatedTx.bookingId) {
-          const bookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
-          const matchedBooking = bookings.find(
-            (b) => String(b.id) === String(updatedTx.bookingId)
-          );
-          if (matchedBooking) {
-            const verifiedIncomingTotal = allTxs
-              .filter(
-                (t) =>
-                  t.direction === 'in' &&
-                  String(t.bookingId || '') === String(matchedBooking.id) &&
-                  (!t.verificationStatus || t.verificationStatus === 'verified')
-              )
-              .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+        let blNewlyIssued = false;
+        const bookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
+        const matchedBooking = updatedTx.bookingId
+          ? bookings.find((b) => String(b.id) === String(updatedTx.bookingId))
+          : undefined;
 
-            const totalPrice = Math.max(0, Number(matchedBooking.totalPrice) || 0);
-            const nextPaymentStatus =
-              verifiedIncomingTotal >= totalPrice && totalPrice > 0
-                ? 'paid_in_full'
-                : verifiedIncomingTotal > 0
-                ? 'dp_paid'
-                : 'unpaid';
+        if (matchedBooking) {
+          const verifiedIncomingTotal = allTxs
+            .filter(
+              (t) =>
+                t.direction === 'in' &&
+                String(t.bookingId || '') === String(matchedBooking.id) &&
+                (!t.verificationStatus || t.verificationStatus === 'verified')
+            )
+            .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
-            updatedBooking = {
-              ...matchedBooking,
-              dpPaid: verifiedIncomingTotal,
-              paymentStatus: nextPaymentStatus,
-            };
+          const totalPrice = Math.max(0, Number(matchedBooking.totalPrice) || 0);
+          const nextPaymentStatus =
+            verifiedIncomingTotal >= totalPrice && totalPrice > 0
+              ? 'paid_in_full'
+              : verifiedIncomingTotal > 0
+              ? 'dp_paid'
+              : 'unpaid';
 
-            await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_bookings', [
-              mapBookingToRow(updatedBooking, tid),
-            ]);
+          let nextBlCode = matchedBooking.blCode ? String(matchedBooking.blCode) : '';
+          let nextStatus = String(matchedBooking.status || 'pending');
+          let nextSoConfirmedAt = matchedBooking.soConfirmedAt;
+          let nextBlConfirmedAt = matchedBooking.blConfirmedAt;
+
+          // Auto-issue BL & upgrade pending -> confirmed when first payment is approved
+          if (action === 'verify' && verifiedIncomingTotal > 0) {
+            if (!nextBlCode) {
+              const tCode = normalizeTenantCode(String(tenantRows[0]?.tenant_code || '01')) || '01';
+              const ym = nowIso.slice(0, 7).replace('-', '');
+              const blRegex =
+                tCode === '01'
+                  ? new RegExp(`^BL(?:01)?${ym}(\\d{4,})$`)
+                  : new RegExp(`^BL${tCode}${ym}(\\d{4,})$`);
+              let maxBlSeq = 0;
+              for (const b of bookings) {
+                const m = String(b.blCode || '').trim().match(blRegex);
+                if (m) {
+                  const seq = parseInt(m[1], 10);
+                  if (!Number.isNaN(seq) && seq > maxBlSeq) maxBlSeq = seq;
+                }
+              }
+              nextBlCode = `BL${tCode}${ym}${String(maxBlSeq + 1).padStart(4, '0')}`;
+              blNewlyIssued = true;
+            }
+            if (nextStatus === 'pending') {
+              nextStatus = 'confirmed';
+            }
+            if (!nextSoConfirmedAt) nextSoConfirmedAt = nowIso;
+            if (!nextBlConfirmedAt) nextBlConfirmedAt = nowIso;
           }
+
+          updatedBooking = {
+            ...matchedBooking,
+            dpPaid: verifiedIncomingTotal,
+            paymentStatus: nextPaymentStatus,
+            status: nextStatus,
+            blCode: nextBlCode || matchedBooking.blCode,
+            soConfirmedAt: nextSoConfirmedAt,
+            blConfirmedAt: nextBlConfirmedAt,
+          };
+
+          await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_bookings', [
+            mapBookingToRow(updatedBooking, tid),
+          ]);
+        }
+
+        // Best-effort WhatsApp notifications (Client & Owner)
+        let clientNotified = false;
+        let ownerNotified = false;
+        try {
+          const profileVal =
+            configRows[0]?.profile && typeof configRows[0].profile === 'object'
+              ? (configRows[0].profile as Record<string, unknown>)
+              : {};
+          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+          const ownerPhone = normalizeServerPhone(
+            String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || '')
+          );
+          const clientPhone = normalizeServerPhone(String(matchedBooking?.clientPhone || ''));
+          const soCode = String(updatedBooking?.soCode || matchedBooking?.bookingCode || '-');
+          const inCode = String(updatedBooking?.inCode || updatedTx.invoiceCode || '-');
+          const blCode = String(updatedBooking?.blCode || '-');
+          const formattedAmount = `Rp ${editedAmount.toLocaleString('id-ID')}`;
+          const newDpPaid = Number(updatedBooking?.dpPaid ?? 0);
+          const totalPrice = Number(updatedBooking?.totalPrice ?? 0);
+          const remainingAfter = Math.max(0, totalPrice - newDpPaid);
+          const isPaidFull = updatedBooking?.paymentStatus === 'paid_in_full';
+
+          if (action === 'verify') {
+            if (clientPhone) {
+              const clientMsg = [
+                `*Pembayaran Terverifikasi* — ${atelierName}`,
+                '',
+                `Halo Kak *${String(matchedBooking?.clientName || updatedTx.clientName || 'Pelanggan')}*,`,
+                `Pembayaran Anda telah kami verifikasi dan resmi tercatat.`,
+                '',
+                `No. Kwitansi: *${String(updatedTx.receiptCode || '-')}*`,
+                `SO / Invoice: ${soCode} / ${inCode}`,
+                blCode !== '-' ? `Kode Booking List: *${blCode}*` : null,
+                `Nominal: *${formattedAmount}* (${editedCategory === 'pelunasan' ? 'Pelunasan' : 'DP'})`,
+                `Metode: ${editedMethod} (${editedAccountName})`,
+                `Status Pembayaran: *${isPaidFull ? 'LUNAS' : 'DP / Sebagian Diterima'}*`,
+                remainingAfter > 0
+                  ? `Sisa Tagihan: Rp ${remainingAfter.toLocaleString('id-ID')}`
+                  : 'Sisa Tagihan: *Rp 0 (Lunas)*',
+                blNewlyIssued ? '\nJadwal acara Anda kini telah resmi masuk ke Booking List studio kami.' : null,
+                '',
+                'Terima kasih atas kepercayaannya!',
+              ]
+                .filter((line) => line !== null)
+                .join('\n');
+              const cRes = await sendFonnteServerMessage(clientPhone, clientMsg, tid);
+              clientNotified = Boolean(cRes.status);
+            }
+
+            if (ownerPhone) {
+              const ownerMsg = [
+                `*Konfirmasi Pembayaran Di-Approve* — ${atelierName}`,
+                '',
+                `Diverifikasi oleh: *${actorName}*`,
+                `Client: ${String(matchedBooking?.clientName || updatedTx.clientName || '-')}`,
+                `No. Kwitansi: ${String(updatedTx.receiptCode || '-')}`,
+                `Dokumen: SO ${soCode} / IN ${inCode}${blCode !== '-' ? ` / BL ${blCode}` : ''}`,
+                `Nominal Masuk Kas: *${formattedAmount}*`,
+                `Akun Kas/Bank: *${editedAccountName}* (${editedMethod})`,
+                `Status Booking: *${String(updatedBooking?.status || '-').toUpperCase()}* (${isPaidFull ? 'LUNAS' : `Sisa Rp ${remainingAfter.toLocaleString('id-ID')}`})`,
+              ].join('\n');
+              const oRes = await sendFonnteServerMessage(ownerPhone, ownerMsg, tid);
+              ownerNotified = Boolean(oRes.status);
+            }
+          } else if (action === 'reject' && clientPhone) {
+            const rejectMsg = [
+              `*Bukti Pembayaran Perlu Diperbaiki* — ${atelierName}`,
+              '',
+              `Halo Kak *${String(matchedBooking?.clientName || updatedTx.clientName || 'Pelanggan')}*,`,
+              `Mohon maaf, bukti pembayaran Anda dengan rincian berikut belum dapat kami verifikasi:`,
+              '',
+              `No. Kwitansi: ${String(updatedTx.receiptCode || '-')}`,
+              `SO / Invoice: ${soCode} / ${inCode}`,
+              `Nominal: ${formattedAmount}`,
+              `Alasan: *${rejectionReason}*`,
+              '',
+              'Silakan unggah ulang bukti transfer yang sesuai melalui halaman *Cek Pesanan* di website kami. Terima kasih.',
+            ].join('\n');
+            const cRes = await sendFonnteServerMessage(clientPhone, rejectMsg, tid);
+            clientNotified = Boolean(cRes.status);
+          }
+        } catch {
+          // Best-effort notification failure must never roll back DB state
         }
 
         res.json({
           ok: true,
           transaction: updatedTx,
           booking: updatedBooking,
+          blNewlyIssued,
+          clientNotified,
+          ownerNotified,
         });
       } catch (err: unknown) {
         res.status(502).json({
@@ -3645,6 +4109,753 @@ async function startServer() {
             err instanceof Error
               ? err.message
               : 'Gagal memverifikasi transaksi pembayaran.',
+        });
+      }
+    }
+  );
+
+  // --- BOOKING CANCELLATION & REFUND (ADMIN REQUESTS APPROVAL; OWNER/SUPER ADMIN EXECUTES) ---
+  const isSafeServerReceiptUrl = (raw?: unknown): boolean => {
+    const s = String(raw || '').trim();
+    if (!s) return false;
+    if (
+      /^\/api\/media\/r2\/(?:tenants\/[a-z0-9_-]+\/)?[a-z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(s) &&
+      !s.includes('..')
+    ) {
+      return true;
+    }
+    if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(s)) {
+      return true;
+    }
+    try {
+      const parsed = new URL(s);
+      return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password;
+    } catch {
+      return false;
+    }
+  };
+
+  const computeRefundValues = (
+    policyRaw: unknown,
+    percentRaw: unknown,
+    amountRaw: unknown,
+    paidTotal: number
+  ) => {
+    const safePaid = Math.max(0, Math.round(paidTotal));
+    const policy =
+      policyRaw === 'percent' || policyRaw === 'custom' || policyRaw === 'full'
+        ? (policyRaw as 'percent' | 'custom' | 'full')
+        : 'forfeit';
+    if (safePaid <= 0 || policy === 'forfeit') {
+      return { refundPolicy: 'forfeit' as const, refundPercent: 0, refundAmount: 0 };
+    }
+    if (policy === 'full') {
+      return { refundPolicy: 'full' as const, refundPercent: 100, refundAmount: safePaid };
+    }
+    if (policy === 'percent') {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(percentRaw) || 0)));
+      const amt = Math.min(safePaid, Math.round((safePaid * pct) / 100));
+      return { refundPolicy: 'percent' as const, refundPercent: pct, refundAmount: amt };
+    }
+    const customAmt = Math.max(0, Math.min(safePaid, Math.round(Number(amountRaw) || 0)));
+    const pct = safePaid > 0 ? Math.round((customAmt / safePaid) * 100) : 0;
+    return { refundPolicy: 'custom' as const, refundPercent: pct, refundAmount: customAmt };
+  };
+
+  const generateServerRefundCode = (
+    allTxs: Array<Record<string, unknown>>,
+    dateStr: string,
+    tenantCode: string
+  ): string => {
+    const tCode = normalizeTenantCode(tenantCode);
+    const parts = dateStr.split('-');
+    const ym = parts.length >= 2 ? `${parts[0]}${parts[1]}` : new Date().toISOString().slice(0, 7).replace('-', '');
+    const regex =
+      tCode === '01'
+        ? new RegExp(`^RF(?:${tCode})?${ym}(\\d{4,})$`)
+        : new RegExp(`^RF${tCode}${ym}(\\d{4,})$`);
+    let maxSeq = 0;
+    for (const tx of allTxs) {
+      const match = String(tx.receiptCode || '').trim().match(regex);
+      if (match) {
+        const seq = parseInt(match[1], 10);
+        if (!Number.isNaN(seq) && seq > maxSeq) maxSeq = seq;
+      }
+    }
+    return `RF${tCode}${ym}${String(maxSeq + 1).padStart(4, '0')}`;
+  };
+
+  const runExecuteBookingCancel = async (opts: {
+    creds: { url: string; serviceKey: string };
+    tid: string;
+    booking: Record<string, unknown>;
+    allTxs: Array<Record<string, unknown>>;
+    accounts: Array<Record<string, unknown>>;
+    configRows: Array<Record<string, unknown>>;
+    tenantRows: Array<Record<string, unknown>>;
+    actorName: string;
+    actorRole: UserRole;
+    reason: string;
+    refundPolicy: 'forfeit' | 'percent' | 'custom' | 'full';
+    refundPercent: number;
+    refundAmount: number;
+    refundAccountId?: string;
+    refundMethod: 'Transfer Bank' | 'Tunai' | 'QRIS';
+    refundDate: string;
+    refundReceiptUrl?: string;
+    sendWhatsApp: boolean;
+    requestedBy: string;
+    requestedByRole: UserRole;
+    requestedAt: string;
+    reviewNotes?: string;
+  }) => {
+    const nowIso = new Date().toISOString();
+    const bookingId = String(opts.booking.id || '');
+    const todayStr = opts.refundDate || nowIso.slice(0, 10);
+
+    // 1. Reject any pending incoming proofs for this cancelled booking
+    const pendingToReject = opts.allTxs.filter(
+      (t) =>
+        String(t.bookingId || '') === bookingId &&
+        String(t.direction || '') === 'in' &&
+        String(t.verificationStatus || '') === 'pending'
+    );
+    const rejectedRows: Record<string, unknown>[] = [];
+    for (const ptx of pendingToReject) {
+      const rejTx = {
+        ...ptx,
+        verificationStatus: 'rejected',
+        rejectionReason: 'Acara dibatalkan',
+        verifiedBy: opts.actorName,
+        verifiedAt: nowIso,
+      };
+      rejectedRows.push(mapTxToRow(rejTx, opts.tid));
+    }
+    if (rejectedRows.length > 0) {
+      await upsertSupabaseRows(opts.creds.url, opts.creds.serviceKey, 'mua_payment_transactions', rejectedRows);
+    }
+
+    // 2. Create outgoing refund cash transaction if refundAmount > 0
+    let refundTransaction: Record<string, unknown> | null = null;
+    let refundAccountId = '';
+    let refundAccountName = '';
+    let refundReceiptCode = '';
+
+    if (opts.refundAmount > 0) {
+      const matchedAcc =
+        opts.accounts.find((a) => String(a.id || '') === String(opts.refundAccountId || '')) ||
+        opts.accounts[0];
+      refundAccountId = String(matchedAcc?.id || '');
+      refundAccountName = String(matchedAcc?.name || 'Kas Utama');
+      const tCode = normalizeTenantCode(String(opts.tenantRows[0]?.tenant_code || '01'));
+      refundReceiptCode = generateServerRefundCode(opts.allTxs, todayStr, tCode);
+      const docRef = String(
+        opts.booking.inCode || opts.booking.blCode || opts.booking.soCode || opts.booking.bookingCode || '-'
+      );
+      refundTransaction = {
+        id: `tx_rf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        receiptCode: refundReceiptCode,
+        date: todayStr,
+        bookingId,
+        clientCode: opts.booking.clientCode ? String(opts.booking.clientCode) : undefined,
+        clientName: opts.booking.clientName ? String(opts.booking.clientName) : undefined,
+        invoiceCode: docRef,
+        accountId: refundAccountId,
+        accountName: refundAccountName,
+        direction: 'out',
+        category: 'refund',
+        amount: opts.refundAmount,
+        method: opts.refundMethod,
+        notes: `Refund Pembatalan ${docRef} (${opts.refundPercent}%): ${opts.reason}`,
+        createdAt: nowIso,
+        verificationStatus: 'verified',
+        receiptUrl: opts.refundReceiptUrl || undefined,
+        submittedBy: 'admin',
+        verifiedBy: opts.actorName,
+        verifiedAt: nowIso,
+      };
+      await upsertSupabaseRows(opts.creds.url, opts.creds.serviceKey, 'mua_payment_transactions', [
+        mapTxToRow(refundTransaction, opts.tid),
+      ]);
+    }
+
+    // 3. Update booking status to cancelled while preserving SO/IN/BL audit trail
+    const updatedBooking: Record<string, unknown> = {
+      ...opts.booking,
+      status: 'cancelled',
+      cancelledAt: nowIso,
+      cancelledBy: opts.actorName,
+      cancellationReason: opts.reason,
+      refundPolicy: opts.refundPolicy,
+      refundPercent: opts.refundPercent,
+      refundAmount: opts.refundAmount,
+      refundAccountId: refundAccountId || undefined,
+      refundAccountName: refundAccountName || undefined,
+      refundMethod: opts.refundAmount > 0 ? opts.refundMethod : undefined,
+      refundDate: opts.refundAmount > 0 ? todayStr : undefined,
+      refundReceiptUrl: opts.refundReceiptUrl || undefined,
+      refundReceiptCode: refundReceiptCode || undefined,
+      cancellationRequest: {
+        status: 'approved',
+        reason: opts.reason,
+        refundPolicy: opts.refundPolicy,
+        refundPercent: opts.refundPercent,
+        refundAmount: opts.refundAmount,
+        refundAccountId: refundAccountId || undefined,
+        refundAccountName: refundAccountName || undefined,
+        refundMethod: opts.refundAmount > 0 ? opts.refundMethod : undefined,
+        refundDate: opts.refundAmount > 0 ? todayStr : undefined,
+        refundReceiptUrl: opts.refundReceiptUrl || undefined,
+        refundReceiptCode: refundReceiptCode || undefined,
+        sendWhatsApp: opts.sendWhatsApp,
+        requestedBy: opts.requestedBy,
+        requestedByRole: opts.requestedByRole,
+        requestedAt: opts.requestedAt,
+        reviewedBy: opts.actorName,
+        reviewedAt: nowIso,
+        reviewNotes: opts.reviewNotes || undefined,
+      },
+    };
+
+    await upsertSupabaseRows(opts.creds.url, opts.creds.serviceKey, 'mua_bookings', [
+      mapBookingToRow(updatedBooking, opts.tid),
+    ]);
+
+    // 4. Optional best-effort WhatsApp notifications
+    let clientNotified = false;
+    let ownerNotified = false;
+    if (opts.sendWhatsApp) {
+      try {
+        const profileVal =
+          opts.configRows[0]?.profile && typeof opts.configRows[0].profile === 'object'
+            ? (opts.configRows[0].profile as Record<string, unknown>)
+            : {};
+        const atelierName = String(profileVal.atelierName || opts.tenantRows[0]?.name || 'Studio');
+        const ownerPhone = normalizeServerPhone(
+          String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || '')
+        );
+        const clientPhone = normalizeServerPhone(String(opts.booking.clientPhone || ''));
+        const soCode = String(opts.booking.soCode || opts.booking.bookingCode || '-');
+        const inCode = String(opts.booking.inCode || '-');
+        const blCode = String(opts.booking.blCode || '-');
+        const refundText =
+          opts.refundAmount > 0
+            ? `Pengembalian Dana (Refund): *Rp ${opts.refundAmount.toLocaleString('id-ID')}* (${opts.refundPercent}%) via ${opts.refundMethod}${refundReceiptCode ? ` [${refundReceiptCode}]` : ''}`
+            : 'Kebijakan Dana: *Tidak ada pengembalian dana (DP Hangus / 0%)*';
+
+        if (clientPhone) {
+          const clientMsg = [
+            `*Pemberitahuan Pembatalan Acara* — ${atelierName}`,
+            '',
+            `Halo Kak *${String(opts.booking.clientName || 'Pelanggan')}*,`,
+            `Dengan ini kami mengonfirmasi bahwa jadwal pesanan Anda telah dibatalkan.`,
+            '',
+            `Dokumen: SO ${soCode} / IN ${inCode}${blCode !== '-' ? ` / BL ${blCode}` : ''}`,
+            `Alasan: ${opts.reason}`,
+            refundText,
+            '',
+            'Jika ada pertanyaan lebih lanjut, silakan hubungi admin kami. Terima kasih.',
+          ].join('\n');
+          const cRes = await sendFonnteServerMessage(clientPhone, clientMsg, opts.tid);
+          clientNotified = Boolean(cRes.status);
+        }
+
+        if (ownerPhone) {
+          const ownerMsg = [
+            `*Acara Dibatalkan* — ${atelierName}`,
+            '',
+            `Dieksekusi oleh: *${opts.actorName}*`,
+            `Client: ${String(opts.booking.clientName || '-')}`,
+            `Dokumen: SO ${soCode} / IN ${inCode}${blCode !== '-' ? ` / BL ${blCode}` : ''}`,
+            `Alasan: ${opts.reason}`,
+            refundText,
+          ].join('\n');
+          const oRes = await sendFonnteServerMessage(ownerPhone, ownerMsg, opts.tid);
+          ownerNotified = Boolean(oRes.status);
+        }
+      } catch {
+        // best effort
+      }
+    }
+
+    return {
+      updatedBooking,
+      refundTransaction,
+      rejectedPendingCount: rejectedRows.length,
+      clientNotified,
+      ownerNotified,
+    };
+  };
+
+  app.post(
+    '/api/bookings/:id/cancel',
+    requireAuth,
+    requireRole(['Super Admin', 'Owner', 'Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const creds = getSupabaseCreds();
+      if (!creds) {
+        res.status(503).json({ error: 'Database belum terkonfigurasi di server.' });
+        return;
+      }
+
+      const bookingId = String(req.params.id || '').trim();
+      const tid = req.effectiveTenantId || 'default';
+      const body = (req.body || {}) as Record<string, unknown>;
+      const reason = String(body.reason || '').trim();
+      if (!bookingId || reason.length < 3) {
+        res.status(400).json({ error: 'Alasan pembatalan wajib diisi minimal 3 karakter.' });
+        return;
+      }
+
+      try {
+        const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
+        const [bookingRows, txRows, cashRows, configRows, tenantRows] = await Promise.all([
+          selectSupabaseTable(creds.url, creds.serviceKey, 'mua_bookings', tenantFilter),
+          selectSupabaseTable(creds.url, creds.serviceKey, 'mua_payment_transactions', tenantFilter),
+          selectSupabaseTable(creds.url, creds.serviceKey, 'mua_cash_accounts', tenantFilter).catch(() => []),
+          selectSupabaseTable(
+            creds.url,
+            creds.serviceKey,
+            'mua_atelier_config',
+            `id=eq.${encodeURIComponent(tid)}&select=profile`
+          ).catch(() => []),
+          selectSupabaseTable(
+            creds.url,
+            creds.serviceKey,
+            'mua_tenants',
+            `id=eq.${encodeURIComponent(tid)}&select=tenant_code,name`
+          ).catch(() => []),
+        ]);
+
+        const allBookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
+        const target = allBookings.find((b) => String(b.id || '') === bookingId);
+        if (!target) {
+          res.status(404).json({ error: 'Data pesanan / Booking List tidak ditemukan.' });
+          return;
+        }
+        if (String(target.status || '') === 'cancelled') {
+          res.status(409).json({ error: 'Acara ini sudah berstatus dibatalkan.' });
+          return;
+        }
+        if (String(target.status || '') === 'completed') {
+          res.status(409).json({ error: 'Acara yang sudah selesai tidak dapat dibatalkan.' });
+          return;
+        }
+
+        const allTxs = txRows.map(mapRowToTx) as Array<Record<string, unknown>>;
+        const accounts = cashRows.map(mapRowToCashAccount) as Array<Record<string, unknown>>;
+
+        const verifiedPaidFromTxs = allTxs
+          .filter(
+            (t) =>
+              String(t.bookingId || '') === bookingId &&
+              String(t.direction || '') === 'in' &&
+              (!t.verificationStatus || String(t.verificationStatus) === 'verified')
+          )
+          .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+        const paidTotal = Math.max(verifiedPaidFromTxs, Number(target.dpPaid) || 0);
+
+        const { refundPolicy, refundPercent, refundAmount } = computeRefundValues(
+          body.refundPolicy,
+          body.refundPercent,
+          body.refundAmount,
+          paidTotal
+        );
+
+        let refundAccountId = '';
+        let refundAccountName = '';
+        if (refundAmount > 0) {
+          const reqAccId = String(body.refundAccountId || '').trim();
+          const matchedAcc =
+            accounts.find((a) => String(a.id || '') === reqAccId) || accounts[0];
+          if (!matchedAcc) {
+            res.status(400).json({ error: 'Akun Kas / Bank sumber refund tidak ditemukan.' });
+            return;
+          }
+          refundAccountId = String(matchedAcc.id || '');
+          refundAccountName = String(matchedAcc.name || '');
+        }
+
+        const mRaw = String(body.refundMethod || 'Transfer Bank').trim();
+        const refundMethod: 'Transfer Bank' | 'Tunai' | 'QRIS' =
+          mRaw === 'Tunai' ? 'Tunai' : mRaw === 'QRIS' ? 'QRIS' : 'Transfer Bank';
+        const refundDateRaw = String(body.refundDate || '').trim();
+        const refundDate = /^\d{4}-\d{2}-\d{2}$/.test(refundDateRaw)
+          ? refundDateRaw
+          : new Date().toISOString().slice(0, 10);
+        const refundReceiptUrl = isSafeServerReceiptUrl(body.refundReceiptUrl)
+          ? String(body.refundReceiptUrl).trim()
+          : undefined;
+        const sendWhatsApp = body.sendWhatsApp !== false;
+        const actorName = req.authUser!.name || req.authUser!.username || req.authUser!.email;
+        const actorRole = req.authUser!.role;
+        const nowIso = new Date().toISOString();
+
+        // Admin submits approval request instead of cancelling directly
+        if (actorRole === 'Admin') {
+          const updatedBooking = {
+            ...target,
+            cancellationRequest: {
+              status: 'pending' as const,
+              reason,
+              refundPolicy,
+              refundPercent,
+              refundAmount,
+              refundAccountId: refundAccountId || undefined,
+              refundAccountName: refundAccountName || undefined,
+              refundMethod: refundAmount > 0 ? refundMethod : undefined,
+              refundDate: refundAmount > 0 ? refundDate : undefined,
+              refundReceiptUrl,
+              sendWhatsApp,
+              requestedBy: actorName,
+              requestedByRole: actorRole,
+              requestedAt: nowIso,
+            },
+          };
+
+          await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_bookings', [
+            mapBookingToRow(updatedBooking, tid),
+          ]);
+
+          let ownerNotified = false;
+          try {
+            const profileVal =
+              configRows[0]?.profile && typeof configRows[0].profile === 'object'
+                ? (configRows[0].profile as Record<string, unknown>)
+                : {};
+            const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+            const ownerPhone = normalizeServerPhone(
+              String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || '')
+            );
+            if (ownerPhone) {
+              const blCode = String(target.blCode || target.soCode || target.bookingCode || '-');
+              const ownerMsg = [
+                `*Pengajuan Pembatalan Acara (Butuh Approval)* — ${atelierName}`,
+                '',
+                `Diajukan oleh Admin: *${actorName}*`,
+                `Client: ${String(target.clientName || '-')}`,
+                `Kode Booking: *${blCode}*`,
+                `Alasan: ${reason}`,
+                `Usulan Refund: *Rp ${refundAmount.toLocaleString('id-ID')}* (${refundPercent}%)`,
+                '',
+                'Silakan buka menu *Approval* di dashboard untuk menyetujui atau menolak.',
+              ].join('\n');
+              const oRes = await sendFonnteServerMessage(ownerPhone, ownerMsg, tid);
+              ownerNotified = Boolean(oRes.status);
+            }
+          } catch {
+            // best effort
+          }
+
+          res.json({
+            ok: true,
+            mode: 'requested',
+            booking: updatedBooking,
+            ownerNotified,
+          });
+          return;
+        }
+
+        // Owner / Super Admin executes cancellation immediately
+        const result = await runExecuteBookingCancel({
+          creds,
+          tid,
+          booking: target,
+          allTxs,
+          accounts,
+          configRows,
+          tenantRows,
+          actorName,
+          actorRole,
+          reason,
+          refundPolicy,
+          refundPercent,
+          refundAmount,
+          refundAccountId,
+          refundMethod,
+          refundDate,
+          refundReceiptUrl,
+          sendWhatsApp,
+          requestedBy: actorName,
+          requestedByRole: actorRole,
+          requestedAt: nowIso,
+        });
+
+        res.json({
+          ok: true,
+          mode: 'cancelled',
+          booking: result.updatedBooking,
+          refundTransaction: result.refundTransaction,
+          rejectedPendingCount: result.rejectedPendingCount,
+          clientNotified: result.clientNotified,
+          ownerNotified: result.ownerNotified,
+        });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal memproses pembatalan acara.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/bookings/:id/cancel-approval',
+    requireAuth,
+    requireRole(['Super Admin', 'Owner']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const creds = getSupabaseCreds();
+      if (!creds) {
+        res.status(503).json({ error: 'Database belum terkonfigurasi di server.' });
+        return;
+      }
+
+      const bookingId = String(req.params.id || '').trim();
+      const tid = req.effectiveTenantId || 'default';
+      const body = (req.body || {}) as Record<string, unknown>;
+      const action = body.action === 'reject' ? 'reject' : 'approve';
+      const reviewNotes = String(body.reviewNotes || '').trim();
+
+      try {
+        const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
+        const [bookingRows, txRows, cashRows, configRows, tenantRows] = await Promise.all([
+          selectSupabaseTable(creds.url, creds.serviceKey, 'mua_bookings', tenantFilter),
+          selectSupabaseTable(creds.url, creds.serviceKey, 'mua_payment_transactions', tenantFilter),
+          selectSupabaseTable(creds.url, creds.serviceKey, 'mua_cash_accounts', tenantFilter).catch(() => []),
+          selectSupabaseTable(
+            creds.url,
+            creds.serviceKey,
+            'mua_atelier_config',
+            `id=eq.${encodeURIComponent(tid)}&select=profile`
+          ).catch(() => []),
+          selectSupabaseTable(
+            creds.url,
+            creds.serviceKey,
+            'mua_tenants',
+            `id=eq.${encodeURIComponent(tid)}&select=tenant_code,name`
+          ).catch(() => []),
+        ]);
+
+        const allBookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
+        const target = allBookings.find((b) => String(b.id || '') === bookingId);
+        if (!target) {
+          res.status(404).json({ error: 'Data pesanan tidak ditemukan.' });
+          return;
+        }
+
+        const pendingReq =
+          target.cancellationRequest && typeof target.cancellationRequest === 'object'
+            ? (target.cancellationRequest as Record<string, unknown>)
+            : null;
+        if (!pendingReq || String(pendingReq.status || '') !== 'pending') {
+          res.status(409).json({ error: 'Tidak ada pengajuan pembatalan berstatus pending.' });
+          return;
+        }
+
+        const actorName = req.authUser!.name || req.authUser!.username || req.authUser!.email;
+        const actorRole = req.authUser!.role;
+        const nowIso = new Date().toISOString();
+
+        if (action === 'reject') {
+          const updatedBooking = {
+            ...target,
+            cancellationRequest: {
+              ...pendingReq,
+              status: 'rejected',
+              reviewedBy: actorName,
+              reviewedAt: nowIso,
+              reviewNotes: reviewNotes || 'Pengajuan pembatalan ditolak.',
+            },
+          };
+          await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_bookings', [
+            mapBookingToRow(updatedBooking, tid),
+          ]);
+          res.json({ ok: true, action: 'reject', booking: updatedBooking });
+          return;
+        }
+
+        const allTxs = txRows.map(mapRowToTx) as Array<Record<string, unknown>>;
+        const accounts = cashRows.map(mapRowToCashAccount) as Array<Record<string, unknown>>;
+        const verifiedPaidFromTxs = allTxs
+          .filter(
+            (t) =>
+              String(t.bookingId || '') === bookingId &&
+              String(t.direction || '') === 'in' &&
+              (!t.verificationStatus || String(t.verificationStatus) === 'verified')
+          )
+          .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+        const paidTotal = Math.max(verifiedPaidFromTxs, Number(target.dpPaid) || 0);
+
+        const { refundPolicy, refundPercent, refundAmount } = computeRefundValues(
+          body.refundPolicy !== undefined ? body.refundPolicy : pendingReq.refundPolicy,
+          body.refundPercent !== undefined ? body.refundPercent : pendingReq.refundPercent,
+          body.refundAmount !== undefined ? body.refundAmount : pendingReq.refundAmount,
+          paidTotal
+        );
+
+        const mRaw = String(body.refundMethod || pendingReq.refundMethod || 'Transfer Bank').trim();
+        const refundMethod: 'Transfer Bank' | 'Tunai' | 'QRIS' =
+          mRaw === 'Tunai' ? 'Tunai' : mRaw === 'QRIS' ? 'QRIS' : 'Transfer Bank';
+        const refundDateRaw = String(body.refundDate || pendingReq.refundDate || '').trim();
+        const refundDate = /^\d{4}-\d{2}-\d{2}$/.test(refundDateRaw)
+          ? refundDateRaw
+          : nowIso.slice(0, 10);
+        const refundReceiptUrl = isSafeServerReceiptUrl(
+          body.refundReceiptUrl !== undefined ? body.refundReceiptUrl : pendingReq.refundReceiptUrl
+        )
+          ? String(body.refundReceiptUrl !== undefined ? body.refundReceiptUrl : pendingReq.refundReceiptUrl).trim()
+          : undefined;
+
+        const result = await runExecuteBookingCancel({
+          creds,
+          tid,
+          booking: target,
+          allTxs,
+          accounts,
+          configRows,
+          tenantRows,
+          actorName,
+          actorRole,
+          reason: String(pendingReq.reason || 'Pembatalan acara'),
+          refundPolicy,
+          refundPercent,
+          refundAmount,
+          refundAccountId: String(body.refundAccountId || pendingReq.refundAccountId || ''),
+          refundMethod,
+          refundDate,
+          refundReceiptUrl,
+          sendWhatsApp:
+            body.sendWhatsApp !== undefined
+              ? Boolean(body.sendWhatsApp)
+              : pendingReq.sendWhatsApp !== false,
+          requestedBy: String(pendingReq.requestedBy || actorName),
+          requestedByRole: (pendingReq.requestedByRole as UserRole) || 'Admin',
+          requestedAt: String(pendingReq.requestedAt || nowIso),
+          reviewNotes: reviewNotes || undefined,
+        });
+
+        res.json({
+          ok: true,
+          action: 'approve',
+          booking: result.updatedBooking,
+          refundTransaction: result.refundTransaction,
+          rejectedPendingCount: result.rejectedPendingCount,
+          clientNotified: result.clientNotified,
+          ownerNotified: result.ownerNotified,
+        });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal memproses approval pembatalan.',
+        });
+      }
+    }
+  );
+
+  // --- REALTIME ADMIN NOTIFICATION FEED (POLLING) ---
+  app.get(
+    '/api/admin/notifications',
+    requireAuth,
+    requireRole(['Super Admin', 'Owner', 'Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const creds = getSupabaseCreds();
+      if (!creds) {
+        res.json({
+          ok: true,
+          tenantId: req.effectiveTenantId || 'default',
+          pendingPaymentsCount: 0,
+          pendingBookingsCount: 0,
+          totalUnread: 0,
+          items: [],
+          latestSignature: '0|0|',
+        });
+        return;
+      }
+
+      const tid = req.effectiveTenantId || 'default';
+      try {
+        const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
+        const [txRows, bookingRows] = await Promise.all([
+          selectSupabaseTable(creds.url, creds.serviceKey, 'mua_payment_transactions', tenantFilter),
+          selectSupabaseTable(creds.url, creds.serviceKey, 'mua_bookings', tenantFilter),
+        ]);
+
+        const pendingTxs = txRows
+          .map(mapRowToTx)
+          .filter((t) => t.direction === 'in' && t.verificationStatus === 'pending')
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+        const allBookingsNotif = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
+        const pendingBookings = allBookingsNotif
+          .filter((b) => String(b.status || '') === 'pending')
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+        const pendingCancellations = allBookingsNotif
+          .filter((b) => {
+            const reqObj =
+              b.cancellationRequest && typeof b.cancellationRequest === 'object'
+                ? (b.cancellationRequest as Record<string, unknown>)
+                : null;
+            return String(b.status || '') !== 'cancelled' && String(reqObj?.status || '') === 'pending';
+          })
+          .sort((a, b) => {
+            const reqA = (a.cancellationRequest || {}) as Record<string, unknown>;
+            const reqB = (b.cancellationRequest || {}) as Record<string, unknown>;
+            return String(reqB.requestedAt || '').localeCompare(String(reqA.requestedAt || ''));
+          });
+
+        const items = [
+          ...pendingCancellations.slice(0, 10).map((b) => {
+            const reqObj = (b.cancellationRequest || {}) as Record<string, unknown>;
+            return {
+              id: `cancel_${String(b.id)}`,
+              type: 'cancellation_pending' as const,
+              title: `Approval Pembatalan (${String(b.blCode || b.soCode || '-')})`,
+              subtitle: `${String(b.clientName || 'Client')} · Refund Rp ${(Number(reqObj.refundAmount) || 0).toLocaleString('id-ID')} (${Number(reqObj.refundPercent) || 0}%)`,
+              refCode: String(b.blCode || b.soCode || b.bookingCode || ''),
+              amount: Number(reqObj.refundAmount) || 0,
+              createdAt: String(reqObj.requestedAt || b.createdAt || ''),
+              targetTab: 'approvals' as const,
+            };
+          }),
+          ...pendingTxs.slice(0, 10).map((tx) => ({
+            id: String(tx.id),
+            type: 'payment_pending' as const,
+            title: `Bukti Transfer (${String(tx.receiptCode || '-')})`,
+            subtitle: `${String(tx.clientName || 'Client')} · Rp ${(Number(tx.amount) || 0).toLocaleString('id-ID')} · ${String(tx.method || 'Transfer Bank')}`,
+            refCode: String(tx.invoiceCode || ''),
+            amount: Number(tx.amount) || 0,
+            createdAt: String(tx.createdAt || ''),
+            targetTab: 'payment-receive' as const,
+          })),
+          ...pendingBookings.slice(0, 10).map((b) => ({
+            id: String(b.id),
+            type: 'booking_pending' as const,
+            title: `Sales Order Baru (${String(b.soCode || b.bookingCode || '-')})`,
+            subtitle: `${String(b.clientName || 'Client')} · ${String(b.serviceName || 'Layanan')}`,
+            refCode: String(b.inCode || b.soCode || b.bookingCode || ''),
+            amount: Number(b.totalPrice) || 0,
+            createdAt: String(b.createdAt || ''),
+            targetTab: 'sales-order' as const,
+          })),
+        ]
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .slice(0, 15);
+
+        const latestTs = items[0]?.createdAt || '';
+        const latestSignature = `${pendingTxs.length}|${pendingBookings.length}|${pendingCancellations.length}|${latestTs}`;
+
+        res.json({
+          ok: true,
+          tenantId: tid,
+          pendingPaymentsCount: pendingTxs.length,
+          pendingBookingsCount: pendingBookings.length,
+          pendingCancellationsCount: pendingCancellations.length,
+          totalUnread: pendingTxs.length + pendingBookings.length + pendingCancellations.length,
+          items,
+          latestSignature,
+        });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal memuat notifikasi terbaru.',
         });
       }
     }

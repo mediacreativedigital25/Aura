@@ -1428,15 +1428,230 @@ export async function submitPublicOrderPaymentProof(params: {
   }
 }
 
+export interface AdminNotificationItem {
+  id: string;
+  type: 'payment_pending' | 'booking_pending' | 'cancellation_pending';
+  title: string;
+  subtitle: string;
+  refCode: string;
+  amount: number;
+  createdAt: string;
+  targetTab: 'payment-receive' | 'sales-order' | 'approvals';
+}
+
+export interface AdminNotificationsPayload {
+  ok: boolean;
+  tenantId: string;
+  pendingPaymentsCount: number;
+  pendingBookingsCount: number;
+  pendingCancellationsCount: number;
+  totalUnread: number;
+  items: AdminNotificationItem[];
+  latestSignature: string;
+}
+
+export async function fetchAdminNotifications(
+  authToken: string
+): Promise<AdminNotificationsPayload | null> {
+  if (!authToken) return null;
+  try {
+    const res = await fetch('/api/admin/notifications', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: buildAuthHeaders({}, authToken),
+    });
+    if (!res.ok) return null;
+    const json = await res.json().catch(() => null);
+    if (!json?.ok) return null;
+    return {
+      ok: true,
+      tenantId: String(json.tenantId || 'default'),
+      pendingPaymentsCount: Number(json.pendingPaymentsCount) || 0,
+      pendingBookingsCount: Number(json.pendingBookingsCount) || 0,
+      pendingCancellationsCount: Number(json.pendingCancellationsCount) || 0,
+      totalUnread: Number(json.totalUnread) || 0,
+      items: Array.isArray(json.items) ? (json.items as AdminNotificationItem[]) : [],
+      latestSignature: String(json.latestSignature || '0|0|0|'),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function requestBookingCancellation(params: {
+  authToken: string;
+  bookingId: string;
+  reason: string;
+  refundPolicy: 'forfeit' | 'percent' | 'custom' | 'full';
+  refundPercent: number;
+  refundAmount: number;
+  refundAccountId?: string;
+  refundMethod?: 'Transfer Bank' | 'Tunai' | 'QRIS';
+  refundDate?: string;
+  refundReceiptUrl?: string;
+  sendWhatsApp?: boolean;
+}): Promise<{
+  ok: boolean;
+  mode?: 'requested' | 'cancelled';
+  booking?: Booking;
+  refundTransaction?: PaymentTransaction | null;
+  rejectedPendingCount?: number;
+  clientNotified?: boolean;
+  ownerNotified?: boolean;
+  error?: string;
+}> {
+  if (!params.authToken) return { ok: false, error: 'Sesi login diperlukan.' };
+  try {
+    const res = await fetch(
+      `/api/bookings/${encodeURIComponent(params.bookingId)}/cancel`,
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, params.authToken),
+        body: JSON.stringify({
+          reason: params.reason,
+          refundPolicy: params.refundPolicy,
+          refundPercent: params.refundPercent,
+          refundAmount: params.refundAmount,
+          refundAccountId: params.refundAccountId,
+          refundMethod: params.refundMethod,
+          refundDate: params.refundDate,
+          refundReceiptUrl: params.refundReceiptUrl,
+          sendWhatsApp: params.sendWhatsApp !== false,
+        }),
+      }
+    );
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json?.ok) {
+      if (json.booking) {
+        const updated = json.booking as Booking;
+        currentBookings = currentBookings.map((b) => (b.id === updated.id ? updated : b));
+        notifyStoreUpdated('bookings');
+      }
+      if (json.refundTransaction) {
+        const rfTx = json.refundTransaction as PaymentTransaction;
+        currentPaymentTransactions = [
+          rfTx,
+          ...currentPaymentTransactions.filter((t) => t.id !== rfTx.id),
+        ];
+        notifyStoreUpdated('payments');
+      }
+      if (json.mode === 'cancelled') {
+        void store.hydrateFromServer(params.authToken, true);
+      }
+      return {
+        ok: true,
+        mode: json.mode as 'requested' | 'cancelled',
+        booking: json.booking as Booking,
+        refundTransaction: (json.refundTransaction as PaymentTransaction) || null,
+        rejectedPendingCount: Number(json.rejectedPendingCount) || 0,
+        clientNotified: Boolean(json.clientNotified),
+        ownerNotified: Boolean(json.ownerNotified),
+      };
+    }
+    return { ok: false, error: String(json?.error || 'Gagal memproses pembatalan acara.') };
+  } catch {
+    return { ok: false, error: 'Gagal menghubungi server untuk pembatalan acara.' };
+  }
+}
+
+export async function reviewBookingCancellation(params: {
+  authToken: string;
+  bookingId: string;
+  action: 'approve' | 'reject';
+  reviewNotes?: string;
+  refundPolicy?: 'forfeit' | 'percent' | 'custom' | 'full';
+  refundPercent?: number;
+  refundAmount?: number;
+  refundAccountId?: string;
+  refundMethod?: 'Transfer Bank' | 'Tunai' | 'QRIS';
+  refundDate?: string;
+  refundReceiptUrl?: string;
+  sendWhatsApp?: boolean;
+}): Promise<{
+  ok: boolean;
+  action?: 'approve' | 'reject';
+  booking?: Booking;
+  refundTransaction?: PaymentTransaction | null;
+  rejectedPendingCount?: number;
+  clientNotified?: boolean;
+  ownerNotified?: boolean;
+  error?: string;
+}> {
+  if (!params.authToken) return { ok: false, error: 'Sesi login diperlukan.' };
+  try {
+    const res = await fetch(
+      `/api/bookings/${encodeURIComponent(params.bookingId)}/cancel-approval`,
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, params.authToken),
+        body: JSON.stringify({
+          action: params.action,
+          reviewNotes: params.reviewNotes,
+          refundPolicy: params.refundPolicy,
+          refundPercent: params.refundPercent,
+          refundAmount: params.refundAmount,
+          refundAccountId: params.refundAccountId,
+          refundMethod: params.refundMethod,
+          refundDate: params.refundDate,
+          refundReceiptUrl: params.refundReceiptUrl,
+          sendWhatsApp: params.sendWhatsApp,
+        }),
+      }
+    );
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json?.ok) {
+      if (json.booking) {
+        const updated = json.booking as Booking;
+        currentBookings = currentBookings.map((b) => (b.id === updated.id ? updated : b));
+        notifyStoreUpdated('bookings');
+      }
+      if (json.refundTransaction) {
+        const rfTx = json.refundTransaction as PaymentTransaction;
+        currentPaymentTransactions = [
+          rfTx,
+          ...currentPaymentTransactions.filter((t) => t.id !== rfTx.id),
+        ];
+        notifyStoreUpdated('payments');
+      }
+      if (params.action === 'approve') {
+        void store.hydrateFromServer(params.authToken, true);
+      }
+      return {
+        ok: true,
+        action: json.action as 'approve' | 'reject',
+        booking: json.booking as Booking,
+        refundTransaction: (json.refundTransaction as PaymentTransaction) || null,
+        rejectedPendingCount: Number(json.rejectedPendingCount) || 0,
+        clientNotified: Boolean(json.clientNotified),
+        ownerNotified: Boolean(json.ownerNotified),
+      };
+    }
+    return { ok: false, error: String(json?.error || 'Gagal memproses approval pembatalan.') };
+  } catch {
+    return { ok: false, error: 'Gagal menghubungi server untuk approval pembatalan.' };
+  }
+}
+
 export async function verifyPaymentTransaction(params: {
   authToken: string;
   txId: string;
   action: 'verify' | 'reject';
   rejectionReason?: string;
+  amount?: number;
+  accountId?: string;
+  method?: 'Transfer Bank' | 'QRIS' | 'Tunai';
+  category?: 'dp' | 'pelunasan';
+  date?: string;
+  notes?: string;
 }): Promise<{
   ok: boolean;
   transaction?: PaymentTransaction;
   booking?: Booking;
+  blNewlyIssued?: boolean;
+  clientNotified?: boolean;
+  ownerNotified?: boolean;
   error?: string;
 }> {
   try {
@@ -1447,6 +1662,12 @@ export async function verifyPaymentTransaction(params: {
       body: JSON.stringify({
         action: params.action,
         rejectionReason: params.rejectionReason,
+        amount: params.amount,
+        accountId: params.accountId,
+        method: params.method,
+        category: params.category,
+        date: params.date,
+        notes: params.notes,
       }),
     });
     const json = await res.json().catch(() => ({}));
@@ -1456,6 +1677,9 @@ export async function verifyPaymentTransaction(params: {
         ok: true,
         transaction: json.transaction as PaymentTransaction,
         booking: json.booking as Booking | undefined,
+        blNewlyIssued: Boolean(json.blNewlyIssued),
+        clientNotified: Boolean(json.clientNotified),
+        ownerNotified: Boolean(json.ownerNotified),
       };
     }
     return {

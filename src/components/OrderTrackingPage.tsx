@@ -15,6 +15,7 @@ import {
 import { EXTRA_MAKEUP_FEE_PER_PERSON } from '../lib/bookingCategories';
 import { formatDistanceKm } from '../lib/wilayah';
 import { readAndCompressImage } from '../lib/imageUpload';
+import { sortByNewestCodeOrDate } from '../lib/documentCodes';
 import {
   lookupPublicOrder,
   uploadPublicOrderReceipt,
@@ -41,6 +42,7 @@ import {
   MapPin,
   Send,
   XCircle,
+  Ban,
 } from 'lucide-react';
 
 interface OrderTrackingPageProps {
@@ -83,7 +85,12 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
 
   const [lookupBankAccounts, setLookupBankAccounts] = useState<CashBankAccount[]>(() => {
     const src = cashAccounts.length > 0 ? cashAccounts : store.getCashAccounts();
-    return src.filter((a) => a.type === 'bank' && a.isActive);
+    return src.filter(
+      (a) =>
+        (a.type === 'bank' || a.type === 'qris') &&
+        a.isActive &&
+        a.showInCheckout !== false
+    );
   });
 
   // Search form state
@@ -149,7 +156,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
           if (res.ok && res.paymentHistory) {
             setPaymentHistory(res.paymentHistory);
           }
-          if (res.ok && res.bankAccounts && res.bankAccounts.length > 0) {
+          if (res.ok && Array.isArray(res.bankAccounts)) {
             setLookupBankAccounts(res.bankAccounts);
           }
         });
@@ -159,10 +166,13 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
 
   useEffect(() => {
     const src = cashAccounts.length > 0 ? cashAccounts : store.getCashAccounts();
-    const activeBanks = src.filter((a) => a.type === 'bank' && a.isActive);
-    if (activeBanks.length > 0) {
-      setLookupBankAccounts(activeBanks);
-    }
+    const activeAccounts = src.filter(
+      (a) =>
+        (a.type === 'bank' || a.type === 'qris') &&
+        a.isActive &&
+        a.showInCheckout !== false
+    );
+    setLookupBankAccounts(activeAccounts);
   }, [cashAccounts]);
 
   useEffect(() => {
@@ -284,6 +294,27 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
       return;
     }
 
+    const totalBill = activeBooking.totalPrice || 0;
+    const paidSoFar = activeBooking.dpPaid || 0;
+    const remainingBill = Math.max(0, totalBill - paidSoFar);
+    const dpPct = profile.dpPercentage || 30;
+    const minDpRequired = Math.min(remainingBill, Math.round((totalBill * dpPct) / 100));
+
+    if (paidSoFar === 0 && remainingBill > 0 && numericAmount < minDpRequired) {
+      setUploadStatus({
+        type: 'error',
+        message: `Pembayaran pertama minimal DP ${dpPct}% (${formatRupiah(minDpRequired)}). Setelah DP terverifikasi, sisa tagihan dapat dicicil bebas.`,
+      });
+      return;
+    }
+    if (remainingBill > 0 && numericAmount > remainingBill) {
+      setUploadStatus({
+        type: 'error',
+        message: `Nominal melebihi sisa tagihan saat ini (${formatRupiah(remainingBill)}).`,
+      });
+      return;
+    }
+
     setIsSubmittingProof(true);
     setUploadStatus({ type: null, message: '' });
 
@@ -337,6 +368,11 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
 
   const dpPercentage = profile.dpPercentage || 30;
 
+  const sortedPaymentHistory = useMemo(
+    () => sortByNewestCodeOrDate(paymentHistory, (item) => item.receiptCode),
+    [paymentHistory]
+  );
+
   const paymentSummary = useMemo(() => {
     if (!activeBooking) return null;
     const total = activeBooking.totalPrice || 0;
@@ -345,18 +381,57 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
     const isFullPlan = activeBooking.paymentPlan === 'full';
     const initialTransferTarget = isFullPlan ? total : dpTarget;
     const remaining = Math.max(0, total - paid);
-    return { total, paid, dpTarget, isFullPlan, initialTransferTarget, remaining };
-  }, [activeBooking, dpPercentage]);
+    const percentPaid = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
+
+    const verifiedItems = sortedPaymentHistory.filter(
+      (item) => item.verificationStatus === 'verified'
+    );
+    const pendingItems = sortedPaymentHistory.filter(
+      (item) => item.verificationStatus === 'pending'
+    );
+    const pendingTotal = pendingItems.reduce((sum, item) => sum + (item.amount || 0), 0);
+
+    return {
+      total,
+      paid,
+      dpTarget,
+      isFullPlan,
+      initialTransferTarget,
+      remaining,
+      percentPaid,
+      verifiedCount: verifiedItems.length,
+      pendingCount: pendingItems.length,
+      pendingTotal,
+      lastVerifiedPayment: verifiedItems[0] || null,
+      lastPendingPayment: pendingItems[0] || null,
+    };
+  }, [activeBooking, dpPercentage, sortedPaymentHistory]);
 
   const timelineSteps = useMemo(() => {
-    if (!activeBooking) return [];
-    const hasReceipt = Boolean(activeBooking.paymentReceiptUrl) || activeBooking.dpPaid > 0;
+    if (!activeBooking || !paymentSummary) return [];
+    const hasReceipt =
+      Boolean(activeBooking.paymentReceiptUrl) ||
+      activeBooking.dpPaid > 0 ||
+      paymentSummary.pendingCount > 0;
     const isConfirmed =
       activeBooking.status === 'confirmed' ||
       activeBooking.status === 'reminder_sent' ||
       activeBooking.status === 'completed' ||
       Boolean(activeBooking.blCode);
     const isCompleted = activeBooking.status === 'completed';
+
+    let paymentDetail = 'Silakan unggah bukti di tab Bayar';
+    if (paymentSummary.remaining === 0 && paymentSummary.total > 0) {
+      paymentDetail = paymentSummary.lastVerifiedPayment
+        ? `Lunas 100% · Terakhir ${formatIndonesianDate(paymentSummary.lastVerifiedPayment.date)}`
+        : 'Pembayaran lunas terverifikasi';
+    } else if (paymentSummary.paid > 0 && paymentSummary.pendingCount > 0) {
+      paymentDetail = `Terbayar ${formatRupiah(paymentSummary.paid)} · ${paymentSummary.pendingCount} bukti pending`;
+    } else if (paymentSummary.paid > 0) {
+      paymentDetail = `Terbayar ${formatRupiah(paymentSummary.paid)} · Sisa ${formatRupiah(paymentSummary.remaining)}`;
+    } else if (paymentSummary.pendingCount > 0 || activeBooking.paymentReceiptUrl) {
+      paymentDetail = 'Bukti terkirim · Menunggu verifikasi';
+    }
 
     return [
       {
@@ -365,12 +440,8 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
         done: true,
       },
       {
-        label: 'Bukti Transfer',
-        detail: activeBooking.paymentReceiptUrl
-          ? 'Bukti terkirim · Menunggu verifikasi'
-          : activeBooking.dpPaid > 0
-          ? 'Pembayaran tercatat'
-          : 'Silakan unggah bukti di tab Pembayaran',
+        label: paymentSummary.remaining === 0 && paymentSummary.total > 0 ? 'Pembayaran Lunas' : 'Pembayaran / DP',
+        detail: paymentDetail,
         done: hasReceipt,
       },
       {
@@ -388,25 +459,32 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
         done: isCompleted,
       },
     ];
-  }, [activeBooking]);
+  }, [activeBooking, paymentSummary]);
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] pb-20 text-stone-900">
       {/* Top Bar */}
       <div className="bg-white border-b border-stone-200/80 sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 text-xs text-stone-500">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-stone-500 min-w-0">
             <button
               type="button"
               onClick={onNavigateHome}
-              className="hover:text-stone-950 font-medium inline-flex items-center gap-1.5 transition-colors"
+              className="hover:text-stone-950 font-medium inline-flex items-center gap-1.5 transition-colors shrink-0"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
               <span>Beranda</span>
             </button>
-            <span aria-hidden="true">/</span>
-            <span className="font-semibold text-stone-900">
-              {activeBooking ? `Pesanan ${activeBooking.soCode || activeBooking.bookingCode}` : 'Cek Pesanan'}
+            <span aria-hidden="true" className="shrink-0">/</span>
+            <span className="font-semibold text-stone-900 truncate">
+              {activeBooking ? (
+                <>
+                  <span className="hidden sm:inline">Pesanan </span>
+                  <span className="font-mono">{activeBooking.soCode || activeBooking.bookingCode}</span>
+                </>
+              ) : (
+                'Cek Pesanan'
+              )}
             </span>
           </div>
 
@@ -418,16 +496,17 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                 setSearchError('');
                 setUploadStatus({ type: null, message: '' });
               }}
-              className="text-xs font-medium text-stone-600 hover:text-stone-950 inline-flex items-center gap-1.5"
+              className="text-xs font-medium text-stone-600 hover:text-stone-950 inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             >
-              <Search className="w-3.5 h-3.5" />
-              <span>Cari Pesanan Lain</span>
+              <Search className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Cari Lain</span>
+              <span className="hidden sm:inline">Cari Pesanan Lain</span>
             </button>
           )}
         </div>
       </div>
 
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+      <div className="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-5 sm:pt-8">
         {/* VIEW A: LOOKUP FORM */}
         {!activeBooking ? (
           <div className="max-w-xl mx-auto space-y-6">
@@ -532,12 +611,12 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
           </div>
         ) : (
           /* VIEW B: COMPACT TABBED ORDER DETAIL */
-          <div className="space-y-5">
+          <div className="space-y-4 sm:space-y-5">
             {/* Compact Confirmation / Invoice Header Card */}
-            <div className="bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 space-y-4">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-stone-500">
+            <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-6 space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-4">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs text-stone-500">
                     <span className="font-mono font-semibold text-stone-900">
                       {activeBooking.soCode || activeBooking.bookingCode}
                     </span>
@@ -548,8 +627,16 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                       </>
                     )}
                     <span aria-hidden="true">·</span>
-                    <span className="font-semibold text-amber-800">
-                      {activeBooking.paymentStatus === 'paid_in_full'
+                    <span
+                      className={`font-semibold ${
+                        activeBooking.status === 'cancelled'
+                          ? 'text-rose-700'
+                          : 'text-amber-800'
+                      }`}
+                    >
+                      {activeBooking.status === 'cancelled'
+                        ? 'Acara Dibatalkan'
+                        : activeBooking.paymentStatus === 'paid_in_full'
                         ? 'Lunas Terverifikasi'
                         : activeBooking.paymentStatus === 'dp_paid'
                         ? 'DP Terverifikasi'
@@ -558,18 +645,18 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                         : 'Menunggu Verifikasi DP'}
                     </span>
                   </div>
-                  <h1 className="font-serif text-xl sm:text-3xl font-normal text-stone-900">
+                  <h1 className="font-serif text-lg sm:text-3xl font-normal text-stone-900 leading-snug break-words">
                     Booking Confirmation · {activeBooking.clientName}
                   </h1>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">
                   <button
                     type="button"
                     onClick={() => onOpenInvoiceModal(activeBooking)}
-                    className="h-9 px-3.5 bg-stone-100 hover:bg-stone-200 text-stone-900 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    className="h-9 px-3 sm:px-3.5 bg-stone-100 hover:bg-stone-200 text-stone-900 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                   >
-                    <FileText className="w-3.5 h-3.5" />
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
                     <span>Invoice PDF</span>
                   </button>
 
@@ -580,32 +667,212 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                     )}
                     target="_blank"
                     rel="noreferrer"
-                    className="h-9 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    className="h-9 px-3 sm:px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                   >
-                    <Phone className="w-3.5 h-3.5" />
-                    <span>Konfirmasi via WhatsApp</span>
+                    <Phone className="w-3.5 h-3.5 shrink-0" />
+                    <span className="sm:hidden">WhatsApp</span>
+                    <span className="hidden sm:inline">Konfirmasi via WhatsApp</span>
                   </a>
                 </div>
               </div>
 
-              {/* 3-Tab Segmented Switcher */}
-              <div className="grid grid-cols-3 gap-1 p-1 bg-stone-100 rounded-lg">
+              {/* Cancelled Booking Notice Banner */}
+              {activeBooking.status === 'cancelled' && (
+                <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-2 text-xs">
+                  <div className="flex items-start gap-2.5">
+                    <Ban className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <p className="font-semibold text-rose-900">
+                        Pesanan / Acara Ini Telah Dibatalkan
+                        {activeBooking.cancelledAt
+                          ? ` (${formatIndonesianDate(activeBooking.cancelledAt)})`
+                          : ''}
+                      </p>
+                      {activeBooking.cancellationReason && (
+                        <p className="text-rose-800 leading-relaxed">
+                          Alasan: {activeBooking.cancellationReason}
+                        </p>
+                      )}
+                      <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+                        <span>
+                          Status Dana:{' '}
+                          <strong>
+                            {(activeBooking.refundAmount || 0) > 0
+                              ? `Refund ${formatRupiah(activeBooking.refundAmount || 0)}${
+                                  activeBooking.refundPercent
+                                    ? ` (${activeBooking.refundPercent}%)`
+                                    : ''
+                                }`
+                              : (activeBooking.dpPaid || 0) > 0
+                              ? 'Dana Hangus (Tidak ada refund)'
+                              : 'Belum ada pembayaran masuk'}
+                          </strong>
+                        </span>
+                        {activeBooking.refundReceiptCode && (
+                          <span className="font-mono">
+                            Ref: {activeBooking.refundReceiptCode}
+                          </span>
+                        )}
+                        {activeBooking.refundReceiptUrl && (
+                          <a
+                            href={activeBooking.refundReceiptUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-semibold underline text-rose-900 hover:text-rose-950"
+                          >
+                            Lihat Bukti Refund
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Persistent Payment Summary Strip (visible across all tabs) */}
+              {paymentSummary && (
+                <div className="pt-3 border-t border-stone-100 space-y-2.5">
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+                    <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/70 min-w-0">
+                      <span className="text-[10px] sm:text-[11px] font-medium text-stone-500 block">
+                        Total Tagihan
+                      </span>
+                      <p className="financial-amount text-sm sm:text-base font-semibold text-stone-900 mt-0.5 tabular-nums truncate">
+                        {formatRupiah(paymentSummary.total)}
+                      </p>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/70 min-w-0">
+                      <span className="text-[10px] sm:text-[11px] font-medium text-emerald-800/80 block">
+                        Sudah Dibayar
+                      </span>
+                      <p className="financial-amount text-sm sm:text-base font-semibold text-emerald-700 mt-0.5 tabular-nums truncate">
+                        {formatRupiah(paymentSummary.paid)}
+                      </p>
+                    </div>
+
+                    <div
+                      className={`p-3 rounded-xl border min-w-0 ${
+                        paymentSummary.remaining === 0
+                          ? 'bg-emerald-50/70 border-emerald-200/70'
+                          : 'bg-amber-50/70 border-amber-200/80'
+                      }`}
+                    >
+                      <span
+                        className={`text-[10px] sm:text-[11px] font-medium block ${
+                          paymentSummary.remaining === 0 ? 'text-emerald-800/80' : 'text-amber-800/90'
+                        }`}
+                      >
+                        Sisa Tagihan
+                      </span>
+                      <p
+                        className={`financial-amount text-sm sm:text-base font-semibold mt-0.5 tabular-nums truncate ${
+                          paymentSummary.remaining === 0 ? 'text-emerald-700' : 'text-amber-800'
+                        }`}
+                      >
+                        {paymentSummary.remaining === 0
+                          ? 'Lunas'
+                          : formatRupiah(paymentSummary.remaining)}
+                      </p>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/70 min-w-0">
+                      <span className="text-[10px] sm:text-[11px] font-medium text-stone-500 block">
+                        Terakhir Bayar
+                      </span>
+                      {paymentSummary.lastVerifiedPayment ? (
+                        <>
+                          <p className="text-xs sm:text-sm font-semibold text-stone-900 mt-0.5 truncate">
+                            {formatIndonesianDate(paymentSummary.lastVerifiedPayment.date)}
+                          </p>
+                          <p className="text-[10px] text-stone-500 tabular-nums truncate">
+                            {formatRupiah(paymentSummary.lastVerifiedPayment.amount)}
+                          </p>
+                        </>
+                      ) : paymentSummary.lastPendingPayment ? (
+                        <>
+                          <p className="text-xs font-semibold text-amber-800 mt-0.5 truncate">
+                            Menunggu verifikasi
+                          </p>
+                          <p className="text-[10px] text-amber-700/90 tabular-nums truncate">
+                            {formatIndonesianDate(paymentSummary.lastPendingPayment.date)}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-xs sm:text-sm font-medium text-stone-500 mt-0.5 truncate">
+                          Belum ada
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Progress bar + quick action */}
+                  <div className="space-y-1.5">
+                    <div className="w-full h-1.5 rounded-full bg-stone-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          paymentSummary.percentPaid >= 100 ? 'bg-emerald-600' : 'bg-amber-500'
+                        }`}
+                        style={{ width: `${paymentSummary.percentPaid}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-stone-600">
+                        <span className="font-semibold tabular-nums text-stone-800">
+                          {paymentSummary.percentPaid >= 100
+                            ? 'Lunas 100%'
+                            : `${paymentSummary.percentPaid}% terbayar`}
+                        </span>
+                        {paymentSummary.pendingCount > 0 && (
+                          <span className="text-amber-800 font-medium inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>
+                              {paymentSummary.pendingCount} bukti ({formatRupiah(paymentSummary.pendingTotal)}) pending verifikasi
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                      {activeBooking.status !== 'cancelled' &&
+                        paymentSummary.remaining > 0 &&
+                        activeTab !== 'payment' && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('payment')}
+                            className="text-[11px] font-semibold text-amber-800 hover:text-amber-950 underline underline-offset-2 whitespace-nowrap"
+                          >
+                            {paymentSummary.paid > 0 ? 'Bayar Sisa / Cicil →' : 'Upload Bukti Bayar →'}
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 3-Tab Segmented Switcher — short labels on mobile to prevent overlap */}
+              <div
+                role="tablist"
+                aria-label="Detail pesanan"
+                className="grid grid-cols-3 gap-1 p-1 bg-stone-100 rounded-xl"
+              >
                 {[
-                  { id: 'summary' as DetailTab, label: 'Ringkasan Invoice' },
-                  { id: 'payment' as DetailTab, label: 'Pembayaran' },
-                  { id: 'status' as DetailTab, label: 'Status Progres' },
+                  { id: 'summary' as DetailTab, mobileLabel: 'Ringkasan', desktopLabel: 'Ringkasan Invoice' },
+                  { id: 'payment' as DetailTab, mobileLabel: 'Bayar', desktopLabel: 'Pembayaran' },
+                  { id: 'status' as DetailTab, mobileLabel: 'Progres', desktopLabel: 'Status Progres' },
                 ].map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
+                    role="tab"
+                    aria-selected={activeTab === tab.id}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`h-8 px-2.5 sm:px-3 rounded-md text-xs font-medium transition-all whitespace-nowrap ${
+                    className={`min-w-0 min-h-[38px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-medium transition-all flex items-center justify-center text-center leading-tight ${
                       activeTab === tab.id
                         ? 'bg-white text-stone-900 shadow-xs font-semibold'
                         : 'text-stone-600 hover:text-stone-900'
                     }`}
                   >
-                    {tab.label}
+                    <span className="sm:hidden truncate">{tab.mobileLabel}</span>
+                    <span className="hidden sm:inline truncate">{tab.desktopLabel}</span>
                   </button>
                 ))}
               </div>
@@ -613,10 +880,10 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
 
             {/* TAB 1: UPLOAD BUKTI TRANSFER & REKENING */}
             {activeTab === 'payment' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-6 bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+                <div className="lg:col-span-6 bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-6 space-y-4">
                   <div className="flex items-center gap-2 pb-2 border-b border-stone-100">
-                    <Building2 className="w-4 h-4 text-amber-800" />
+                    <Building2 className="w-4 h-4 text-amber-800 shrink-0" />
                     <h2 className="font-serif text-base font-semibold text-stone-900">
                       Informasi Transfer Pembayaran
                     </h2>
@@ -647,49 +914,143 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                     </div>
                   )}
 
-                  {lookupBankAccounts.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-[11px] font-semibold text-stone-600 block">
-                        Rekening Bank Resmi Studio:
-                      </span>
-                      {lookupBankAccounts.map((b) => (
-                        <div
-                          key={b.id}
-                          className="p-3 bg-stone-50 rounded-xl border border-stone-200/70 flex items-center justify-between gap-2 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-semibold text-stone-900 block">{b.name}</span>
-                            <span className="font-mono text-[11px] text-stone-600 tabular-nums">
-                              {b.accountNumber} · a/n {b.accountHolder}
-                            </span>
-                          </div>
-                          {b.accountNumber && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopyAccount(b.id, b.accountNumber)}
-                              className="w-8 h-8 flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-200/70 rounded-lg transition-colors shrink-0"
-                              title="Salin Nomor Rekening"
-                            >
-                              {copiedBankId === b.id ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          )}
+                  {(() => {
+                    const bankOnly = lookupBankAccounts.filter((a) => a.type === 'bank');
+                    const qrisOnly = lookupBankAccounts.filter(
+                      (a) => a.type === 'qris' && a.qrisImageUrl
+                    );
+                    if (bankOnly.length === 0 && qrisOnly.length === 0) {
+                      return (
+                        <div className="p-3 bg-stone-50 rounded-xl border border-stone-200/70 text-[11px] text-stone-600">
+                          Hubungi admin untuk informasi rekening transfer.
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      );
+                    }
+                    return (
+                      <div className="space-y-3">
+                        {bankOnly.length > 0 && (
+                          <div className="space-y-2">
+                            <span className="text-[11px] font-semibold text-stone-600 block">
+                              Rekening Bank Resmi Studio:
+                            </span>
+                            {bankOnly.map((b) => (
+                              <div
+                                key={b.id}
+                                className="p-3 bg-stone-50 rounded-xl border border-stone-200/70 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <span className="font-semibold text-stone-900 block break-words">{b.name}</span>
+                                  <span className="font-mono text-[11px] text-stone-700 tabular-nums block break-all">
+                                    {b.accountNumber}
+                                  </span>
+                                  {b.accountHolder && (
+                                    <span className="text-[11px] text-stone-500 block break-words">
+                                      a/n {b.accountHolder}
+                                    </span>
+                                  )}
+                                </div>
+                                {b.accountNumber && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyAccount(b.id, b.accountNumber)}
+                                    className="w-8 h-8 flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-200/70 rounded-lg transition-colors shrink-0"
+                                    title="Salin Nomor Rekening"
+                                  >
+                                    {copiedBankId === b.id ? (
+                                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {qrisOnly.length > 0 && (
+                          <div className="space-y-2">
+                            <span className="text-[11px] font-semibold text-stone-600 block">
+                              QRIS Resmi Studio:
+                            </span>
+                            {qrisOnly.map((q) => (
+                              <div
+                                key={q.id}
+                                className="p-3 bg-stone-50 rounded-xl border border-stone-200/70 flex items-start gap-3 text-xs"
+                              >
+                                <img
+                                  src={q.qrisImageUrl}
+                                  alt={`QRIS ${q.name}`}
+                                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-lg border border-stone-200 bg-white object-contain shrink-0"
+                                />
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <span className="font-semibold text-stone-900 block break-words">{q.name}</span>
+                                  {q.accountHolder && (
+                                    <span className="text-[11px] text-stone-600 block break-words">
+                                      {q.accountHolder}
+                                    </span>
+                                  )}
+                                  {q.accountNumber && (
+                                    <span className="font-mono text-[10px] text-stone-500 block break-all">
+                                      NMID: {q.accountNumber}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
+                {activeBooking.status === 'cancelled' ? (
+                  <div className="lg:col-span-6 bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-6 space-y-4">
+                    <div className="flex items-center gap-2 pb-2 border-b border-stone-100">
+                      <Ban className="w-4 h-4 text-rose-600 shrink-0" />
+                      <h2 className="font-serif text-base font-semibold text-stone-900">
+                        Upload Pembayaran Ditutup
+                      </h2>
+                    </div>
+                    <p className="text-xs text-stone-600 leading-relaxed">
+                      Pesanan ini telah dibatalkan sehingga upload bukti transfer baru sudah
+                      dinonaktifkan. Jika Anda memiliki pertanyaan terkait refund, silakan
+                      hubungi admin melalui WhatsApp.
+                    </p>
+                    {sortedPaymentHistory.length > 0 && (
+                      <div className="pt-3 border-t border-stone-100 space-y-2">
+                        <h3 className="text-xs font-semibold text-stone-800">
+                          Riwayat Bukti Pembayaran ({sortedPaymentHistory.length})
+                        </h3>
+                        {sortedPaymentHistory.map((item) => (
+                          <div
+                            key={item.id}
+                            className="p-3 rounded-xl border border-stone-200/80 bg-stone-50/70 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div>
+                              <span className="font-mono font-semibold text-stone-900">
+                                {item.receiptCode}
+                              </span>
+                              <p className="text-stone-500">
+                                {formatIndonesianDate(item.date)} · {item.method}
+                              </p>
+                            </div>
+                            <span className="font-bold text-stone-900 tabular-nums">
+                              {formatRupiah(item.amount)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
                 <form
                   onSubmit={handleSubmitPaymentProof}
-                  className="lg:col-span-6 bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 space-y-4"
+                  className="lg:col-span-6 bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-6 space-y-4"
                 >
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-stone-100">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 pb-2 border-b border-stone-100">
                     <div className="flex items-center gap-2">
-                      <ImageIcon className="w-4 h-4 text-stone-700" />
+                      <ImageIcon className="w-4 h-4 text-stone-700 shrink-0" />
                       <h2 className="font-serif text-base font-semibold text-stone-900">
                         Upload Bukti Bayar
                       </h2>
@@ -874,13 +1235,13 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                   </div>
 
                   {/* Submitted Payment Proof History */}
-                  {paymentHistory.length > 0 && (
+                  {sortedPaymentHistory.length > 0 && (
                     <div className="pt-4 border-t border-stone-100 space-y-2.5">
                       <h3 className="text-xs font-semibold text-stone-800">
-                        Riwayat Bukti Pembayaran ({paymentHistory.length})
+                        Riwayat Bukti Pembayaran ({sortedPaymentHistory.length})
                       </h3>
                       <div className="space-y-2">
-                        {paymentHistory.map((item) => {
+                        {sortedPaymentHistory.map((item) => {
                           const isPending = item.verificationStatus === 'pending';
                           const isRejected = item.verificationStatus === 'rejected';
                           return (
@@ -888,9 +1249,9 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                               key={item.id}
                               className="p-3 rounded-xl border border-stone-200/80 bg-stone-50/70 space-y-1.5 text-[11px]"
                             >
-                              <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <span className="font-mono font-semibold text-stone-900">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span className="font-mono font-semibold text-stone-900 break-all">
                                     {item.receiptCode}
                                   </span>{' '}
                                   <span className="text-stone-500">
@@ -950,13 +1311,14 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                     </div>
                   )}
                 </form>
+                )}
               </div>
             )}
 
             {/* TAB 2: RINGKASAN PESANAN */}
             {activeTab === 'summary' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-7 bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+                <div className="lg:col-span-7 bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-6 space-y-4">
                   <h2 className="font-serif text-base font-semibold text-stone-900 pb-2 border-b border-stone-100">
                     Rincian Layanan &amp; Biaya
                   </h2>
@@ -1039,28 +1401,28 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                     )}
                   </div>
 
-                  <div className="pt-3 border-t border-stone-100 space-y-1.5 text-xs">
+                  <div className="pt-3 border-t border-stone-100 space-y-2 text-xs">
                     {activeBooking.discount && activeBooking.discount > 0 ? (
-                      <div className="flex justify-between text-emerald-700 font-medium">
-                        <span>
+                      <div className="flex items-start justify-between gap-3 text-emerald-700 font-medium">
+                        <span className="min-w-0">
                           Potongan Kupon {activeBooking.promoCode ? `(${activeBooking.promoCode})` : ''}
                         </span>
-                        <span className="financial-amount">
-                        - {formatRupiah(activeBooking.discount)}
+                        <span className="financial-amount text-right shrink-0 whitespace-nowrap">
+                          - {formatRupiah(activeBooking.discount)}
                         </span>
                       </div>
                     ) : null}
 
-                    <div className="flex justify-between items-center pt-1 text-sm font-semibold text-stone-900">
+                    <div className="flex justify-between items-center gap-3 pt-1 text-sm font-semibold text-stone-900">
                       <span>Total Tagihan</span>
-                      <span className="financial-amount text-lg font-semibold">
+                      <span className="financial-amount text-base sm:text-lg font-semibold shrink-0 whitespace-nowrap">
                         {formatRupiah(activeBooking.totalPrice)}
                       </span>
                     </div>
 
-                    <div className="flex justify-between text-stone-600">
-                      <span>Skema &amp; Metode</span>
-                      <span className="font-medium text-stone-900">
+                    <div className="flex items-start justify-between gap-3 text-stone-600">
+                      <span className="shrink-0">Skema &amp; Metode</span>
+                      <span className="font-medium text-stone-900 text-right break-words">
                         {activeBooking.paymentPlan === 'full'
                           ? 'Lunas 100%'
                           : `DP ${dpPercentage}%`}
@@ -1076,16 +1438,43 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex justify-between text-stone-600">
+                    <div className="flex items-start justify-between gap-3 text-stone-600">
                       <span>Sudah Diverifikasi Admin</span>
-                      <span className="financial-amount font-semibold text-emerald-700">
+                      <span className="financial-amount font-semibold text-emerald-700 text-right shrink-0 whitespace-nowrap">
                         {formatRupiah(activeBooking.dpPaid || 0)}
                       </span>
                     </div>
+
+                    {paymentSummary && (
+                      <>
+                        <div className="flex items-start justify-between gap-3 pt-1 border-t border-dashed border-stone-200 text-stone-800 font-semibold">
+                          <span>Sisa Tagihan</span>
+                          <span
+                            className={`financial-amount text-right shrink-0 whitespace-nowrap ${
+                              paymentSummary.remaining === 0 ? 'text-emerald-700' : 'text-amber-800'
+                            }`}
+                          >
+                            {paymentSummary.remaining === 0
+                              ? 'Lunas'
+                              : formatRupiah(paymentSummary.remaining)}
+                          </span>
+                        </div>
+                        <div className="flex items-start justify-between gap-3 text-stone-600">
+                          <span className="shrink-0">Terakhir Bayar</span>
+                          <span className="text-right font-medium text-stone-900 break-words">
+                            {paymentSummary.lastVerifiedPayment
+                              ? `${formatIndonesianDate(paymentSummary.lastVerifiedPayment.date)} (${formatRupiah(paymentSummary.lastVerifiedPayment.amount)})`
+                              : paymentSummary.lastPendingPayment
+                              ? `Menunggu verifikasi (${formatIndonesianDate(paymentSummary.lastPendingPayment.date)})`
+                              : 'Belum ada pembayaran'}
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 space-y-3 text-xs">
+                <div className="lg:col-span-5 bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-6 space-y-3 text-xs">
                   <h2 className="font-serif text-base font-semibold text-stone-900 pb-2 border-b border-stone-100">
                     Jadwal, Lokasi &amp; Detail Teknis
                   </h2>
@@ -1217,39 +1606,148 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
 
             {/* TAB 3: TIMELINE STATUS PROGRES */}
             {activeTab === 'status' && (
-              <div className="bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 space-y-4">
-                <div className="pb-2 border-b border-stone-100">
-                  <h2 className="font-serif text-base font-semibold text-stone-900">
-                    Progres Verifikasi &amp; Pelaksanaan
-                  </h2>
-                  <p className="text-xs text-stone-500 mt-0.5">
-                    Pantau tahapan konfirmasi pesanan Anda secara real-time.
-                  </p>
+              <div className="space-y-4 sm:space-y-5">
+                <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-6 space-y-4">
+                  <div className="pb-2 border-b border-stone-100">
+                    <h2 className="font-serif text-base font-semibold text-stone-900">
+                      Progres Verifikasi &amp; Pelaksanaan
+                    </h2>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      Pantau tahapan konfirmasi pesanan Anda secara real-time.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
+                    {timelineSteps.map((st, idx) => (
+                      <div
+                        key={st.label}
+                        className={`p-4 rounded-xl border transition-colors ${
+                          st.done
+                            ? 'bg-emerald-50/70 border-emerald-200/90 text-emerald-950'
+                            : 'bg-stone-50 border-stone-200/80 text-stone-500'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 mb-1.5">
+                          {st.done ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                          ) : (
+                            <Clock className="w-4 h-4 text-stone-400 shrink-0" />
+                          )}
+                          <span className="text-xs font-semibold">
+                            0{idx + 1}. {st.label}
+                          </span>
+                        </div>
+                        <p className="text-[11px] pl-6 leading-relaxed">{st.detail}</p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                  {timelineSteps.map((st, idx) => (
-                    <div
-                      key={st.label}
-                      className={`p-4 rounded-xl border transition-colors ${
-                        st.done
-                          ? 'bg-emerald-50/70 border-emerald-200/90 text-emerald-950'
-                          : 'bg-stone-50 border-stone-200/80 text-stone-500'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 mb-1.5">
-                        {st.done ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                        ) : (
-                          <Clock className="w-4 h-4 text-stone-400 shrink-0" />
-                        )}
-                        <span className="text-xs font-semibold">
-                          0{idx + 1}. {st.label}
-                        </span>
-                      </div>
-                      <p className="text-[11px] pl-6 leading-relaxed">{st.detail}</p>
+                {/* Compact Payment History Card on Status Tab */}
+                <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-6 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2 border-b border-stone-100">
+                    <div>
+                      <h3 className="font-serif text-base font-semibold text-stone-900">
+                        Riwayat Pembayaran ({sortedPaymentHistory.length})
+                      </h3>
+                      <p className="text-[11px] text-stone-500 mt-0.5">
+                        Diurutkan dari transaksi terbaru di paling atas.
+                      </p>
                     </div>
-                  ))}
+                    {activeBooking.status !== 'cancelled' &&
+                      paymentSummary &&
+                      paymentSummary.remaining > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('payment')}
+                          className="h-8 px-3 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap self-start sm:self-auto"
+                        >
+                          <Upload className="w-3.5 h-3.5 shrink-0" />
+                          <span>{paymentSummary.paid > 0 ? 'Bayar Sisa' : 'Upload Bukti'}</span>
+                        </button>
+                      )}
+                  </div>
+
+                  {sortedPaymentHistory.length === 0 ? (
+                    <p className="text-xs text-stone-500 py-4 text-center">
+                      Belum ada riwayat pembayaran yang tercatat untuk pesanan ini.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-stone-100">
+                      {sortedPaymentHistory.map((item) => {
+                        const isPending = item.verificationStatus === 'pending';
+                        const isRejected = item.verificationStatus === 'rejected';
+                        return (
+                          <div
+                            key={item.id}
+                            className="py-3 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="font-mono font-semibold text-stone-900 break-all">
+                                  {item.receiptCode}
+                                </span>
+                                <span className="text-[11px] text-stone-500">
+                                  {item.category === 'pelunasan' ? 'Pelunasan' : 'DP / Cicilan'} · {item.method}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-stone-500">
+                                {formatIndonesianDate(item.date)}
+                                {item.senderName ? ` · a/n ${item.senderName}` : ''}
+                              </p>
+                              {isRejected && item.rejectionReason && (
+                                <p className="text-[11px] text-rose-700 font-medium">
+                                  Alasan ditolak: {item.rejectionReason}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 sm:justify-end shrink-0">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-[10px] border ${
+                                  isPending
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : isRejected
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                }`}
+                              >
+                                {isPending ? (
+                                  <Clock className="w-3 h-3" />
+                                ) : isRejected ? (
+                                  <XCircle className="w-3 h-3" />
+                                ) : (
+                                  <CheckCircle2 className="w-3 h-3" />
+                                )}
+                                {isPending
+                                  ? 'Pending Verifikasi'
+                                  : isRejected
+                                  ? 'Ditolak'
+                                  : 'Terverifikasi'}
+                              </span>
+                              <span
+                                className={`financial-amount font-semibold tabular-nums ${
+                                  isRejected ? 'text-stone-400 line-through' : 'text-stone-900'
+                                }`}
+                              >
+                                {formatRupiah(item.amount)}
+                              </span>
+                              {item.receiptUrl && (
+                                <a
+                                  href={item.receiptUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] font-semibold text-stone-700 underline hover:text-stone-950"
+                                >
+                                  Bukti
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

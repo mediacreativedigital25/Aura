@@ -56,6 +56,10 @@ export function getAuthUser(): AuthUser | null {
   return currentAuthUser;
 }
 
+export function hasCompletedAuthRestore(): boolean {
+  return hasAttemptedRestore;
+}
+
 export function getActiveTenantId(): string | null {
   return currentActiveTenantId;
 }

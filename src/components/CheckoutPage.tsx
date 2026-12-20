@@ -286,9 +286,18 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   >('transfer_bank');
   const bankAccounts = useMemo(() => {
     const source = cashAccounts && cashAccounts.length > 0 ? cashAccounts : store.getCashAccounts();
-    return source.filter((acc) => acc.type === 'bank' && acc.isActive);
+    return source.filter(
+      (acc) => acc.type === 'bank' && acc.isActive && acc.showInCheckout !== false
+    );
+  }, [cashAccounts]);
+  const qrisAccounts = useMemo(() => {
+    const source = cashAccounts && cashAccounts.length > 0 ? cashAccounts : store.getCashAccounts();
+    return source.filter(
+      (acc) => acc.type === 'qris' && acc.isActive && acc.showInCheckout !== false
+    );
   }, [cashAccounts]);
   const [selectedBankId, setSelectedBankId] = useState<string>(() => bankAccounts[0]?.id || '');
+  const [selectedQrisId, setSelectedQrisId] = useState<string>(() => qrisAccounts[0]?.id || '');
   const [copiedBankId, setCopiedBankId] = useState<string | null>(null);
   const [paymentSenderName, setPaymentSenderName] = useState<string>('');
   const [paymentReceiptUrl, setPaymentReceiptUrl] = useState<string>('');
@@ -297,14 +306,33 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [showFullTerms, setShowFullTerms] = useState<boolean>(false);
 
   useEffect(() => {
-    if (!selectedBankId && bankAccounts.length > 0) {
+    if (bankAccounts.length === 0) {
+      if (selectedBankId) setSelectedBankId('');
+      return;
+    }
+    if (!selectedBankId || !bankAccounts.some((b) => b.id === selectedBankId)) {
       setSelectedBankId(bankAccounts[0].id);
     }
   }, [bankAccounts, selectedBankId]);
 
+  useEffect(() => {
+    if (qrisAccounts.length === 0) {
+      if (selectedQrisId) setSelectedQrisId('');
+      return;
+    }
+    if (!selectedQrisId || !qrisAccounts.some((q) => q.id === selectedQrisId)) {
+      setSelectedQrisId(qrisAccounts[0].id);
+    }
+  }, [qrisAccounts, selectedQrisId]);
+
   const selectedBank = useMemo(
     () => bankAccounts.find((b) => b.id === selectedBankId) || bankAccounts[0] || null,
     [bankAccounts, selectedBankId]
+  );
+
+  const selectedQris = useMemo(
+    () => qrisAccounts.find((q) => q.id === selectedQrisId) || qrisAccounts[0] || null,
+    [qrisAccounts, selectedQrisId]
   );
 
   // Coupon & Promo Code
@@ -607,7 +635,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         paymentMethod === 'virtual_account'
           ? `Virtual Account ${selectedBank?.name || 'BCA / Mandiri'}`
           : paymentMethod === 'qris'
-          ? 'QRIS Studio'
+          ? selectedQris?.name || 'QRIS Studio'
           : selectedBank
           ? `${selectedBank.name}${selectedBank.accountNumber ? ` (${selectedBank.accountNumber})` : ''}`
           : undefined;
@@ -639,7 +667,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         paymentPlan,
         paymentMethod,
         termsAccepted: true,
-        selectedBankAccountId: paymentMethod !== 'qris' ? selectedBank?.id : undefined,
+        selectedBankAccountId:
+          paymentMethod === 'qris' ? selectedQris?.id : selectedBank?.id,
         selectedBankName: selectedMethodLabel,
         paymentSenderName: paymentSenderName.trim() || undefined,
         paymentReceiptUrl: paymentReceiptUrl || undefined,
@@ -1936,58 +1965,64 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                       </div>
 
                       {/* Instruksi Metode Pembayaran Terpilih */}
-                      {paymentMethod === 'transfer_bank' && bankAccounts.length > 0 && (
-                        <div className="p-3.5 bg-[#FAF8F5] rounded-xl border border-stone-200/80 space-y-2.5">
-                          <p className="text-[11px] text-stone-600 leading-relaxed">
-                            Silakan transfer sebesar{' '}
-                            <strong className="financial-amount font-semibold text-stone-900">
-                              {formatRupiah(amountDueNow)}
-                            </strong>{' '}
-                            ke rekening resmi studio berikut. Setelah SO terbentuk, unggah bukti transfer pada tab Pembayaran.
-                          </p>
-                          <div className="space-y-2">
-                            {bankAccounts.map((b) => {
-                              const isSelected = selectedBank?.id === b.id;
-                              return (
-                                <div
-                                  key={b.id}
-                                  onClick={() => setSelectedBankId(b.id)}
-                                  className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-xs cursor-pointer transition-all ${
-                                    isSelected
-                                      ? 'border-stone-900 bg-white ring-1 ring-stone-900/15'
-                                      : 'border-stone-200 hover:border-stone-300 bg-white'
-                                  }`}
-                                >
-                                  <div className="min-w-0">
-                                    <span className="font-semibold text-stone-900 block">
-                                      {b.name}
-                                    </span>
-                                    <span className="font-mono text-[11px] text-stone-600 tabular-nums">
-                                      {b.accountNumber} · a/n {b.accountHolder}
-                                    </span>
+                      {paymentMethod === 'transfer_bank' && (
+                        bankAccounts.length > 0 ? (
+                          <div className="p-3.5 bg-[#FAF8F5] rounded-xl border border-stone-200/80 space-y-2.5">
+                            <p className="text-[11px] text-stone-600 leading-relaxed">
+                              Silakan transfer sebesar{' '}
+                              <strong className="financial-amount font-semibold text-stone-900">
+                                {formatRupiah(amountDueNow)}
+                              </strong>{' '}
+                              ke rekening resmi studio berikut. Setelah SO terbentuk, unggah bukti transfer pada tab Pembayaran.
+                            </p>
+                            <div className="space-y-2">
+                              {bankAccounts.map((b) => {
+                                const isSelected = selectedBank?.id === b.id;
+                                return (
+                                  <div
+                                    key={b.id}
+                                    onClick={() => setSelectedBankId(b.id)}
+                                    className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-xs cursor-pointer transition-all ${
+                                      isSelected
+                                        ? 'border-stone-900 bg-white ring-1 ring-stone-900/15'
+                                        : 'border-stone-200 hover:border-stone-300 bg-white'
+                                    }`}
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="font-semibold text-stone-900 block">
+                                        {b.name}
+                                      </span>
+                                      <span className="font-mono text-[11px] text-stone-600 tabular-nums">
+                                        {b.accountNumber} · a/n {b.accountHolder}
+                                      </span>
+                                    </div>
+                                    {b.accountNumber && (
+                                      <button
+                                        type="button"
+                                        onClick={(ev) => {
+                                          ev.stopPropagation();
+                                          handleCopyAccount(b.id, b.accountNumber);
+                                        }}
+                                        className="w-8 h-8 flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg transition-colors shrink-0"
+                                        title="Salin Nomor Rekening"
+                                      >
+                                        {copiedBankId === b.id ? (
+                                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                        ) : (
+                                          <Copy className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                    )}
                                   </div>
-                                  {b.accountNumber && (
-                                    <button
-                                      type="button"
-                                      onClick={(ev) => {
-                                        ev.stopPropagation();
-                                        handleCopyAccount(b.id, b.accountNumber);
-                                      }}
-                                      className="w-8 h-8 flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg transition-colors shrink-0"
-                                      title="Salin Nomor Rekening"
-                                    >
-                                      {copiedBankId === b.id ? (
-                                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                      ) : (
-                                        <Copy className="w-3.5 h-3.5" />
-                                      )}
-                                    </button>
-                                  )}
-                                </div>
-                              );
-                            })}
+                                );
+                              })}
+                            </div>
                           </div>
-                        </div>
+                        ) : (
+                          <div className="p-3.5 bg-[#FAF8F5] rounded-xl border border-stone-200/80 text-[11px] text-stone-600 leading-relaxed">
+                            Hubungi admin untuk informasi rekening transfer.
+                          </div>
+                        )
                       )}
 
                       {paymentMethod === 'virtual_account' && (
@@ -2000,21 +2035,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                             melalui m-Banking atau ATM.
                           </p>
                           <div className="space-y-2">
-                            {(bankAccounts.length > 0
-                              ? bankAccounts
-                              : [
-                                  {
-                                    id: 'va-bca',
-                                    name: 'BCA Virtual Account',
-                                    accountNumber: '8820334199',
-                                    accountHolder: profile.atelierName,
-                                    type: 'bank' as const,
-                                    isActive: true,
-                                    balance: 0,
-                                  },
-                                ]
-                            ).map((b) => {
-                              const vaCode = `88010${(b.accountNumber || '8820334199')
+                            {bankAccounts.length > 0 ? bankAccounts.map((b) => {
+                              const vaCode = `88010${(b.accountNumber || '')
                                 .replace(/[^0-9]/g, '')
                                 .slice(-8)}`;
                               const isSelected = selectedBank?.id === b.id;
@@ -2053,47 +2075,86 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                                   </button>
                                 </div>
                               );
-                            })}
+                            }) : (
+                              <div className="p-3 rounded-xl border border-stone-200 bg-white text-[11px] text-stone-600">
+                                Hubungi admin untuk informasi rekening transfer.
+                              </div>
+                            )}
                           </div>
                         </div>
                       )}
 
                       {paymentMethod === 'qris' && (
-                        <div className="p-4 bg-[#FAF8F5] rounded-xl border border-stone-200/80 flex flex-col sm:flex-row items-center gap-4">
-                          <div className="w-32 h-32 p-2.5 bg-white rounded-xl border border-stone-200 shrink-0 flex flex-col items-center justify-center">
-                            <svg
-                              viewBox="0 0 100 100"
-                              className="w-full h-full text-stone-900"
-                              aria-label="Kode QRIS Studio"
-                            >
-                              <rect x="4" y="4" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="6" />
-                              <rect x="12" y="12" width="12" height="12" fill="currentColor" />
-                              <rect x="68" y="4" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="6" />
-                              <rect x="76" y="12" width="12" height="12" fill="currentColor" />
-                              <rect x="4" y="68" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="6" />
-                              <rect x="12" y="76" width="12" height="12" fill="currentColor" />
-                              <path
-                                d="M40 8h8v8h-8zM54 8h6v14h-6zM40 24h10v8H40zM8 42h14v8H8zM28 42h12v14H28zM46 40h16v8H46zM70 42h12v12H70zM88 42h8v16h-8zM44 56h12v12H44zM62 60h12v10H62zM42 74h14v8H42zM64 76h14v16H64zM84 72h12v10H84zM82 88h14v8H82z"
-                                fill="currentColor"
-                              />
-                            </svg>
+                        qrisAccounts.length > 0 ? (
+                          <div className="p-4 bg-[#FAF8F5] rounded-xl border border-stone-200/80 space-y-3">
+                            {qrisAccounts.length > 1 && (
+                              <div className="flex flex-wrap gap-2">
+                                {qrisAccounts.map((q) => (
+                                  <button
+                                    key={q.id}
+                                    type="button"
+                                    onClick={() => setSelectedQrisId(q.id)}
+                                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-all ${
+                                      selectedQris?.id === q.id
+                                        ? 'border-stone-900 bg-stone-900 text-white'
+                                        : 'border-stone-200 bg-white text-stone-700 hover:border-stone-400'
+                                    }`}
+                                  >
+                                    {q.name}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            <div className="flex flex-col sm:flex-row items-center gap-4">
+                              <div className="w-40 h-40 p-2 bg-white rounded-xl border border-stone-200 shrink-0 flex flex-col items-center justify-center overflow-hidden">
+                                {selectedQris?.qrisImageUrl ? (
+                                  <img
+                                    src={selectedQris.qrisImageUrl}
+                                    alt={`QRIS ${selectedQris.name}`}
+                                    className="w-full h-full object-contain"
+                                  />
+                                ) : (
+                                  <div className="text-center text-stone-400 space-y-1 p-2">
+                                    <QrCode className="w-8 h-8 mx-auto" />
+                                    <span className="text-[10px] block leading-tight">
+                                      Gambar QRIS belum diunggah
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                              <div className="text-center sm:text-left space-y-1.5 text-xs">
+                                <span className="font-semibold text-stone-900 block">
+                                  {selectedQris?.name || `QRIS Resmi · ${profile.atelierName}`}
+                                </span>
+                                {(selectedQris?.accountHolder || selectedQris?.accountNumber) && (
+                                  <p className="text-[11px] font-mono text-stone-600">
+                                    {selectedQris.accountHolder || ''}
+                                    {selectedQris.accountHolder && selectedQris.accountNumber
+                                      ? ' · '
+                                      : ''}
+                                    {selectedQris.accountNumber
+                                      ? `NMID: ${selectedQris.accountNumber}`
+                                      : ''}
+                                  </p>
+                                )}
+                                <p className="text-[11px] text-stone-600 leading-relaxed">
+                                  Scan melalui BCA Mobile, Mandiri Livin&apos;, GoPay, OVO, Dana, atau QRIS bank manapun dengan nominal{' '}
+                                  <strong className="financial-amount font-semibold text-stone-900">
+                                    {formatRupiah(amountDueNow)}
+                                  </strong>
+                                  .
+                                </p>
+                                <p className="text-[11px] text-stone-500">
+                                  Setelah SO terbentuk, simpan screenshot dan kirimkan melalui tombol Upload Bukti Bayar pada tab Pembayaran.
+                                </p>
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-center sm:text-left space-y-1.5 text-xs">
-                            <span className="font-semibold text-stone-900 block">
-                              QRIS Resmi · {profile.atelierName}
-                            </span>
-                            <p className="text-[11px] text-stone-600 leading-relaxed">
-                              Scan melalui BCA Mobile, Mandiri Livin&apos;, GoPay, OVO, Dana, atau QRIS bank manapun dengan nominal{' '}
-                              <strong className="financial-amount font-semibold text-stone-900">
-                              {formatRupiah(amountDueNow)}
-                              </strong>
-                              .
-                            </p>
-                            <p className="text-[11px] text-stone-500">
-                              Setelah SO terbentuk, simpan screenshot dan kirimkan melalui tombol Upload Bukti Bayar pada tab Pembayaran.
-                            </p>
+                        ) : (
+                          <div className="p-3.5 bg-[#FAF8F5] rounded-xl border border-stone-200/80 text-[11px] text-stone-600 leading-relaxed">
+                            Hubungi admin untuk informasi QRIS pembayaran.
                           </div>
-                        </div>
+                        )
                       )}
                     </div>
 

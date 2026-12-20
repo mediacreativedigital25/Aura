@@ -18,7 +18,10 @@ import {
   Copy,
   Check,
   Info,
+  Key,
+  MessageCircle,
 } from 'lucide-react';
+import { renderMessageTemplate, DEFAULT_MESSAGE_TEMPLATES } from '../../lib/messageTemplates';
 
 interface TenantManagementPanelProps {
   authToken: string;
@@ -88,6 +91,12 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
   const [formOwnerPassword, setFormOwnerPassword] = useState('');
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [createdCredentialData, setCreatedCredentialData] = useState<{
+    tenant: TenantRecord;
+    ownerUser?: any;
+    password?: string;
+  } | null>(null);
+  const [copiedMessage, setCopiedMessage] = useState(false);
 
   // Delete confirmation modal state
   const [deleteTarget, setDeleteTarget] = useState<TenantRecord | null>(null);
@@ -260,6 +269,23 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
           ? `Studio "${formName.trim()}" berhasil diperbarui.`
           : `Studio "${formName.trim()}" (${cleanSlug}) berhasil dibuat.`,
       });
+      if (!editingTenant) {
+        setCreatedCredentialData({
+          tenant: (data?.tenant as TenantRecord) || {
+            id: cleanSlug,
+            name: formName.trim(),
+            slug: cleanSlug,
+            tenantCode: cleanCode,
+            domains: parsedDomains,
+            primaryDomain: formPrimaryDomain,
+            status: formStatus,
+            plan: formPlan,
+            ownerEmail: formOwnerEmail,
+          },
+          ownerUser: data?.ownerUser,
+          password: formOwnerPassword,
+        });
+      }
       await loadTenants();
     } catch {
       setFormError('Gagal menghubungi server saat menyimpan studio.');
@@ -597,13 +623,22 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
         </div>
         <ol className="list-decimal list-inside space-y-1 leading-relaxed text-[11px]">
           <li>
-            Tambahkan domain kustom studio (mis. <code className="font-mono text-slate-800">riaspengantin-a.com</code> atau <code className="font-mono text-slate-800">studioa.domainanda.com</code>) ke daftar domain tenant di atas.
+            Domain utama platform (Tenant 01) adalah{' '}
+            <code className="font-mono font-semibold text-slate-800">aura.zyvora.my.id</code>.
           </li>
           <li>
-            Pada DNS provider / Cloudflare pemilik studio, arahkan record <strong className="text-slate-800">CNAME</strong> ke domain deployment utama aplikasi dan aktifkan Custom Hostname / Custom Domain di Cloudflare Pages.
+            Untuk tenant lain, Anda bebas menggunakan <strong className="text-slate-800">subdomain</strong> (mis.{' '}
+            <code className="font-mono text-slate-800">kirana.zyvora.my.id</code>) maupun{' '}
+            <strong className="text-slate-800">domain sendiri</strong> (mis.{' '}
+            <code className="font-mono text-slate-800">kiranabridal.com</code>).
           </li>
           <li>
-            Untuk pengujian instan tanpa DNS, gunakan parameter query <code className="font-mono text-slate-800">?tenant=&lt;slug&gt;</code> atau ganti studio aktif langsung dari header dashboard Super Admin.
+            Pada DNS Cloudflare / provider domain, arahkan record <strong className="text-slate-800">CNAME</strong> ke{' '}
+            <code className="font-mono text-slate-800">aura.zyvora.my.id</code> (atau target Cloudflare Pages Anda) lalu aktifkan Custom Domain di Cloudflare Pages.
+          </li>
+          <li>
+            Untuk pengujian instan tanpa DNS, gunakan parameter query{' '}
+            <code className="font-mono text-slate-800">?tenant=&lt;slug&gt;</code> atau ganti studio aktif langsung dari header dashboard Super Admin.
           </li>
         </ol>
       </div>
@@ -711,7 +746,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                   </label>
                   <input
                     type="text"
-                    placeholder="kiranabridal.com"
+                    placeholder="kirana.zyvora.my.id atau kiranabridal.com"
                     value={formPrimaryDomain}
                     onChange={(e) => setFormPrimaryDomain(e.target.value)}
                     className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-mono focus:outline-none focus:border-[#1677FF]"
@@ -766,7 +801,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                 </label>
                 <textarea
                   rows={2}
-                  placeholder={'kiranabridal.com\nwww.kiranabridal.com\nkirana.platformanda.com'}
+                  placeholder={'kirana.zyvora.my.id\nkiranabridal.com\nwww.kiranabridal.com'}
                   value={formDomainsText}
                   onChange={(e) => setFormDomainsText(e.target.value)}
                   className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-mono focus:outline-none focus:border-[#1677FF]"
@@ -875,6 +910,155 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
               >
                 {isDeleting ? 'Menghapus...' : 'Ya, Hapus Studio'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Credential Notification Modal */}
+      {createdCredentialData && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl max-w-xl w-full shadow-2xl border border-[#E6EBF1] overflow-hidden text-xs my-auto">
+            <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Key className="w-4 h-4 text-[#1677FF]" />
+                <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
+                  Notifikasi Kredensial &amp; Akses Tenant Baru
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreatedCredentialData(null)}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="p-3.5 rounded-xl bg-[#F6FFED] border border-[#B7EB8F] text-[#237804] space-y-1">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-[#389E0D]" />
+                  <span>Studio &quot;{createdCredentialData.tenant.name}&quot; Berhasil Dibuat!</span>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  Berikut adalah rincian kredensial dan URL akses yang dapat dikirimkan kepada Owner studio.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
+                <div className="p-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg space-y-1">
+                  <span className="text-[#8C8C8C] block uppercase font-sans text-[10px]">Domain &amp; Akses</span>
+                  <div className="text-slate-800 font-semibold truncate">
+                    Domain: {createdCredentialData.tenant.primaryDomain || `${createdCredentialData.tenant.slug}.zyvora.my.id`}
+                  </div>
+                  <div className="text-slate-600 truncate">
+                    Login: {typeof window !== 'undefined' ? window.location.origin : ''}/?tenant={createdCredentialData.tenant.slug}/dashboard/
+                  </div>
+                </div>
+                <div className="p-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg space-y-1">
+                  <span className="text-[#8C8C8C] block uppercase font-sans text-[10px]">Kredensial Owner</span>
+                  <div className="text-slate-800 font-semibold truncate">
+                    Email: {createdCredentialData.tenant.ownerEmail || createdCredentialData.ownerUser?.email || '-'}
+                  </div>
+                  <div className="text-slate-800 font-semibold truncate">
+                    Password: {createdCredentialData.password || '(Sesuai input)'}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#595959] mb-1">
+                  Template Pesan Notifikasi (Dapat disesuaikan di menu Template Pesan):
+                </label>
+                <div className="p-4 bg-[#EFEAE2] rounded-xl border border-[#E6EBF1] max-h-48 overflow-y-auto">
+                  <div className="bg-white rounded-lg p-3 text-[12px] font-mono whitespace-pre-wrap text-slate-800 leading-relaxed">
+                    {renderMessageTemplate(
+                      DEFAULT_MESSAGE_TEMPLATES.tenant_created_credential.content,
+                      {},
+                      {},
+                      {
+                        tenantName: createdCredentialData.tenant.name,
+                        tenantSlug: createdCredentialData.tenant.slug,
+                        domainUrl: createdCredentialData.tenant.primaryDomain
+                          ? `https://${createdCredentialData.tenant.primaryDomain}`
+                          : `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}`,
+                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}/dashboard/`,
+                        ownerName: createdCredentialData.ownerUser?.name || 'Owner Studio',
+                        ownerEmail: createdCredentialData.tenant.ownerEmail || createdCredentialData.ownerUser?.email || 'owner@studio.id',
+                        ownerPassword: createdCredentialData.password || '********',
+                      }
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-[#F0F0F0] flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = renderMessageTemplate(
+                      DEFAULT_MESSAGE_TEMPLATES.tenant_created_credential.content,
+                      {},
+                      {},
+                      {
+                        tenantName: createdCredentialData.tenant.name,
+                        tenantSlug: createdCredentialData.tenant.slug,
+                        domainUrl: createdCredentialData.tenant.primaryDomain
+                          ? `https://${createdCredentialData.tenant.primaryDomain}`
+                          : `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}`,
+                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}/dashboard/`,
+                        ownerName: createdCredentialData.ownerUser?.name || 'Owner Studio',
+                        ownerEmail: createdCredentialData.tenant.ownerEmail || createdCredentialData.ownerUser?.email || 'owner@studio.id',
+                        ownerPassword: createdCredentialData.password || '********',
+                      }
+                    );
+                    navigator.clipboard.writeText(text);
+                    setCopiedMessage(true);
+                    setTimeout(() => setCopiedMessage(false), 2000);
+                  }}
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors"
+                >
+                  {copiedMessage ? <Check className="w-3.5 h-3.5 text-[#389E0D]" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedMessage ? 'Pesan Disalin!' : 'Salin Teks Pesan'}</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(
+                      renderMessageTemplate(
+                        DEFAULT_MESSAGE_TEMPLATES.tenant_created_credential.content,
+                        {},
+                        {},
+                        {
+                          tenantName: createdCredentialData.tenant.name,
+                          tenantSlug: createdCredentialData.tenant.slug,
+                          domainUrl: createdCredentialData.tenant.primaryDomain
+                            ? `https://${createdCredentialData.tenant.primaryDomain}`
+                            : `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}`,
+                          loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}/dashboard/`,
+                          ownerName: createdCredentialData.ownerUser?.name || 'Owner Studio',
+                          ownerEmail: createdCredentialData.tenant.ownerEmail || createdCredentialData.ownerUser?.email || 'owner@studio.id',
+                          ownerPassword: createdCredentialData.password || '********',
+                        }
+                      )
+                    )}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Kirim via WhatsApp</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setCreatedCredentialData(null)}
+                    className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors"
+                  >
+                    Selesai
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>

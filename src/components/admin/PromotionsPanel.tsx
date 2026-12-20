@@ -36,6 +36,7 @@ import {
   paginateList,
   PageSizeOption,
 } from './AdminFilterToolbar';
+import { useConfirm } from '../common/ConfirmDialog';
 
 interface PromotionsPanelProps {
   promotions: Promotion[];
@@ -70,9 +71,9 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
   const [pageSize, setPageSize] = useState<PageSizeOption>(10);
   const [page, setPage] = useState(1);
 
-  // Copy & Delete Confirm status
+  // Copy status & Confirm hook
+  const confirm = useConfirm();
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -266,17 +267,17 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
     onSavePromotions(next);
   };
 
-  // Delete Promo (inline two-click confirmation, zero browser popup)
-  const handleDeletePromo = (id: string) => {
-    if (confirmDeleteId !== id) {
-      setConfirmDeleteId(id);
-      setTimeout(() => {
-        setConfirmDeleteId((prev) => (prev === id ? null : prev));
-      }, 4000);
-      return;
-    }
-    setConfirmDeleteId(null);
-    const next = promotions.filter((p) => p.id !== id);
+  // Delete Promo with global Ya/Tidak dialog
+  const handleDeletePromo = async (promo: Promotion) => {
+    const ok = await confirm({
+      title: 'Hapus Promosi?',
+      description: `Promosi "${promo.name}"${promo.code ? ` (Kode: ${promo.code})` : ''} akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.`,
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus',
+      cancelLabel: 'Tidak',
+    });
+    if (!ok) return;
+    const next = promotions.filter((p) => p.id !== promo.id);
     onSavePromotions(next);
   };
 
@@ -944,20 +945,11 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDeletePromo(promo.id)}
-                              className={`rounded-lg transition-colors flex items-center gap-1 ${
-                                confirmDeleteId === promo.id
-                                  ? 'px-2 py-1 text-[11px] font-semibold bg-[#FF4D4F] text-white hover:bg-rose-600'
-                                  : 'p-1.5 text-[#FF4D4F] hover:text-rose-700 hover:bg-[#FFF1F0]'
-                              }`}
-                              title={
-                                confirmDeleteId === promo.id
-                                  ? 'Klik lagi untuk menghapus permanen'
-                                  : 'Hapus Promosi'
-                              }
+                              onClick={() => handleDeletePromo(promo)}
+                              className="p-1.5 rounded-lg text-[#FF4D4F] hover:text-rose-700 hover:bg-[#FFF1F0] transition-colors flex items-center gap-1"
+                              title="Hapus Promosi"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                              {confirmDeleteId === promo.id && <span>Hapus?</span>}
                             </button>
                           </div>
                         </td>

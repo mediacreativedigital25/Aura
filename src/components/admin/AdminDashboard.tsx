@@ -38,6 +38,11 @@ import { TenantManagementPanel } from './TenantManagementPanel';
 import { TenantSubscriptionPanel } from './TenantSubscriptionPanel';
 import { GlobalServicesPanel } from './GlobalServicesPanel';
 import { SubscriptionOrdersPanel } from './SubscriptionOrdersPanel';
+import { SuperAdminContractsPanel } from './SuperAdminContractsPanel';
+import { DashboardLoadingScreen } from './DashboardLoadingScreen';
+import { NotificationBell } from './NotificationBell';
+import { BookingCancelPage, ApprovalsPanel, getRefundPolicyLabel } from './CancellationPage';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   AdminFilterToolbar,
   AdminPaginationFooter,
@@ -55,6 +60,7 @@ import { formatDistanceKm } from '../../lib/wilayah';
 import {
   getAuthToken,
   getAuthUser,
+  hasCompletedAuthRestore,
   setAuthSession,
   clearAuthSession,
   restoreAuthSession,
@@ -88,7 +94,7 @@ import {
   resolveBookingCategory,
   resolveDynamicBookingCategoryLabel,
 } from '../../lib/bookingCategories';
-import { generateNextDocumentCode } from '../../lib/documentCodes';
+import { generateNextDocumentCode, sortBookingsNewestFirst } from '../../lib/documentCodes';
 import { SUPABASE_SQL_MIGRATION, testSupabaseConnection, type SupabaseTableStatus } from '../../lib/supabase';
 import {
   LayoutDashboard,
@@ -151,6 +157,8 @@ import {
   Filter,
   History,
   Shield,
+  ShieldCheck,
+  Ban,
 } from 'lucide-react';
 
 interface AdminDashboardProps {
@@ -188,6 +196,7 @@ interface AdminDashboardProps {
   cashAccounts?: CashBankAccount[];
   paymentTransactions?: PaymentTransaction[];
   onAddCashAccount?: (acc: CashBankAccount) => void;
+  onUpdateCashAccount?: (acc: CashBankAccount) => void;
   onDeleteCashAccount?: (id: string) => void;
   onAddPaymentTransaction?: (tx: PaymentTransaction) => void;
   onDeletePaymentTransaction?: (id: string) => void;
@@ -215,6 +224,7 @@ type TabType =
   | 'payment-cashbank'
   | 'payment-reports'
   | 'payment-expenses'
+  | 'approvals'
   | 'schedule'
   | 'packages'
   | 'package-categories'
@@ -227,10 +237,16 @@ type TabType =
   | 'settings-users'
   | 'settings-templates'
   | 'settings-subscription'
+  | 'subscription-active'
+  | 'subscription-packages'
+  | 'subscription-bills'
+  | 'subscription-history'
+  | 'subscription-contract'
   | 'settings-tenants'
   | 'super-admin-subscriptions'
   | 'super-admin-services'
   | 'super-admin-invoices'
+  | 'super-admin-contracts'
   | 'settings-changelog'
   | 'settings'
   | 'account-security'
@@ -259,19 +275,33 @@ function mapUrlToTab(slug: string): TabType | null {
   if (s === 'portofolio' || s === 'portfolio') return 'portfolio';
   if (s === 'ulasan' || s === 'reviews') return 'reviews';
   if (s === 'tenant' || s === 'tenants' || s === 'multi-domain' || s === 'settings-tenants') return 'settings-tenants';
-  if (s === 'langganan' || s === 'subscriptions' || s === 'settings-subscription') return 'settings-subscription';
+  if (s === 'langganan' || s === 'subscriptions' || s === 'settings-subscription' || s === 'subscription-active') return 'subscription-active';
+  if (s === 'upgrade-paket' || s === 'paket-layanan' || s === 'subscription-packages') return 'subscription-packages';
+  if (s === 'tagihan-langganan' || s === 'subscription-bills') return 'subscription-bills';
+  if (s === 'riwayat-langganan' || s === 'subscription-history') return 'subscription-history';
+  if (
+    s === 'kontrak-langganan' ||
+    s === 'subscription-contract' ||
+    s === 'tanda-tangan-owner' ||
+    s === 'owner-contract' ||
+    s === 'sign-contract'
+  ) {
+    return 'subscription-contract';
+  }
   if (s === 'super-admin-subscriptions') return 'super-admin-subscriptions';
   if (s === 'layanan-global' || s === 'global-services' || s === 'super-admin-services') return 'super-admin-services';
   if (s === 'invoice-langganan' || s === 'super-admin-invoices') return 'super-admin-invoices';
+  if (s === 'list-kontrak' || s === 'super-admin-contracts') return 'super-admin-contracts';
   if (s === 'changelog' || s === 'catatan-rilis' || s === 'settings-changelog') return 'settings-changelog';
+  if (s === 'approval' || s === 'approvals' || s === 'persetujuan') return 'approvals';
   if (s === 'pengaturan' || s === 'settings' || s === 'settings-profile') return 'settings-profile';
   
   const validTabs: TabType[] = [
     'overview', 'sales-new', 'sales-create', 'bookings', 'invoices', 'promotions',
-    'payment-bills', 'payment-receive', 'payment-cashbank', 'payment-reports', 'payment-expenses',
+    'payment-bills', 'payment-receive', 'payment-cashbank', 'payment-reports', 'payment-expenses', 'approvals',
     'schedule', 'packages', 'package-categories', 'package-event-types',
     'services', 'portfolio', 'reviews', 'settings-profile', 'settings-homepage',
-    'settings-users', 'settings-templates', 'settings-subscription', 'settings-tenants', 'super-admin-subscriptions', 'super-admin-services', 'super-admin-invoices', 'settings-changelog', 'settings', 'account-security',
+    'settings-users', 'settings-templates', 'settings-subscription', 'subscription-active', 'subscription-packages', 'subscription-bills', 'subscription-history', 'subscription-contract', 'settings-tenants', 'super-admin-subscriptions', 'super-admin-services', 'super-admin-invoices', 'super-admin-contracts', 'settings-changelog', 'settings', 'account-security',
     'client-bookings', 'client-reviews', 'client-services'
   ];
   if (validTabs.includes(s as TabType)) {
@@ -293,16 +323,23 @@ function mapTabToUrl(tab: TabType): string {
   if (tab === 'reviews') return 'ulasan';
   if (tab === 'settings-changelog') return 'changelog';
   if (tab === 'settings-profile') return 'pengaturan';
+  if (tab === 'settings-subscription' || tab === 'subscription-active') return 'langganan';
+  if (tab === 'subscription-packages') return 'upgrade-paket';
+  if (tab === 'subscription-bills') return 'tagihan-langganan';
+  if (tab === 'subscription-history') return 'riwayat-langganan';
+  if (tab === 'subscription-contract') return 'kontrak-langganan';
+  if (tab === 'super-admin-contracts') return 'list-kontrak';
   return tab;
 }
 
 function getMenuGroupForTab(
   tab: TabType
-): 'sales' | 'payment' | 'packages' | 'setting' | 'superAdmin' | null {
+): 'sales' | 'payment' | 'packages' | 'subscription' | 'setting' | 'superAdmin' | null {
   if (
     tab === 'settings-tenants' ||
     tab === 'super-admin-services' ||
     tab === 'super-admin-invoices' ||
+    tab === 'super-admin-contracts' ||
     tab === 'settings-users' ||
     tab === 'settings'
   ) {
@@ -334,10 +371,19 @@ function getMenuGroupForTab(
     return 'packages';
   }
   if (
+    tab === 'settings-subscription' ||
+    tab === 'subscription-active' ||
+    tab === 'subscription-packages' ||
+    tab === 'subscription-bills' ||
+    tab === 'subscription-history' ||
+    tab === 'subscription-contract'
+  ) {
+    return 'subscription';
+  }
+  if (
     tab === 'settings-profile' ||
     tab === 'settings-homepage' ||
-    tab === 'settings-templates' ||
-    tab === 'settings-subscription'
+    tab === 'settings-templates'
   ) {
     return 'setting';
   }
@@ -395,6 +441,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   cashAccounts = [],
   paymentTransactions = [],
   onAddCashAccount,
+  onUpdateCashAccount,
   onDeleteCashAccount,
   onAddPaymentTransaction,
   onDeletePaymentTransaction,
@@ -410,8 +457,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onDeleteExpense,
 }) => {
   // Authentication State in memory + restored from HttpOnly server cookie via /api/auth/me
+  const confirm = useConfirm();
   const [authToken, setAuthToken] = useState<string | null>(() => getAuthToken());
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getAuthUser());
+  const [isCheckingSession, setIsCheckingSession] = useState<boolean>(
+    () => !hasCompletedAuthRestore() && !(getAuthUser() && getAuthToken())
+  );
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [loginIdentifier, setLoginIdentifier] = useState<string>('');
   const [loginPassword, setLoginPassword] = useState<string>('');
@@ -422,6 +473,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [registerPassword, setRegisterPassword] = useState<string>('');
   const [authError, setAuthError] = useState<string>('');
   const [isAuthSubmitting, setIsAuthSubmitting] = useState<boolean>(false);
+  const [isOwnerSignLink] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = window.location.pathname.toLowerCase();
+    const q = new URLSearchParams(window.location.search);
+    return (
+      p.includes('tanda-tangan-owner') ||
+      p.includes('owner-contract') ||
+      q.get('mode') === 'sign'
+    );
+  });
+  const [dismissOwnerLinkNotice, setDismissOwnerLinkNotice] = useState<boolean>(false);
   const [isSyncingDb, setIsSyncingDb] = useState<boolean>(false);
   const [dbSyncStatus, setDbSyncStatus] = useState(() => store.getSyncStatus());
 
@@ -431,6 +493,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [viewingReceiptUrl, setViewingReceiptUrl] = useState<string | null>(null);
   const [selectedSalesOrderDetail, setSelectedSalesOrderDetail] = useState<Booking | null>(null);
   const [selectedBookingListDetail, setSelectedBookingListDetail] = useState<Booking | null>(null);
+  const [selectedInvoiceDetail, setSelectedInvoiceDetail] = useState<Booking | null>(null);
+  const [cancellingBooking, setCancellingBooking] = useState<Booking | null>(null);
   const [editingBookingData, setEditingBookingData] = useState<Booking | null>(null);
   const [createInvoiceModalOpen, setCreateInvoiceModalOpen] = useState<boolean>(false);
 
@@ -534,6 +598,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setAuthToken(null);
         setCurrentUser(null);
       }
+      setIsCheckingSession(false);
     });
 
     const handleStoreSync = () => {
@@ -571,13 +636,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const isPopStateNavRef = useRef(false);
   const hasSyncedInitialUrlRef = useRef(false);
-  const [openMenuGroup, setOpenMenuGroup] = useState<'sales' | 'payment' | 'packages' | 'setting' | 'superAdmin' | null>(() =>
+  const [openMenuGroup, setOpenMenuGroup] = useState<'sales' | 'payment' | 'packages' | 'subscription' | 'setting' | 'superAdmin' | null>(() =>
     getMenuGroupForTab(activeTab)
   );
 
   // Sync activeTab to URL history without breaking browser Back/Forward
   useEffect(() => {
-    const tabSlug = mapTabToUrl(activeTab);
+    const keepOwnerSignUrl =
+      activeTab === 'subscription-contract' &&
+      typeof window !== 'undefined' &&
+      (window.location.pathname.toLowerCase().includes('tanda-tangan-owner') ||
+        window.location.pathname.toLowerCase().includes('owner-contract'));
+    const tabSlug = keepOwnerSignUrl ? 'tanda-tangan-owner' : mapTabToUrl(activeTab);
     const targetPath = tabSlug === 'overview' ? '/dashboard/' : `/dashboard/${tabSlug}`;
     const currentNorm = window.location.pathname.replace(/\/+$/, '') || '/';
     const targetNorm = targetPath.replace(/\/+$/, '') || '/';
@@ -604,6 +674,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setTablePage(1);
     setTableDateFrom('');
     setTableDateTo('');
+    setSelectedSalesOrderDetail(null);
+    setSelectedBookingListDetail(null);
+    setSelectedInvoiceDetail(null);
+    setCancellingBooking(null);
   }, [activeTab]);
 
   // Listen to browser Back/Forward (popstate) and hashchange so menu follows URL history
@@ -663,6 +737,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const salesDropdownOpen = openMenuGroup === 'sales';
   const paymentDropdownOpen = openMenuGroup === 'payment';
   const packagesDropdownOpen = openMenuGroup === 'packages';
+  const subscriptionDropdownOpen = openMenuGroup === 'subscription';
   const settingDropdownOpen = openMenuGroup === 'setting';
   const superAdminDropdownOpen = openMenuGroup === 'superAdmin';
   const [profileDropdownOpen, setProfileDropdownOpen] = useState<boolean>(false);
@@ -855,7 +930,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setAuthToken(data.token);
       setCurrentUser(data.user);
       await store.hydrateFromServer(data.token, true);
-      setActiveTab(data.user?.role === 'Client' ? 'client-services' : 'overview');
+      if (data.user?.role === 'Client') {
+        setActiveTab('client-services');
+      } else if (
+        (isOwnerSignLink || activeTab === 'subscription-contract') &&
+        (data.user?.role === 'Owner' || data.user?.role === 'Super Admin')
+      ) {
+        setActiveTab('subscription-contract');
+      } else {
+        setActiveTab('overview');
+      }
       setLoginPassword('');
     } catch {
       setAuthError('Tidak dapat terhubung ke server autentikasi.');
@@ -915,6 +999,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleLogout = async () => {
+    const ok = await confirm({
+      title: 'Keluar dari Akun?',
+      description: 'Anda perlu masuk kembali menggunakan email/username dan password untuk mengakses dashboard.',
+      confirmLabel: 'Ya, Keluar',
+      cancelLabel: 'Tidak',
+      variant: 'warning',
+    });
+    if (!ok) return;
     clearAuthSession();
     setAuthToken(null);
     setCurrentUser(null);
@@ -1428,6 +1520,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
 
+  // Wait for /api/auth/me cookie check on hard refresh before flashing login screen
+  if (isCheckingSession) {
+    return (
+      <DashboardLoadingScreen
+        studioName={profile.atelierName}
+        message="Memeriksa sesi akun..."
+      />
+    );
+  }
+
   // If Not Authenticated: Full Page Username/Email + Password Login & Client Registration Screen
   if (!currentUser || !authToken) {
     const currentActiveVersion =
@@ -1485,6 +1587,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   : 'Buat akun Client untuk memantau pesanan rias dan membagikan ulasan.'}
               </p>
             </div>
+
+            {isOwnerSignLink && (
+              <div className="mb-5 p-3.5 rounded-xl bg-[#E6F4FF] border border-[#91CAFF] text-xs text-[#0958D9] leading-relaxed">
+                <p className="font-semibold text-[#003EB3] mb-0.5">
+                  Tautan Tanda Tangan Kontrak Khusus Owner Studio
+                </p>
+                <p>
+                  Silakan masuk menggunakan akun <strong>Owner</strong> studio Anda untuk meninjau ketentuan dan membubuhkan tanda tangan digital kontrak kerja sama.
+                </p>
+              </div>
+            )}
 
             {/* Mode Switcher */}
             <div className="grid grid-cols-2 gap-1 p-1 bg-[#F5F5F5] rounded-xl mb-6 text-xs font-medium">
@@ -1693,6 +1806,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'payment-cashbank',
         'payment-reports',
         'payment-expenses',
+        'approvals',
         'schedule',
         'packages',
         'package-categories',
@@ -1705,12 +1819,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'settings-users',
         'settings-templates',
         'settings-subscription',
+        'subscription-active',
+        'subscription-packages',
+        'subscription-bills',
+        'subscription-history',
+        'subscription-contract',
         ...(currentUser.role === 'Super Admin'
           ? ([
               'settings-tenants',
               'super-admin-subscriptions',
               'super-admin-services',
               'super-admin-invoices',
+              'super-admin-contracts',
             ] as TabType[])
           : []),
         'settings-changelog',
@@ -1730,6 +1850,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'payment-cashbank',
         'payment-reports',
         'payment-expenses',
+        'approvals',
         'schedule',
         'packages',
         'package-categories',
@@ -1815,11 +1936,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <nav className="p-3 space-y-1 text-[13px] font-medium flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
           {canOperateStudio && (
             <>
-              {/* SECTION: DASHBOARD */}
-              <div className="px-3 pt-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                Dashboard
-              </div>
-
               <button
                 onClick={() => {
                   setActiveTab('overview');
@@ -1841,11 +1957,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
                 <span>Overview Analytics</span>
               </button>
-
-              {/* SECTION: PENJUALAN & LAYANAN */}
-              <div className="px-3 pt-3.5 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                Penjualan &amp; Layanan
-              </div>
 
               <div>
                 <button
@@ -2003,11 +2114,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
                 <span>Katalog Layanan</span>
               </button>
-
-              {/* SECTION: KEUANGAN & PEMBAYARAN */}
-              <div className="px-3 pt-3.5 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                Keuangan &amp; Kas
-              </div>
 
               <div>
                 <button
@@ -2187,10 +2293,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              {/* SECTION: OPERASIONAL & MEDIA */}
-              <div className="px-3 pt-3.5 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                Operasional &amp; Media
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('approvals');
+                  setOpenMenuGroup(null);
+                  setIsMobileMenuOpen(false);
+                }}
+                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
+                  effectiveTab === 'approvals'
+                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                }`}
+              >
+                <ShieldCheck
+                  className={`w-4 h-4 ${
+                    effectiveTab === 'approvals'
+                      ? 'text-[#1677FF]'
+                      : 'text-slate-400 group-hover:text-[#1677FF]'
+                  }`}
+                />
+                <span className="flex-1">Approval</span>
+                {(() => {
+                  const pendingCancelCount = bookings.filter(
+                    (b) => b.cancellationRequest?.status === 'pending' && b.status !== 'cancelled'
+                  ).length;
+                  if (pendingCancelCount === 0) return null;
+                  return (
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[#CF1322] text-white tabular-nums leading-none">
+                      {pendingCancelCount}
+                    </span>
+                  );
+                })()}
+              </button>
 
               <button
                 onClick={() => {
@@ -2366,10 +2501,165 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span>Ulasan Pelanggan</span>
               </button>
 
-              {/* SECTION: PENGATURAN STUDIO */}
-              <div className="px-3 pt-3.5 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                Pengaturan Studio
-              </div>
+              {canManageSettings && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenMenuGroup((prev) => (prev === 'subscription' ? null : 'subscription'))
+                    }
+                    className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
+                      effectiveTab === 'settings-subscription' ||
+                      effectiveTab === 'subscription-active' ||
+                      effectiveTab === 'subscription-packages' ||
+                      effectiveTab === 'subscription-bills' ||
+                      effectiveTab === 'subscription-history' ||
+                      effectiveTab === 'subscription-contract'
+                        ? 'bg-slate-100/80 text-slate-900 font-semibold'
+                        : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <CreditCard
+                        className={`w-4 h-4 ${
+                          effectiveTab === 'settings-subscription' ||
+                          effectiveTab === 'subscription-active' ||
+                          effectiveTab === 'subscription-packages' ||
+                          effectiveTab === 'subscription-bills' ||
+                          effectiveTab === 'subscription-history' ||
+                          effectiveTab === 'subscription-contract'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>Langganan</span>
+                    </div>
+                    {subscriptionDropdownOpen ? (
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                  </button>
+
+                  <div
+                    className={`grid transition-all duration-200 ease-in-out ${
+                      subscriptionDropdownOpen ? 'grid-rows-[1fr] opacity-100 mt-1' : 'grid-rows-[0fr] opacity-0'
+                    }`}
+                  >
+                    <div className="overflow-hidden ml-3.5 pl-2.5 border-l-2 border-[#E6EBF1] space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('subscription-active');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'subscription-active' || effectiveTab === 'settings-subscription'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <CheckCircle2
+                          className={`w-3.5 h-3.5 ${
+                            effectiveTab === 'subscription-active' || effectiveTab === 'settings-subscription'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
+                          }`}
+                        />
+                        <span>Layanan Aktif</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('subscription-packages');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'subscription-packages'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <Sparkles
+                          className={`w-3.5 h-3.5 ${
+                            effectiveTab === 'subscription-packages'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
+                          }`}
+                        />
+                        <span>Upgrade &amp; Paket</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('subscription-bills');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'subscription-bills'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <Receipt
+                          className={`w-3.5 h-3.5 ${
+                            effectiveTab === 'subscription-bills'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
+                          }`}
+                        />
+                        <span>Tagihan</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('subscription-history');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'subscription-history'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <History
+                          className={`w-3.5 h-3.5 ${
+                            effectiveTab === 'subscription-history'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
+                          }`}
+                        />
+                        <span>Riwayat</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('subscription-contract');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'subscription-contract'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <FileText
+                          className={`w-3.5 h-3.5 ${
+                            effectiveTab === 'subscription-contract'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
+                          }`}
+                        />
+                        <span>Kontrak</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {canManageSettings && (
                 <div>
@@ -2381,8 +2671,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
                       effectiveTab === 'settings-homepage' ||
                       effectiveTab === 'settings-templates' ||
-                      effectiveTab === 'settings-profile' ||
-                      effectiveTab === 'settings-subscription'
+                      effectiveTab === 'settings-profile'
                         ? 'bg-slate-100/80 text-slate-900 font-semibold'
                         : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                     }`}
@@ -2392,8 +2681,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         className={`w-4 h-4 ${
                           effectiveTab === 'settings-homepage' ||
                           effectiveTab === 'settings-templates' ||
-                          effectiveTab === 'settings-profile' ||
-                          effectiveTab === 'settings-subscription'
+                          effectiveTab === 'settings-profile'
                             ? 'text-[#1677FF]'
                             : 'text-slate-400 group-hover:text-[#1677FF]'
                         }`}
@@ -2479,28 +2767,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <span>WhatsApp &amp; Template Pesan</span>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTab('settings-subscription');
-                          setIsMobileMenuOpen(false);
-                        }}
-                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
-                          effectiveTab === 'settings-subscription'
-                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
-                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
-                        }`}
-                      >
-                        <CreditCard
-                          className={`w-3.5 h-3.5 ${
-                            effectiveTab === 'settings-subscription'
-                              ? 'text-[#1677FF]'
-                              : 'text-slate-400 group-hover:text-[#1677FF]'
-                          }`}
-                        />
-                        <span>Langganan</span>
-                      </button>
-
                     </div>
                   </div>
                 </div>
@@ -2548,6 +2814,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       effectiveTab === 'settings-tenants' ||
                       effectiveTab === 'super-admin-services' ||
                       effectiveTab === 'super-admin-invoices' ||
+                      effectiveTab === 'super-admin-contracts' ||
                       effectiveTab === 'settings-users' ||
                       effectiveTab === 'settings'
                         ? 'bg-slate-100/80 text-slate-900 font-semibold'
@@ -2560,6 +2827,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           effectiveTab === 'settings-tenants' ||
                           effectiveTab === 'super-admin-services' ||
                           effectiveTab === 'super-admin-invoices' ||
+                          effectiveTab === 'super-admin-contracts' ||
                           effectiveTab === 'settings-users' ||
                           effectiveTab === 'settings'
                             ? 'text-[#1677FF]'
@@ -2632,6 +2900,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          setActiveTab('super-admin-contracts');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'super-admin-contracts'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <FileText className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#1677FF]" />
+                        <span>List Kontrak</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
                           setActiveTab('settings-users');
                           setIsMobileMenuOpen(false);
                         }}
@@ -2693,10 +2977,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {isClientRole && (
             <>
-              <div className="px-3 pt-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                Portal Klien
-              </div>
-
               <button
                 onClick={() => {
                   setActiveTab('client-services');
@@ -2822,42 +3102,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
-            {currentUser?.role === 'Super Admin' && (
-              <div className="hidden md:flex items-center gap-1.5 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg px-2.5 h-8 text-xs">
-                <Globe className="w-3.5 h-3.5 text-[#1677FF] shrink-0" />
-                <span className="text-[11px] text-[#8C8C8C] whitespace-nowrap">Studio:</span>
-                <select
-                  value={activeTenantIdState}
-                  disabled={isSwitchingTenant}
-                  onChange={(e) => void handleSwitchTenant(e.target.value)}
-                  className="bg-transparent text-xs font-medium text-[#262626] focus:outline-none max-w-[165px] truncate cursor-pointer"
-                  aria-label="Pilih Studio Tenant Aktif"
-                >
-                  {tenantsList.length > 0 ? (
-                    tenantsList.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        [{t.tenantCode || '01'}] {t.name} ({t.slug})
-                      </option>
-                    ))
-                  ) : (
-                    <option value={activeTenantIdState}>
-                      [{store.getTenant()?.tenantCode || '01'}] {store.getTenant()?.name || 'Studio Utama'} ({store.getTenant()?.slug || 'default'})
-                    </option>
-                  )}
-                </select>
-              </div>
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {currentUser && ['Super Admin', 'Owner', 'Admin'].includes(currentUser.role) && (
+              <NotificationBell
+                authToken={authToken}
+                activeTenantId={activeTenantIdState}
+                onSyncStore={() => {
+                  if (authToken) {
+                    void store.hydrateFromServer(authToken, true);
+                  }
+                }}
+                onNavigateTab={(target) => {
+                  if (target === 'approvals') {
+                    setActiveTab('approvals');
+                    setOpenMenuGroup(null);
+                    return;
+                  }
+                  const dest: TabType = target === 'payment-receive' ? 'payment-receive' : 'sales-new';
+                  setActiveTab(dest);
+                  setOpenMenuGroup(dest === 'payment-receive' ? 'payment' : 'sales');
+                }}
+              />
             )}
             {/* Profile Dropdown */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
-                className="flex items-center gap-2 text-xs text-slate-800 hover:text-slate-950 p-1 rounded-lg hover:bg-[#F5F5F5] transition-colors"
+                className="flex items-center gap-2 h-9 text-xs text-slate-800 hover:text-slate-950 px-2 rounded-lg hover:bg-[#F5F5F5] transition-colors shrink-0"
                 aria-expanded={profileDropdownOpen}
                 aria-label="Menu Profil Pengguna"
               >
-                <div className="w-7 h-7 rounded-full bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF] flex items-center justify-center overflow-hidden font-bold text-xs">
+                <div className="w-7 h-7 rounded-full bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF] flex items-center justify-center overflow-hidden font-bold text-xs shrink-0">
                   {currentUser?.avatar ? (
                     <img
                       src={currentUser.avatar}
@@ -2869,10 +3145,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   )}
                 </div>
                 <div className="leading-tight text-left hidden sm:block">
-                  <span className="font-semibold text-slate-800 text-xs block">{currentUser?.name}</span>
-                  <span className="text-[10px] text-slate-500 font-medium block capitalize">{currentUser?.role}</span>
+                  <span className="font-semibold text-slate-800 text-xs block leading-tight">{currentUser?.name}</span>
+                  <span className="text-[10px] text-slate-500 font-medium block capitalize leading-tight">{currentUser?.role}</span>
                 </div>
-                <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${profileDropdownOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform shrink-0 ${profileDropdownOpen ? 'rotate-180' : ''}`} />
               </button>
 
               {profileDropdownOpen && (
@@ -2881,9 +3157,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="fixed inset-0 z-30"
                     onClick={() => setProfileDropdownOpen(false)}
                   />
-                  <div className="absolute right-0 mt-2 w-52 bg-white rounded-xl shadow-lg border border-[#E6EBF1] py-1.5 z-40 text-xs">
+                  <div className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-lg border border-[#E6EBF1] py-1.5 z-40 text-xs">
                     <div className="px-3.5 py-2.5 border-b border-[#F0F0F0]">
-                      <p className="font-semibold text-slate-900">{currentUser?.name}</p>
+                      <p className="font-semibold text-slate-900 truncate">{currentUser?.name}</p>
                       <p className="text-[11px] text-slate-500 truncate">{currentUser?.email}</p>
                       <span className="inline-block mt-1 text-[10px] font-semibold text-[#1677FF] bg-[#E6F4FF] px-1.5 py-0.5 rounded">
                         {currentUser?.role === 'Super Admin'
@@ -2893,6 +3169,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           : currentUser?.role || 'Pengguna'}
                       </span>
                     </div>
+
+                    {currentUser?.role === 'Super Admin' ? (
+                      <div className="px-3.5 py-2.5 border-b border-[#F0F0F0] space-y-1.5">
+                        <label
+                          htmlFor="profile-tenant-switcher"
+                          className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#8C8C8C]"
+                        >
+                          <Globe className="w-3.5 h-3.5 text-[#1677FF] shrink-0" />
+                          <span>Studio Tenant Aktif</span>
+                        </label>
+                        <select
+                          id="profile-tenant-switcher"
+                          value={activeTenantIdState}
+                          disabled={isSwitchingTenant}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            setProfileDropdownOpen(false);
+                            void handleSwitchTenant(nextId);
+                          }}
+                          className="w-full h-9 px-2.5 rounded-lg bg-[#FAFAFA] border border-[#E6EBF1] hover:border-[#91CAFF] focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15 focus:outline-none text-xs font-medium text-[#262626] cursor-pointer disabled:opacity-60 transition-colors"
+                          aria-label="Pilih Studio Tenant Aktif"
+                        >
+                          {tenantsList.length > 0 ? (
+                            tenantsList.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                [{t.tenantCode || '01'}] {t.name} ({t.slug})
+                              </option>
+                            ))
+                          ) : (
+                            <option value={activeTenantIdState}>
+                              [{store.getTenant()?.tenantCode || '01'}] {store.getTenant()?.name || 'Studio Utama'} ({store.getTenant()?.slug || 'default'})
+                            </option>
+                          )}
+                        </select>
+                        {isSwitchingTenant && (
+                          <p className="text-[10.5px] text-[#1677FF]">Memuat data studio...</p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="px-3.5 py-2 border-b border-[#F0F0F0] flex items-center gap-2 text-[11px] text-[#595959]">
+                        <Globe className="w-3.5 h-3.5 text-[#1677FF] shrink-0" />
+                        <span className="truncate">
+                          Studio: <strong className="text-[#262626] font-medium">{profile.atelierName || store.getTenant()?.name || 'Studio Utama'}</strong>
+                        </span>
+                      </div>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
@@ -2964,7 +3287,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {/* Mantis Breadcrumb Trail */}
           {(() => {
-            type MenuGroupKey = 'sales' | 'payment' | 'packages' | 'setting' | 'superAdmin';
+            type MenuGroupKey = 'sales' | 'payment' | 'packages' | 'subscription' | 'setting' | 'superAdmin';
             const breadcrumb: {
               group?: { label: string; menuGroup: MenuGroupKey; tab: typeof effectiveTab };
               current: string;
@@ -2992,6 +3315,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Pengeluaran' };
                 case 'payment-reports':
                   return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Laporan' };
+                case 'approvals':
+                  return { current: 'Approval Pembatalan' };
                 case 'packages':
                   return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Daftar Harga' };
                 case 'package-categories':
@@ -3005,7 +3330,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 case 'settings-templates':
                   return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'WhatsApp & Template Pesan' };
                 case 'settings-subscription':
-                  return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Langganan' };
+                case 'subscription-active':
+                  return { group: { label: 'Langganan', menuGroup: 'subscription', tab: 'subscription-active' }, current: 'Layanan Aktif' };
+                case 'subscription-packages':
+                  return { group: { label: 'Langganan', menuGroup: 'subscription', tab: 'subscription-active' }, current: 'Upgrade & Paket' };
+                case 'subscription-bills':
+                  return { group: { label: 'Langganan', menuGroup: 'subscription', tab: 'subscription-active' }, current: 'Tagihan' };
+                case 'subscription-history':
+                  return { group: { label: 'Langganan', menuGroup: 'subscription', tab: 'subscription-active' }, current: 'Riwayat' };
+                case 'subscription-contract':
+                  return { group: { label: 'Langganan', menuGroup: 'subscription', tab: 'subscription-active' }, current: 'Kontrak' };
                 case 'settings-users':
                   return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Manajemen Akun & Role' };
                 case 'settings-tenants':
@@ -3014,6 +3348,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Layanan' };
                 case 'super-admin-invoices':
                   return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Invoice Langganan' };
+                case 'super-admin-contracts':
+                  return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'List Kontrak' };
                 case 'settings-changelog':
                   return { current: 'Changelog Sistem' };
                 case 'settings':
@@ -3078,6 +3414,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             );
           })()}
 
+              {isOwnerSignLink && !canManageSettings && !dismissOwnerLinkNotice && (
+                <div className="mb-4 p-3.5 rounded-xl bg-[#FFFBE6] border border-[#FFE58F] text-xs text-[#AD6800] flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="w-4 h-4 text-[#D48806] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold">Akses Terbatas — Link Tanda Tangan Khusus Owner</p>
+                      <p className="mt-0.5 text-[#874D00]">
+                        Tautan tanda tangan kontrak kerja sama hanya dapat dibuka dan ditandatangani oleh akun dengan peran <strong>Owner</strong> studio (Anda masuk sebagai <strong>{currentUser.role}</strong>).
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDismissOwnerLinkNotice(true)}
+                    className="p-1 rounded hover:bg-[#FFF1B8] text-[#AD6806] shrink-0"
+                    aria-label="Tutup pemberitahuan"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {/* TAB: BUAT SALES ORDER (SO) BARU - FULL PAGE */}
               {effectiveTab === 'sales-create' && (
                 <ReservationFlow
@@ -3137,35 +3495,263 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   { decorTotal: 0, makeupTotal: 0, grandTotal: 0, decorCount: 0, makeupCount: 0, bothCount: 0 }
                 );
 
-                const soList = bookings.filter((b) => {
-                  if (!matchesDynamicCategoryFilter(b, activeSOFilter, serviceCategories)) {
-                    return false;
-                  }
-                  if (!matchesDateRange(b.eventDate, tableDateFrom, tableDateTo)) {
-                    return false;
-                  }
-                  const q = soSearch.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    (b.soCode || b.bookingCode).toLowerCase().includes(q) ||
-                    (b.clientCode || '').toLowerCase().includes(q) ||
-                    b.clientName.toLowerCase().includes(q) ||
-                    (b.partnerName || '').toLowerCase().includes(q) ||
-                    (b.decorEventType || '').toLowerCase().includes(q) ||
-                    (b.socialMediaHandle || '').toLowerCase().includes(q) ||
-                    b.serviceName.toLowerCase().includes(q)
-                  );
-                });
+                const soList = sortBookingsNewestFirst(
+                  bookings.filter((b) => {
+                    if (!matchesDynamicCategoryFilter(b, activeSOFilter, serviceCategories)) {
+                      return false;
+                    }
+                    if (!matchesDateRange(b.createdAt, tableDateFrom, tableDateTo)) {
+                      return false;
+                    }
+                    const q = soSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      (b.soCode || b.bookingCode).toLowerCase().includes(q) ||
+                      (b.clientCode || '').toLowerCase().includes(q) ||
+                      b.clientName.toLowerCase().includes(q) ||
+                      (b.partnerName || '').toLowerCase().includes(q) ||
+                      (b.decorEventType || '').toLowerCase().includes(q) ||
+                      (b.socialMediaHandle || '').toLowerCase().includes(q) ||
+                      b.serviceName.toLowerCase().includes(q)
+                    );
+                  }),
+                  'so'
+                );
                 const pagedSo = paginateList(soList, tablePageSize, tablePage);
                 const hasSoFilters = Boolean(
                   tableDateFrom || tableDateTo || soSearch.trim() || activeSOFilter !== 'all'
                 );
 
+                if (selectedSalesOrderDetail) {
+                  const so = selectedSalesOrderDetail;
+                  const soCat = resolveBookingCategory(so);
+                  const soCatLabel = resolveDynamicBookingCategoryLabel(so, serviceCategories);
+                  const soBreak = getBookingCategoryBreakdown(so);
+                  const canDeleteSo =
+                    !so.blCode &&
+                    (so.dpPaid || 0) <= 0 &&
+                    !paymentTransactions.some((t) => t.bookingId === so.id);
+                  return (
+                    <div className="space-y-4 max-w-4xl">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSalesOrderDetail(null)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E6EBF1] hover:border-[#1677FF] text-xs font-medium text-[#595959] hover:text-[#1677FF] transition-colors"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>Kembali ke Daftar SO</span>
+                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingBookingData({ ...so })}
+                            className="px-3 py-1.5 text-xs font-medium bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                            <span>Edit Form</span>
+                          </button>
+                          {canDeleteSo && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const ok = await confirm({
+                                  title: 'Hapus Sales Order?',
+                                  description: `SO ${so.soCode || so.bookingCode} (${so.clientName}) belum memiliki BL maupun pembayaran. Yakin ingin menghapus?`,
+                                  variant: 'danger',
+                                  confirmLabel: 'Ya, Hapus',
+                                  cancelLabel: 'Tidak',
+                                });
+                                if (!ok) return;
+                                store.deleteBooking(so.id);
+                                setSelectedSalesOrderDetail(null);
+                              }}
+                              className="px-3 py-1.5 text-xs font-medium bg-[#FFF1F0] border border-[#FFA39E] hover:bg-[#FFCCC7] text-[#CF1322] rounded-lg inline-flex items-center gap-1.5 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Hapus</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_2px_8px_rgba(0,0,0,0.04)] overflow-hidden text-xs">
+                        <div className="px-5 py-4 border-b border-[#F0F0F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <span className="text-[10px] uppercase tracking-wider font-semibold text-[#1677FF] block">
+                              Detail Sales Order{soCatLabel ? ` · ${soCatLabel}` : ''}
+                            </span>
+                            <h3 className="text-base sm:text-lg font-bold text-[#262626] font-mono mt-0.5">
+                              {so.soCode || so.bookingCode}
+                            </h3>
+                          </div>
+                          <span className="text-[11px] text-[#8C8C8C]">
+                            Dibuat: <strong className="text-[#262626]">{formatIndonesianDate(so.createdAt)}</strong>
+                          </span>
+                        </div>
+
+                        <div className="p-4 sm:p-5 space-y-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-4 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1]">
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Kode Client</span>
+                              <span className="font-mono font-semibold text-[#262626]">{so.clientCode || '-'}</span>
+                            </div>
+                            {soCatLabel && (
+                              <div>
+                                <span className="text-[10px] text-[#8C8C8C] uppercase block">Kategori</span>
+                                <span className="font-semibold text-[#262626]">{soCatLabel}</span>
+                              </div>
+                            )}
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Nama Client</span>
+                              <span className="font-semibold text-[#262626]">{so.clientName}</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Nama Pasangan</span>
+                              <span className="text-slate-800">{so.partnerName || '-'}</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Orang Tua / Wali</span>
+                              <span className="text-slate-800">{so.parentsName || '-'}</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">WhatsApp &amp; Sosmed</span>
+                              <span className="text-slate-800 block">+{so.clientPhone}</span>
+                              {so.socialMediaHandle && (
+                                <span className="text-[11px] text-[#8C8C8C]">{so.socialMediaHandle}</span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="p-4 bg-white rounded-xl border border-[#E6EBF1] space-y-2.5">
+                            <div className="flex justify-between gap-2">
+                              <span className="text-[#8C8C8C]">Paket Layanan</span>
+                              <span className="font-semibold text-[#262626] text-right">{so.serviceName}</span>
+                            </div>
+                            {so.decorEventType && (
+                              <div className="flex justify-between gap-2">
+                                <span className="text-[#8C8C8C]">Jenis Acara Dekorasi</span>
+                                <span className="font-medium text-[#262626]">{so.decorEventType}</span>
+                              </div>
+                            )}
+                            {so.decorWidthMeters && (
+                              <div className="flex justify-between gap-2">
+                                <span className="text-[#8C8C8C]">Lebar Area Dekorasi</span>
+                                <span className="font-medium text-[#262626]">{so.decorWidthMeters} meter</span>
+                              </div>
+                            )}
+                            <div className="flex justify-between gap-2">
+                              <span className="text-[#8C8C8C]">Tanggal Acara</span>
+                              <span className="text-slate-800 font-medium">{formatIndonesianDate(so.eventDate)}</span>
+                            </div>
+                            <div className="flex justify-between gap-2">
+                              <span className="text-[#8C8C8C]">Waktu Akad &amp; Kedatangan</span>
+                              <span className="text-slate-800 text-right">
+                                Akad {so.akadTime || '-'} WIB · Tim {so.eventTime} WIB
+                              </span>
+                            </div>
+                            <div className="flex justify-between gap-2">
+                              <span className="text-[#8C8C8C]">Layanan Tambahan</span>
+                              <span className="text-slate-800">{soBreak.extraMakeupCount} orang</span>
+                            </div>
+                            {(so.estimatedGuests || 0) > 0 && (
+                              <div className="flex justify-between gap-2">
+                                <span className="text-[#8C8C8C]">Estimasi Tamu</span>
+                                <span className="text-slate-800 tabular-nums">
+                                  {(so.estimatedGuests || 0).toLocaleString('id-ID')} orang
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex justify-between gap-2">
+                              <span className="text-[#8C8C8C]">Lokasi Acara</span>
+                              <span className="text-slate-800 text-right max-w-sm">{so.eventLocation}</span>
+                            </div>
+                            {so.estimatedDistanceKm !== undefined && (
+                              <div className="flex justify-between gap-2">
+                                <span className="text-[#8C8C8C]">Estimasi Jarak</span>
+                                <span className="text-[#0958D9] font-semibold tabular-nums">
+                                  ± {formatDistanceKm(so.estimatedDistanceKm)}{profile.city ? ` (${profile.city})` : ''}
+                                </span>
+                              </div>
+                            )}
+                            {soCatLabel && soCat === 'both' && soBreak.decorAmount > 0 && soBreak.makeupAmount > 0 && (
+                              <div className="flex justify-between gap-2 text-[11px] text-slate-600">
+                                <span>Rincian Kategori</span>
+                                <span className="tabular-nums">
+                                  Decor {formatRupiah(soBreak.decorAmount)} · Makeup {formatRupiah(soBreak.makeupAmount)}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex justify-between pt-2 border-t border-[#F0F0F0] font-bold text-sm text-[#262626]">
+                              <span>Total Nilai Penjualan</span>
+                              <span className="tabular-nums">{formatRupiah(so.totalPrice)}</span>
+                            </div>
+                          </div>
+
+                          {so.blCode ? (
+                            <div className="p-3.5 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 text-[#389E0D]">
+                                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                <span>
+                                  Sudah terkonfirmasi ke Booking List:{' '}
+                                  <strong className="font-mono">{so.blCode}</strong>
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedSalesOrderDetail(null);
+                                  setOpenMenuGroup('sales');
+                                  setActiveTab('bookings');
+                                }}
+                                className="text-[#237804] font-semibold hover:underline"
+                              >
+                                Buka BL &rarr;
+                              </button>
+                            </div>
+                          ) : so.status !== 'cancelled' ? (
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmSOToBookingList(so)}
+                              className="w-full py-2.5 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>Konfirmasi ke Booking List (Buat Kode BL)</span>
+                            </button>
+                          ) : null}
+                        </div>
+
+                        <div className="px-5 py-3.5 bg-[#FAFAFA] border-t border-[#F0F0F0] flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReminderModalBooking(so);
+                              setSelectedReminderType(so.blCode ? 'order_confirmed' : 'order_created');
+                              setReminderDispatchStatus('');
+                            }}
+                            className="px-3.5 py-2 bg-[#F6FFED] hover:bg-[#D9F7BE] text-[#389E0D] border border-[#B7EB8F] rounded-lg font-medium inline-flex items-center gap-1.5"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Kirim Pesan WA</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSalesOrderDetail(null)}
+                            className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium"
+                          >
+                            Kembali
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
                 return (
                   <div className="space-y-4">
                     <AdminFilterToolbar
                       showDateRange
-                      dateLabel="Rentang Tgl Acara"
+                      dateLabel="Rentang Tgl SO"
                       dateFrom={tableDateFrom}
                       dateTo={tableDateTo}
                       onDateFromChange={(v) => {
@@ -3298,64 +3884,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <th className="p-3.5 w-12">No</th>
                               <th className="p-3.5">Kode Client</th>
                               <th className="p-3.5">Kode SO</th>
-                              {hasActiveSOCategories && <th className="p-3.5">Kategori</th>}
-                              <th className="p-3.5">Tanggal Acara</th>
-                              <th className="p-3.5">Nama &amp; Detail</th>
-                              <th className="p-3.5 text-right">Nilai</th>
+                              <th className="p-3.5">Tanggal</th>
+                              <th className="p-3.5">Nama Client</th>
                               <th className="p-3.5">Status</th>
                               <th className="p-3.5 text-right">Aksi</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#F0F0F0]">
                             {pagedSo.pagedItems.map((b, idx) => {
-                              const extraMakeup = b.additionalMakeupCount ?? 0;
+                              const canDeleteSo =
+                                !b.blCode &&
+                                (b.dpPaid || 0) <= 0 &&
+                                !paymentTransactions.some((t) => t.bookingId === b.id);
                               return (
                                 <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
                                   <td className="p-3.5 tabular-nums text-[#8C8C8C]">{(pagedSo.startIdx || 1) + idx}</td>
-                                  <td className="p-3.5 font-mono font-medium text-slate-800 tabular-nums">
+                                  <td className="p-3.5 font-mono font-medium text-slate-800 tabular-nums whitespace-nowrap">
                                     {b.clientCode || '-'}
                                   </td>
-                                  <td className="p-3.5 font-mono font-semibold text-[#262626] tabular-nums">
+                                  <td className="p-3.5 font-mono font-semibold text-[#262626] tabular-nums whitespace-nowrap">
                                     {b.soCode || b.bookingCode}
                                   </td>
-                                  {hasActiveSOCategories && (
-                                    <td className="p-3.5 font-medium text-slate-800 whitespace-nowrap">
-                                      {resolveDynamicBookingCategoryLabel(b, serviceCategories)}
-                                    </td>
-                                  )}
-                                  <td className="p-3.5 tabular-nums">
-                                    <span className="font-medium text-slate-800 block">
-                                      {formatIndonesianDate(b.eventDate)}
-                                    </span>
-                                    <span className="text-[11px] text-[#8C8C8C]">
-                                      {b.akadTime ? `Akad ${b.akadTime} WIB` : `Mulai ${b.eventTime} WIB`}
-                                    </span>
+                                  <td className="p-3.5 tabular-nums whitespace-nowrap">
+                                    {formatIndonesianDate(b.createdAt)}
                                   </td>
-                                  <td className="p-3.5">
-                                    <span className="font-semibold text-[#262626] block">
-                                      {b.clientName}
-                                      {b.partnerName ? ` & ${b.partnerName}` : ''}
-                                    </span>
-                                    <span className="text-[11px] text-[#8C8C8C] block">
-                                      {b.serviceName}
-                                      {b.decorEventType
-                                        ? ` · ${b.decorEventType}${b.decorWidthMeters ? ` ${b.decorWidthMeters}m` : ''}`
-                                        : ''}
-                                      {extraMakeup > 0 ? ` · +${extraMakeup} tambahan` : ''}
+                                  <td className="p-3.5 font-semibold text-[#262626]">
+                                    {b.clientName}
+                                  </td>
+                                  <td className="p-3.5 whitespace-nowrap">
+                                    {b.status === 'cancelled' ? (
+                                      <span className="text-xs font-medium text-[#CF1322]">
+                                        Dibatalkan
                                       </span>
-                                      {b.estimatedDistanceKm !== undefined && (
-                                        <span className="text-[11px] text-[#0958D9] font-medium tabular-nums block mt-0.5">
-                                          Jarak ± {formatDistanceKm(b.estimatedDistanceKm)}
-                                        </span>
-                                      )}
-                                  </td>
-                                  <td className="p-3.5 text-right font-semibold text-[#262626] tabular-nums whitespace-nowrap">
-                                    {formatRupiah(b.totalPrice)}
-                                  </td>
-                                  <td className="p-3.5">
-                                    {b.blCode ? (
+                                    ) : b.blCode ? (
                                       <span className="text-xs font-medium text-[#389E0D]">
-                                        Terkonfirmasi ({b.blCode})
+                                        Terkonfirmasi
                                       </span>
                                     ) : (
                                       <span className="text-xs font-medium text-[#D48806]">
@@ -3363,23 +3926,55 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       </span>
                                     )}
                                   </td>
-                                  <td className="p-3.5 text-right">
-                                    <button
-                                      type="button"
-                                      onClick={() => setSelectedSalesOrderDetail(b)}
-                                      className="p-2 text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] border border-[#E6EBF1] rounded-lg transition-colors inline-flex items-center gap-1.5"
-                                      title="Lihat Detail Sales Order"
-                                    >
-                                      <Eye className="w-3.5 h-3.5" />
-                                      <span>Detail</span>
-                                    </button>
+                                  <td className="p-3.5 text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedSalesOrderDetail(b)}
+                                        className="p-1.5 text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] border border-[#E6EBF1] rounded-lg transition-colors"
+                                        title="Detail Sales Order"
+                                        aria-label={`Detail ${b.soCode || b.bookingCode}`}
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingBookingData({ ...b })}
+                                        className="p-1.5 text-[#1677FF] bg-[#E6F4FF] hover:bg-[#BAE0FF] border border-[#91CAFF] rounded-lg transition-colors"
+                                        title="Edit Sales Order"
+                                        aria-label={`Edit ${b.soCode || b.bookingCode}`}
+                                      >
+                                        <Edit className="w-3.5 h-3.5" />
+                                      </button>
+                                      {canDeleteSo && (
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            const ok = await confirm({
+                                              title: 'Hapus Sales Order?',
+                                              description: `SO ${b.soCode || b.bookingCode} (${b.clientName}) belum mempunyai Booking List (BL) dan pembayaran. Yakin ingin menghapus?`,
+                                              variant: 'danger',
+                                              confirmLabel: 'Ya, Hapus',
+                                              cancelLabel: 'Tidak',
+                                            });
+                                            if (!ok) return;
+                                            store.deleteBooking(b.id);
+                                          }}
+                                          className="p-1.5 text-[#CF1322] bg-[#FFF1F0] hover:bg-[#FFCCC7] border border-[#FFA39E] rounded-lg transition-colors"
+                                          title="Hapus Sales Order"
+                                          aria-label={`Hapus ${b.soCode || b.bookingCode}`}
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
                                   </td>
                                 </tr>
                               );
                             })}
                             {soList.length === 0 && (
                               <tr>
-                                <td colSpan={hasActiveSOCategories ? 9 : 8} className="p-8 text-center text-[#8C8C8C]">
+                                <td colSpan={7} className="p-8 text-center text-[#8C8C8C]">
                                   {hasActiveSOCategories
                                     ? 'Tidak ada data Sales Order untuk filter kategori/pencarian ini.'
                                     : soSearch.trim()
@@ -3418,24 +4013,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ? invoiceCategoryFilter
                     : 'all';
 
-                const invoiceList = bookings.filter((b) => {
-                  if (!b.inCode) return false;
-                  if (!matchesDynamicCategoryFilter(b, activeInvoiceFilter, serviceCategories)) {
-                    return false;
-                  }
-                  if (!matchesDateRange(b.inCreatedAt || b.createdAt, tableDateFrom, tableDateTo)) {
-                    return false;
-                  }
-                  const q = invoiceSearch.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    b.inCode.toLowerCase().includes(q) ||
-                    (b.clientCode || '').toLowerCase().includes(q) ||
-                    b.clientName.toLowerCase().includes(q) ||
-                    (b.partnerName || '').toLowerCase().includes(q) ||
-                    (b.blCode || '').toLowerCase().includes(q)
-                  );
-                });
+                const invoiceList = sortBookingsNewestFirst(
+                  bookings.filter((b) => {
+                    if (!b.inCode) return false;
+                    if (!matchesDynamicCategoryFilter(b, activeInvoiceFilter, serviceCategories)) {
+                      return false;
+                    }
+                    if (!matchesDateRange(b.inCreatedAt || b.createdAt, tableDateFrom, tableDateTo)) {
+                      return false;
+                    }
+                    const q = invoiceSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      b.inCode.toLowerCase().includes(q) ||
+                      (b.clientCode || '').toLowerCase().includes(q) ||
+                      b.clientName.toLowerCase().includes(q) ||
+                      (b.partnerName || '').toLowerCase().includes(q) ||
+                      (b.blCode || '').toLowerCase().includes(q)
+                    );
+                  }),
+                  'in'
+                );
                 const pagedInvoices = paginateList(invoiceList, tablePageSize, tablePage);
                 const hasInvoiceFilters = Boolean(
                   tableDateFrom || tableDateTo || invoiceSearch.trim() || activeInvoiceFilter !== 'all'
@@ -3443,6 +4041,156 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 const uninvoicedConfirmedBookings = bookings.filter(
                   (b) => Boolean(b.blCode) && !b.inCode && b.status !== 'cancelled'
                 );
+
+                if (selectedInvoiceDetail) {
+                  const inv = selectedInvoiceDetail;
+                  const invCatLabel = resolveInvoiceCategoryLabel(inv);
+                  const invRemaining = Math.max(0, inv.totalPrice - (inv.dpPaid || 0));
+                  const invTxs = paymentTransactions.filter((t) => t.bookingId === inv.id && t.direction === 'in');
+                  return (
+                    <div className="space-y-4 max-w-4xl">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedInvoiceDetail(null)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E6EBF1] hover:border-[#1677FF] text-xs font-medium text-[#595959] hover:text-[#1677FF] transition-colors"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>Kembali ke Daftar Invoice</span>
+                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const overdue = computeBookingOverdueDays(inv);
+                              const defaultKey: MessageTemplateKey =
+                                overdue >= 30
+                                  ? 'overdue_30'
+                                  : overdue >= 14
+                                  ? 'overdue_14'
+                                  : overdue >= 7
+                                  ? 'overdue_7'
+                                  : overdue >= 3
+                                  ? 'overdue_3'
+                                  : 'payment_received';
+                              setReminderModalBooking(inv);
+                              setSelectedReminderType(defaultKey);
+                              setReminderDispatchStatus('');
+                            }}
+                            className="px-3 py-1.5 bg-[#F6FFED] hover:bg-[#D9F7BE] text-[#389E0D] border border-[#B7EB8F] rounded-lg text-xs font-medium inline-flex items-center gap-1.5"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Kirim WA</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedInvoiceBooking(inv)}
+                            className="px-3.5 py-1.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Print Faktur PDF</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_2px_8px_rgba(0,0,0,0.04)] overflow-hidden text-xs">
+                        <div className="px-5 py-4 border-b border-[#F0F0F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <span className="text-[10px] uppercase tracking-wider font-semibold text-[#1677FF] block">
+                              Detail Invoice{invCatLabel ? ` · ${invCatLabel}` : ''}
+                            </span>
+                            <h3 className="text-base sm:text-lg font-bold text-[#262626] font-mono mt-0.5">
+                              {inv.inCode}
+                            </h3>
+                          </div>
+                          <span className="text-[11px] text-[#8C8C8C]">
+                            Tanggal Terbit:{' '}
+                            <strong className="text-[#262626]">
+                              {formatIndonesianDate(inv.inCreatedAt || inv.createdAt)}
+                            </strong>
+                          </span>
+                        </div>
+
+                        <div className="p-4 sm:p-5 space-y-4">
+                          {inv.status === 'cancelled' && (
+                            <div className="p-3.5 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-[#A8071A] space-y-1">
+                              <strong className="block">Acara / Invoice Dibatalkan</strong>
+                              {inv.cancellationReason && <p>Alasan: {inv.cancellationReason}</p>}
+                              <p className="text-[11px]">
+                                Kebijakan: {getRefundPolicyLabel(inv.refundPolicy, inv.refundPercent)} · Refund:{' '}
+                                <strong>{formatRupiah(inv.refundAmount || 0)}</strong>
+                                {inv.refundReceiptCode ? ` (Ref: ${inv.refundReceiptCode})` : ''}
+                              </p>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1]">
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Kode Client</span>
+                              <span className="font-mono font-semibold text-[#262626]">{inv.clientCode || '-'}</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Kode SO / BL</span>
+                              <span className="font-mono text-[#262626]">{inv.soCode || '-'} · {inv.blCode || '-'}</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Nama Client</span>
+                              <span className="font-semibold text-[#262626]">{inv.clientName}</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Paket Layanan</span>
+                              <span className="font-medium text-[#262626]">{inv.serviceName}</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Tanggal Acara</span>
+                              <span className="text-[#262626]">{formatIndonesianDate(inv.eventDate)}</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Status</span>
+                              <span className={`font-semibold ${inv.status === 'cancelled' ? 'text-[#CF1322]' : 'text-[#389E0D]'}`}>
+                                {inv.status === 'cancelled' ? 'Dibatalkan' : invRemaining === 0 ? 'Lunas' : 'Invoice Terbit'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div className="p-3.5 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
+                              <span className="text-[10px] text-[#8C8C8C] block">Total Tagihan</span>
+                              <strong className="text-base text-[#262626] tabular-nums">{formatRupiah(inv.totalPrice)}</strong>
+                            </div>
+                            <div className="p-3.5 rounded-xl bg-[#F6FFED] border border-[#B7EB8F]">
+                              <span className="text-[10px] text-[#389E0D] block">Sudah Dibayar</span>
+                              <strong className="text-base text-[#237804] tabular-nums">{formatRupiah(inv.dpPaid || 0)}</strong>
+                            </div>
+                            <div className="p-3.5 rounded-xl bg-[#FFFBE6] border border-[#FFE58F]">
+                              <span className="text-[10px] text-[#AD6800] block">Sisa Tagihan</span>
+                              <strong className="text-base text-[#D48806] tabular-nums">{formatRupiah(invRemaining)}</strong>
+                            </div>
+                          </div>
+
+                          {invTxs.length > 0 && (
+                            <div className="space-y-2 pt-2 border-t border-[#F0F0F0]">
+                              <h4 className="font-semibold text-[#262626]">Riwayat Pembayaran Masuk ({invTxs.length})</h4>
+                              <div className="divide-y divide-[#F0F0F0] border border-[#E6EBF1] rounded-xl overflow-hidden">
+                                {invTxs.map((tx) => (
+                                  <div key={tx.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-white">
+                                    <div>
+                                      <span className="font-mono font-semibold text-[#262626]">{tx.receiptCode}</span>
+                                      <span className="text-[11px] text-[#8C8C8C] block">
+                                        {formatIndonesianDate(tx.date)} · {tx.method} · {tx.verificationStatus || 'verified'}
+                                      </span>
+                                    </div>
+                                    <strong className="tabular-nums text-[#262626]">{formatRupiah(tx.amount)}</strong>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
 
                 return (
                   <div className="space-y-4">
@@ -3520,7 +4268,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <th className="p-3.5 w-12">No</th>
                               <th className="p-3.5">Kode Client</th>
                               <th className="p-3.5">Kode IN</th>
-                              {hasActiveInvoiceCategories && <th className="p-3.5">Kategori</th>}
                               <th className="p-3.5">Tanggal</th>
                               <th className="p-3.5">Nama Client</th>
                               <th className="p-3.5">Status</th>
@@ -3531,30 +4278,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {pagedInvoices.pagedItems.map((b, idx) => (
                                 <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
                                   <td className="p-3.5 tabular-nums text-[#8C8C8C]">{(pagedInvoices.startIdx || 1) + idx}</td>
-                                  <td className="p-3.5 font-mono font-medium text-slate-800 tabular-nums">
+                                  <td className="p-3.5 font-mono font-medium text-slate-800 tabular-nums whitespace-nowrap">
                                     {b.clientCode || '-'}
                                   </td>
-                                  <td className="p-3.5 font-mono font-semibold text-[#262626] tabular-nums">
+                                  <td className="p-3.5 font-mono font-semibold text-[#262626] tabular-nums whitespace-nowrap">
                                     {b.inCode}
                                   </td>
-                                  {hasActiveInvoiceCategories && (
-                                    <td className="p-3.5 font-medium text-slate-800 whitespace-nowrap">
-                                      {resolveInvoiceCategoryLabel(b)}
-                                    </td>
-                                  )}
-                                  <td className="p-3.5 tabular-nums">
+                                  <td className="p-3.5 tabular-nums whitespace-nowrap">
                                     {formatIndonesianDate(b.inCreatedAt || b.createdAt)}
                                   </td>
-                                  <td className="p-3.5">
-                                    <span className="font-semibold text-[#262626] block">
-                                      {b.clientName}
-                                      {b.partnerName ? ` & ${b.partnerName}` : ''}
-                                    </span>
-                                    <span className="text-[11px] text-[#8C8C8C] tabular-nums">
-                                      {b.serviceName} · {formatRupiah(b.totalPrice)}
-                                    </span>
+                                  <td className="p-3.5 font-semibold text-[#262626]">
+                                    {b.clientName}
                                   </td>
-                                  <td className="p-3.5">
+                                  <td className="p-3.5 whitespace-nowrap">
                                     <span
                                       className={`text-xs font-medium ${
                                         b.status === 'cancelled'
@@ -3569,8 +4305,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         : 'Invoice Terbit'}
                                     </span>
                                   </td>
-                                  <td className="p-3.5 text-right">
+                                  <td className="p-3.5 text-right whitespace-nowrap">
                                     <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedInvoiceDetail(b)}
+                                        className="p-1.5 text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] border border-[#E6EBF1] rounded-lg transition-colors"
+                                        title="Detail Invoice"
+                                        aria-label={`Detail ${b.inCode}`}
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -3589,20 +4334,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           setSelectedReminderType(defaultKey);
                                           setReminderDispatchStatus('');
                                         }}
-                                        className="p-2 bg-[#F6FFED] hover:bg-[#D9F7BE] text-[#389E0D] border border-[#B7EB8F] rounded-lg font-medium transition-colors inline-flex items-center gap-1"
-                                        title="Kirim pesan tagihan / pembayaran 1-klik"
+                                        className="p-1.5 bg-[#F6FFED] hover:bg-[#D9F7BE] text-[#389E0D] border border-[#B7EB8F] rounded-lg transition-colors"
+                                        title="Kirim Invoice via WhatsApp"
+                                        aria-label={`Kirim WA ${b.inCode}`}
                                       >
                                         <Send className="w-3.5 h-3.5" />
-                                        <span>Kirim</span>
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setSelectedInvoiceBooking(b)}
-                                        className="p-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors inline-flex items-center gap-1.5"
+                                        className="p-1.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg transition-colors"
                                         title="Print Faktur Invoice"
+                                        aria-label={`Print ${b.inCode}`}
                                       >
                                         <Printer className="w-3.5 h-3.5" />
-                                        <span>Print</span>
                                       </button>
                                     </div>
                                   </td>
@@ -3610,7 +4355,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             ))}
                             {invoiceList.length === 0 && (
                               <tr>
-                                <td colSpan={hasActiveInvoiceCategories ? 8 : 7} className="p-8 text-center text-[#8C8C8C]">
+                                <td colSpan={7} className="p-8 text-center text-[#8C8C8C]">
                                   {hasActiveInvoiceCategories
                                     ? 'Belum ada Invoice yang diterbitkan untuk filter kategori/pencarian ini.'
                                     : invoiceSearch.trim()
@@ -3681,6 +4426,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   serviceCategories={serviceCategories}
                   authToken={authToken}
                   onSwitchToBills={() => setActiveTab('payment-bills')}
+                  onSwitchToReceive={() => setActiveTab('payment-receive')}
                   onUpdateBooking={(updated) => {
                     if (onUpdateBooking) {
                       onUpdateBooking(updated);
@@ -3689,6 +4435,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     }
                   }}
                   onAddCashAccount={(acc) => onAddCashAccount && onAddCashAccount(acc)}
+                  onUpdateCashAccount={(acc) => onUpdateCashAccount && onUpdateCashAccount(acc)}
                   onDeleteCashAccount={(id) => onDeleteCashAccount && onDeleteCashAccount(id)}
                   onAddPaymentTransaction={(tx) => {
                     onAddPaymentTransaction && onAddPaymentTransaction(tx);
@@ -4171,8 +4918,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   hasActiveBLCategories && blCategoryOptions.some((o) => o.id === salesCategoryFilter)
                     ? salesCategoryFilter
                     : 'all';
-                const bookingListRows = filteredBookings.filter(
-                  (b) => Boolean(b.blCode) && matchesDateRange(b.eventDate, tableDateFrom, tableDateTo)
+                const bookingListRows = sortBookingsNewestFirst(
+                  filteredBookings.filter(
+                    (b) => Boolean(b.blCode) && matchesDateRange(b.soConfirmedAt || b.createdAt, tableDateFrom, tableDateTo)
+                  ),
+                  'bl'
                 );
                 const pagedBl = paginateList(bookingListRows, tablePageSize, tablePage);
                 const hasBlFilters = Boolean(
@@ -4182,11 +4932,282 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     activeBLFilter !== 'all' ||
                     bookingFilterStatus !== 'all'
                 );
+
+                if (cancellingBooking && currentUser) {
+                  return (
+                    <BookingCancelPage
+                      booking={cancellingBooking}
+                      paymentTransactions={paymentTransactions}
+                      cashAccounts={cashAccounts}
+                      currentUser={currentUser}
+                      authToken={authToken}
+                      onBack={() => setCancellingBooking(null)}
+                      onGoToApprovals={() => {
+                        setCancellingBooking(null);
+                        setActiveTab('approvals');
+                      }}
+                      onDone={(updated, pendingApproval) => {
+                        onUpdateBooking?.(updated);
+                        if (selectedBookingListDetail?.id === updated.id) {
+                          setSelectedBookingListDetail(updated);
+                        }
+                        setCancellingBooking(null);
+                        if (pendingApproval) {
+                          setActiveTab('approvals');
+                        }
+                      }}
+                    />
+                  );
+                }
+
+                if (selectedBookingListDetail) {
+                  const bl = selectedBookingListDetail;
+                  const blCat = resolveBookingCategory(bl);
+                  const blCatLabel = resolveDynamicBookingCategoryLabel(bl, serviceCategories);
+                  const blBreak = getBookingCategoryBreakdown(bl);
+                  const isPendingCancel = bl.cancellationRequest?.status === 'pending' && bl.status !== 'cancelled';
+                  return (
+                    <div className="space-y-4 max-w-4xl">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBookingListDetail(null)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E6EBF1] hover:border-[#1677FF] text-xs font-medium text-[#595959] hover:text-[#1677FF] transition-colors"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>Kembali ke Booking List</span>
+                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingBookingData({ ...bl })}
+                            className="px-3 py-1.5 text-xs font-medium bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg inline-flex items-center gap-1.5"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                            <span>Edit Form</span>
+                          </button>
+                          {bl.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              onClick={() => setCancellingBooking(bl)}
+                              className="px-3 py-1.5 text-xs font-semibold bg-[#FFF1F0] border border-[#FFA39E] hover:bg-[#FFCCC7] text-[#CF1322] rounded-lg inline-flex items-center gap-1.5"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>{isPendingCancel ? 'Lihat Status Batal' : 'Batalkan Acara'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_2px_8px_rgba(0,0,0,0.04)] overflow-hidden text-xs">
+                        <div className="px-5 py-4 border-b border-[#F0F0F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <span className="text-[10px] uppercase tracking-wider font-semibold text-[#1677FF] block">
+                              Detail Booking List{blCatLabel ? ` · ${blCatLabel}` : ''}
+                            </span>
+                            <h3 className="text-base sm:text-lg font-bold text-[#262626] font-mono mt-0.5">
+                              {bl.blCode}
+                            </h3>
+                            <p className="text-[11px] text-[#8C8C8C] mt-0.5">
+                              Client: <span className="font-mono font-semibold text-[#262626]">{bl.clientCode}</span>
+                              {bl.soCode && (
+                                <>
+                                  <span className="mx-1.5">·</span>
+                                  SO: <span className="font-mono font-semibold text-[#262626]">{bl.soCode}</span>
+                                </>
+                              )}
+                            </p>
+                          </div>
+                          <span className="text-[11px] text-[#8C8C8C]">
+                            Tanggal BL:{' '}
+                            <strong className="text-[#262626]">
+                              {formatIndonesianDate(bl.soConfirmedAt || bl.createdAt)}
+                            </strong>
+                          </span>
+                        </div>
+
+                        <div className="p-4 sm:p-5 space-y-4">
+                          {bl.status === 'cancelled' && (
+                            <div className="p-3.5 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-[#A8071A] space-y-1">
+                              <strong className="block">Acara Telah Dibatalkan</strong>
+                              {bl.cancellationReason && <p>Alasan: {bl.cancellationReason}</p>}
+                              <p className="text-[11px]">
+                                Kebijakan: {getRefundPolicyLabel(bl.refundPolicy, bl.refundPercent)} · Refund:{' '}
+                                <strong>{formatRupiah(bl.refundAmount || 0)}</strong>
+                                {bl.refundReceiptCode ? ` (Ref: ${bl.refundReceiptCode})` : ''}
+                              </p>
+                            </div>
+                          )}
+
+                          {isPendingCancel && (
+                            <div className="p-3.5 rounded-xl bg-[#FFFBE6] border border-[#FFE58F] text-[#AD6800] flex flex-wrap items-center justify-between gap-2">
+                              <span>
+                                Pengajuan pembatalan oleh <strong>{bl.cancellationRequest?.requestedBy}</strong> sedang menunggu approval Owner.
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('approvals')}
+                                className="px-2.5 py-1 rounded bg-[#D48806] text-white font-semibold text-[11px]"
+                              >
+                                Buka Approval
+                              </button>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1]">
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Klien, Pasangan &amp; Ortu</span>
+                              <span className="font-semibold text-[#262626] block">
+                                {bl.clientName}{bl.partnerName ? ` & ${bl.partnerName}` : ''}
+                              </span>
+                              {bl.parentsName && <span className="text-slate-600 block">Ortu: {bl.parentsName}</span>}
+                              <a
+                                href={`https://wa.me/${bl.clientPhone}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[#389E0D] hover:underline block"
+                              >
+                                +{bl.clientPhone}
+                              </a>
+                              {bl.socialMediaHandle && (
+                                <span className="text-[11px] text-[#8C8C8C] block">Media Sosial: {bl.socialMediaHandle}</span>
+                              )}
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-[#8C8C8C] uppercase block">Jadwal &amp; Lokasi Acara</span>
+                              <span className="font-semibold text-[#262626] block">{formatIndonesianDate(bl.eventDate)}</span>
+                              <span className="text-[#595959] block">
+                                {bl.akadTime ? `Akad Nikah: ${bl.akadTime} WIB · ` : ''}Tim: {bl.eventTime} WIB
+                              </span>
+                              <span className="text-slate-600 block">{bl.eventLocation}</span>
+                              {bl.estimatedDistanceKm !== undefined && (
+                                <span className="text-[11px] text-[#0958D9] font-semibold tabular-nums block mt-0.5">
+                                  Estimasi jarak ± {formatDistanceKm(bl.estimatedDistanceKm)}{profile.city ? ` dari ${profile.city}` : ''}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="p-4 bg-white rounded-xl border border-[#E6EBF1] space-y-2.5">
+                            <div className="flex justify-between gap-2">
+                              <span className="text-[#8C8C8C]">{blCatLabel ? 'Kategori & Paket' : 'Paket Layanan'}</span>
+                              <span className="font-semibold text-[#262626] text-right">
+                                {blCatLabel ? `${blCatLabel} · ` : ''}{bl.serviceName}
+                              </span>
+                            </div>
+                            {(bl.decorEventType || bl.decorWidthMeters) && (
+                              <div className="flex justify-between gap-2">
+                                <span className="text-[#8C8C8C]">Dekorasi &amp; Lebar</span>
+                                <span className="font-medium text-[#262626]">
+                                  {bl.decorEventType || '-'}{bl.decorWidthMeters ? ` · ${bl.decorWidthMeters} meter` : ''}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex justify-between gap-2">
+                              <span className="text-[#8C8C8C]">Layanan Tambahan</span>
+                              <span className="text-[#262626]">{blBreak.extraMakeupCount} orang</span>
+                            </div>
+                            {(bl.estimatedGuests || 0) > 0 && (
+                              <div className="flex justify-between gap-2">
+                                <span className="text-[#8C8C8C]">Estimasi Tamu</span>
+                                <span className="text-[#262626] tabular-nums">
+                                  {(bl.estimatedGuests || 0).toLocaleString('id-ID')} orang
+                                </span>
+                              </div>
+                            )}
+                            {blCatLabel && blCat === 'both' && blBreak.decorAmount > 0 && blBreak.makeupAmount > 0 && (
+                              <div className="flex justify-between gap-2 text-[11px] text-slate-600">
+                                <span>Rincian Kategori</span>
+                                <span className="tabular-nums">
+                                  Decor {formatRupiah(blBreak.decorAmount)} · Makeup {formatRupiah(blBreak.makeupAmount)}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex justify-between font-bold text-sm text-[#262626]">
+                              <span>Total Nilai Penjualan (Netto)</span>
+                              <span className="tabular-nums">{formatRupiah(bl.totalPrice)}</span>
+                            </div>
+                            {bl.status !== 'cancelled' && (
+                              <div className="pt-2 border-t border-[#F0F0F0] flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] text-[#8C8C8C]">Status Jadwal Booking List</span>
+                                <select
+                                  value={bl.status}
+                                  onChange={(e) => {
+                                    const nextStatus = e.target.value as Booking['status'];
+                                    onUpdateBookingStatus(bl.id, nextStatus);
+                                    setSelectedBookingListDetail({ ...bl, status: nextStatus });
+                                  }}
+                                  className="px-2 py-1 text-xs border border-[#E6EBF1] rounded-md bg-[#FAFAFA] text-slate-800"
+                                >
+                                  <option value="confirmed">Terkonfirmasi</option>
+                                  <option value="reminder_sent">Reminder Terkirim</option>
+                                  <option value="completed">Acara Selesai</option>
+                                </select>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedRundownBooking(bl)}
+                              className="px-3 py-2 text-xs font-medium text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] rounded-lg inline-flex items-center gap-1.5"
+                            >
+                              <Clock className="w-3.5 h-3.5" />
+                              <span>Atur Rundown Hari-H</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReminderModalBooking(bl);
+                                setSelectedReminderType('reminder_h3');
+                                setReminderDispatchStatus('');
+                              }}
+                              className="px-3 py-2 text-xs font-medium text-[#389E0D] bg-[#F6FFED] hover:bg-[#D9F7BE] border border-[#B7EB8F] rounded-lg inline-flex items-center gap-1.5"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>Kirim Pengingat WA</span>
+                            </button>
+                          </div>
+
+                          {bl.inCode ? (
+                            <div className="p-3.5 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 text-[#389E0D]">
+                                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                <span>
+                                  Invoice telah terbit: <strong className="font-mono">{bl.inCode}</strong>
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedInvoiceBooking(bl)}
+                                className="px-3 py-1.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium inline-flex items-center gap-1"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                <span>Print Faktur</span>
+                              </button>
+                            </div>
+                          ) : bl.status !== 'cancelled' ? (
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmBookingToInvoice(bl)}
+                              className="w-full py-2.5 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
+                            >
+                              <FileText className="w-4 h-4" />
+                              <span>Konfirmasi &amp; Buat Invoice (Terbitkan Kode IN)</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
                 return (
                   <div className="space-y-4">
                     <AdminFilterToolbar
                       showDateRange
-                      dateLabel="Rentang Tgl Acara"
+                      dateLabel="Rentang Tgl BL"
                       dateFrom={tableDateFrom}
                       dateTo={tableDateTo}
                       onDateFromChange={(v) => {
@@ -4264,7 +5285,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <th className="p-3.5 w-12">No</th>
                               <th className="p-3.5">Kode Client</th>
                               <th className="p-3.5">Kode BL</th>
-                              {hasActiveBLCategories && <th className="p-3.5">Kategori</th>}
                               <th className="p-3.5">Tanggal</th>
                               <th className="p-3.5">Nama Client</th>
                               <th className="p-3.5">Status</th>
@@ -4273,80 +5293,86 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </thead>
                           <tbody className="divide-y divide-[#F0F0F0]">
                             {pagedBl.pagedItems.map((b, idx) => {
-                              const extraMakeup = b.additionalMakeupCount ?? 0;
+                              const isPendingCancel =
+                                b.cancellationRequest?.status === 'pending' &&
+                                b.status !== 'cancelled';
                               return (
                                 <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
                                   <td className="p-3.5 tabular-nums text-[#8C8C8C]">{(pagedBl.startIdx || 1) + idx}</td>
-                                  <td className="p-3.5 font-mono font-medium text-slate-800 tabular-nums">
+                                  <td className="p-3.5 font-mono font-medium text-slate-800 tabular-nums whitespace-nowrap">
                                     {b.clientCode || '-'}
                                   </td>
-                                  <td className="p-3.5 font-mono font-semibold text-[#262626] tabular-nums">
+                                  <td className="p-3.5 font-mono font-semibold text-[#262626] tabular-nums whitespace-nowrap">
                                     {b.blCode}
                                   </td>
-                                  {hasActiveBLCategories && (
-                                    <td className="p-3.5 font-medium text-slate-800 whitespace-nowrap">
-                                      {resolveDynamicBookingCategoryLabel(b, serviceCategories)}
-                                    </td>
-                                  )}
-                                  <td className="p-3.5 tabular-nums">
-                                    <span className="font-medium text-slate-800 block">
-                                      {formatIndonesianDate(b.eventDate)}
-                                    </span>
-                                    <span className="text-[11px] text-[#8C8C8C]">
-                                      {b.akadTime ? `Akad ${b.akadTime} WIB · ` : ''}
-                                      Mulai {b.eventTime} WIB
-                                    </span>
+                                  <td className="p-3.5 tabular-nums whitespace-nowrap">
+                                    {formatIndonesianDate(b.soConfirmedAt || b.createdAt)}
                                   </td>
-                                  <td className="p-3.5">
-                                    <span className="font-semibold text-[#262626] block">
-                                      {b.clientName}
-                                      {b.partnerName ? ` & ${b.partnerName}` : ''}
-                                    </span>
-                                    <span className="text-[11px] text-[#8C8C8C]">
-                                      {b.serviceName}
-                                      {b.decorEventType
-                                        ? ` · ${b.decorEventType}${b.decorWidthMeters ? ` ${b.decorWidthMeters}m` : ''}`
-                                        : ''}
-                                      {extraMakeup > 0 ? ` · +${extraMakeup} tambahan` : ''}
-                                    </span>
-                                    {b.estimatedDistanceKm !== undefined && (
-                                      <span className="text-[11px] text-[#0958D9] font-medium tabular-nums block mt-0.5">
-                                        Jarak ± {formatDistanceKm(b.estimatedDistanceKm)}
+                                  <td className="p-3.5 font-semibold text-[#262626]">
+                                    {b.clientName}
+                                  </td>
+                                  <td className="p-3.5 whitespace-nowrap">
+                                    {b.status === 'cancelled' ? (
+                                      <span className="inline-flex px-2 py-0.5 rounded text-[11px] font-semibold bg-[#FFF1F0] text-[#CF1322] border border-[#FFA39E]">
+                                        Dibatalkan
                                       </span>
-                                    )}
-                                  </td>
-                                  <td className="p-3.5">
-                                    {b.inCode ? (
-                                      <span className="text-xs font-medium text-[#389E0D] block">
-                                        Terkonfirmasi ({b.inCode})
+                                    ) : isPendingCancel ? (
+                                      <span className="inline-flex px-2 py-0.5 rounded text-[11px] font-semibold bg-[#FFFBE6] text-[#AD6800] border border-[#FFE58F]">
+                                        Menunggu Approval
+                                      </span>
+                                    ) : b.inCode ? (
+                                      <span className="text-xs font-medium text-[#389E0D]">
+                                        Invoice Terbit
+                                      </span>
+                                    ) : b.status === 'completed' ? (
+                                      <span className="text-xs font-medium text-[#389E0D]">
+                                        Acara Selesai
                                       </span>
                                     ) : (
-                                      <span className="text-xs font-medium text-[#595959] block">
-                                        {b.status === 'completed'
-                                          ? 'Acara Selesai'
-                                          : b.status === 'cancelled'
-                                          ? 'Dibatalkan'
-                                          : 'Terkonfirmasi (Siap Invoice)'}
+                                      <span className="text-xs font-medium text-[#595959]">
+                                        Terkonfirmasi
                                       </span>
                                     )}
                                   </td>
-                                  <td className="p-3.5 text-right">
-                                    <button
-                                      type="button"
-                                      onClick={() => setSelectedBookingListDetail(b)}
-                                      className="p-2 text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] border border-[#E6EBF1] rounded-lg transition-colors inline-flex items-center gap-1.5"
-                                      title="Lihat Detail Booking List"
-                                    >
-                                      <Eye className="w-3.5 h-3.5" />
-                                      <span>Detail</span>
-                                    </button>
+                                  <td className="p-3.5 text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedBookingListDetail(b)}
+                                        className="p-1.5 text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] border border-[#E6EBF1] rounded-lg transition-colors"
+                                        title="Detail Booking List"
+                                        aria-label={`Detail ${b.blCode}`}
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingBookingData({ ...b })}
+                                        className="p-1.5 text-[#1677FF] bg-[#E6F4FF] hover:bg-[#BAE0FF] border border-[#91CAFF] rounded-lg transition-colors"
+                                        title="Edit Booking List"
+                                        aria-label={`Edit ${b.blCode}`}
+                                      >
+                                        <Edit className="w-3.5 h-3.5" />
+                                      </button>
+                                      {b.status !== 'cancelled' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setCancellingBooking(b)}
+                                          className="p-1.5 text-[#CF1322] bg-[#FFF1F0] hover:bg-[#FFCCC7] border border-[#FFA39E] rounded-lg transition-colors"
+                                          title={isPendingCancel ? 'Lihat Status Pembatalan' : 'Batalkan Acara'}
+                                          aria-label={`Batalkan ${b.blCode}`}
+                                        >
+                                          <Ban className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
                                   </td>
                                 </tr>
                               );
                             })}
                             {bookingListRows.length === 0 && (
                               <tr>
-                                <td colSpan={hasActiveBLCategories ? 8 : 7} className="p-8 text-center text-[#8C8C8C]">
+                                <td colSpan={7} className="p-8 text-center text-[#8C8C8C]">
                                   Belum ada Booking List terkonfirmasi untuk filter ini.
                                 </td>
                               </tr>
@@ -4366,6 +5392,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 );
               })()}
+
+              {/* TAB: APPROVAL PEMBATALAN & REFUND */}
+              {effectiveTab === 'approvals' && currentUser && (
+                <ApprovalsPanel
+                  bookings={bookings}
+                  paymentTransactions={paymentTransactions}
+                  cashAccounts={cashAccounts}
+                  expenses={expenses || []}
+                  currentUser={currentUser}
+                  authToken={authToken}
+                  onBookingUpdated={(updated) => onUpdateBooking?.(updated)}
+                  onNavigateExpenses={() => {
+                    setOpenMenuGroup('payment');
+                    setActiveTab('payment-expenses');
+                  }}
+                  onViewReceipt={(url) => setViewingReceiptUrl(url)}
+                />
+              )}
 
               {/* TAB 3: KALENDER & KETERSEDIAAN */}
               {effectiveTab === 'schedule' && (() => {
@@ -5155,16 +6199,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        if (confirm(`Hapus paket "${pkg.name}"?`)) {
-                                          if (pkg.image) {
-                                            void deleteR2MediaAsset(pkg.image, {
-                                              authToken,
-                                              r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
-                                            });
-                                          }
-                                          onDeletePackage(pkg.id);
+                                      onClick={async () => {
+                                        const ok = await confirm({
+                                          title: `Hapus Paket "${pkg.name}"?`,
+                                          description: 'Paket yang sudah dihapus tidak dapat dikembalikan dan akan hilang dari katalog pelanggan.',
+                                          confirmLabel: 'Ya, Hapus',
+                                          cancelLabel: 'Tidak',
+                                          variant: 'danger',
+                                        });
+                                        if (!ok) return;
+                                        if (pkg.image) {
+                                          void deleteR2MediaAsset(pkg.image, {
+                                            authToken,
+                                            r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
+                                          });
                                         }
+                                        onDeletePackage(pkg.id);
                                       }}
                                       className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0] rounded-md transition-colors"
                                       title="Hapus Paket"
@@ -5357,7 +6407,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <div className="mt-2.5 pt-2 border-t border-[#F0F0F0] flex items-center justify-between">
                             <span className="text-[10px] text-[#8C8C8C]">{item.date}</span>
                             <button
-                              onClick={() => {
+                              onClick={async () => {
+                                const ok = await confirm({
+                                  title: `Hapus Portofolio "${item.title}"?`,
+                                  description: 'Foto dan data portofolio ini akan dihapus permanen dari galeri studio.',
+                                  confirmLabel: 'Ya, Hapus',
+                                  cancelLabel: 'Tidak',
+                                  variant: 'danger',
+                                });
+                                if (!ok) return;
                                 if (item.image) {
                                   void deleteR2MediaAsset(item.image, {
                                     authToken,
@@ -5526,7 +6584,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </button>
 
                           <button
-                            onClick={() => onDeleteReview(rev.id)}
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: `Hapus Ulasan dari "${rev.clientName}"?`,
+                                description: 'Ulasan yang sudah dihapus tidak dapat dikembalikan.',
+                                confirmLabel: 'Ya, Hapus',
+                                cancelLabel: 'Tidak',
+                                variant: 'danger',
+                              });
+                              if (!ok) return;
+                              onDeleteReview(rev.id);
+                            }}
                             className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -5567,6 +6635,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   currentUser={currentUser}
                   showUserDirectory={true}
                   activeTenantId={activeTenantIdState}
+                  tenants={tenantsList}
                   onProfileUpdated={(updated) => setCurrentUser(updated)}
                   onOpenAccountSecurity={() => {
                     setActiveTab('account-security');
@@ -5600,21 +6669,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               )}
 
-              {/* TAB 7C-2: SETTING -> LANGGANAN TENANT (LAYANAN BULANAN & TAHUNAN DARI SUPER ADMIN) */}
-              {effectiveTab === 'settings-subscription' && canManageSettings && (
-                <TenantSubscriptionPanel
-                  authToken={authToken}
-                  currentUser={currentUser}
-                  activeTenantId={activeTenantIdState}
-                  onSubscribed={(updated) => {
-                    setTenantsList((prev) =>
-                      prev.some((t) => t.id === updated.id)
-                        ? prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t))
-                        : [...prev, updated]
-                    );
-                  }}
-                />
-              )}
+              {/* TAB LANGGANAN TENANT: LAYANAN AKTIF / UPGRADE & PAKET / TAGIHAN / RIWAYAT / KONTRAK */}
+              {(effectiveTab === 'settings-subscription' ||
+                effectiveTab === 'subscription-active' ||
+                effectiveTab === 'subscription-packages' ||
+                effectiveTab === 'subscription-bills' ||
+                effectiveTab === 'subscription-history' ||
+                effectiveTab === 'subscription-contract') &&
+                canManageSettings && (
+                  <TenantSubscriptionPanel
+                    authToken={authToken}
+                    currentUser={currentUser}
+                    activeTenantId={activeTenantIdState}
+                    section={
+                      effectiveTab === 'subscription-packages'
+                        ? 'packages'
+                        : effectiveTab === 'subscription-bills'
+                        ? 'bills'
+                        : effectiveTab === 'subscription-history'
+                        ? 'history'
+                        : effectiveTab === 'subscription-contract'
+                        ? 'contract'
+                        : 'active'
+                    }
+                    onNavigateSection={(sec) => {
+                      const nextMap: Record<'active' | 'packages' | 'bills' | 'history' | 'contract', TabType> = {
+                        active: 'subscription-active',
+                        packages: 'subscription-packages',
+                        bills: 'subscription-bills',
+                        history: 'subscription-history',
+                        contract: 'subscription-contract',
+                      };
+                      setActiveTab(nextMap[sec]);
+                    }}
+                    onSubscribed={(updated) => {
+                      setTenantsList((prev) =>
+                        prev.some((t) => t.id === updated.id)
+                          ? prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t))
+                          : [...prev, updated]
+                      );
+                    }}
+                  />
+                )}
 
               {/* TAB 7D: SUPER ADMIN -> DASHBOARD TENANT & MULTI-DOMAIN */}
               {effectiveTab === 'settings-tenants' && currentUser.role === 'Super Admin' && (
@@ -5646,6 +6742,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     );
                   }}
                 />
+              )}
+
+              {/* TAB 7G: SUPER ADMIN -> LIST KONTRAK & VERIFIKASI TANDA TANGAN OWNER */}
+              {effectiveTab === 'super-admin-contracts' && currentUser.role === 'Super Admin' && (
+                <SuperAdminContractsPanel authToken={authToken || ''} />
               )}
 
               {/* TAB: STANDALONE CHANGELOG SISTEM (Read-only for non-Super Admin) */}
@@ -6907,454 +8008,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }}
       />
 
-      {/* DETAIL PENJUALAN BARU (SALES ORDER / SO) MODAL */}
-      {selectedSalesOrderDetail && (() => {
-        const soCat = resolveBookingCategory(selectedSalesOrderDetail);
-        const soCatLabel = resolveDynamicBookingCategoryLabel(
-          selectedSalesOrderDetail,
-          serviceCategories
-        );
-        const soBreak = getBookingCategoryBreakdown(selectedSalesOrderDetail);
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
-            <div className="bg-white rounded-xl max-w-lg w-full border border-[#E6EBF1] shadow-2xl overflow-hidden text-xs my-auto max-h-[90vh] flex flex-col">
-              <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3 shrink-0">
-                <div className="min-w-0">
-                  <span className="text-[10px] uppercase tracking-wider font-semibold text-[#1677FF] block">
-                    Detail Sales Order{soCatLabel ? ` · ${soCatLabel}` : ''}
-                  </span>
-                  <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626] mt-0.5 truncate">
-                    {selectedSalesOrderDetail.soCode || selectedSalesOrderDetail.bookingCode}
-                  </h4>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setEditingBookingData({ ...selectedSalesOrderDetail })}
-                    className="px-2.5 py-1.5 text-[11px] font-medium bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg inline-flex items-center gap-1 transition-colors"
-                  >
-                    <Edit className="w-3.5 h-3.5" />
-                    <span>Edit Form</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSalesOrderDetail(null)}
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
-                    aria-label="Tutup detail Sales Order"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-              <div className="p-6 overflow-y-auto flex-1 space-y-4">
-
-              <div className="grid grid-cols-2 gap-3 p-3.5 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1]">
-                <div>
-                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Kode Client</span>
-                  <span className="font-mono font-semibold text-[#262626]">
-                    {selectedSalesOrderDetail.clientCode || '-'}
-                  </span>
-                </div>
-                {soCatLabel && (
-                  <div>
-                    <span className="text-[10px] text-[#8C8C8C] uppercase block">Kategori</span>
-                    <span className="font-semibold text-[#262626]">{soCatLabel}</span>
-                  </div>
-                )}
-                <div>
-                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Nama</span>
-                  <span className="font-semibold text-[#262626]">
-                    {selectedSalesOrderDetail.clientName}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Nama Pasangan</span>
-                  <span className="text-slate-800">
-                    {selectedSalesOrderDetail.partnerName || '-'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Nama Orang Tua / Wali</span>
-                  <span className="text-slate-800">
-                    {selectedSalesOrderDetail.parentsName || '-'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-[#8C8C8C] uppercase block">No. Telepon &amp; Media Sosial</span>
-                  <span className="text-slate-800 block">+{selectedSalesOrderDetail.clientPhone}</span>
-                  {selectedSalesOrderDetail.socialMediaHandle && (
-                    <span className="text-[11px] text-[#8C8C8C]">{selectedSalesOrderDetail.socialMediaHandle}</span>
-                  )}
-                </div>
-              </div>
-
-              <div className="space-y-2 border-t border-b border-[#F0F0F0] py-3">
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#8C8C8C]">Paket Layanan</span>
-                  <span className="font-semibold text-[#262626] text-right">{selectedSalesOrderDetail.serviceName}</span>
-                </div>
-                {(selectedSalesOrderDetail.decorEventType || selectedSalesOrderDetail.decorWidthMeters) && (
-                  <>
-                    {selectedSalesOrderDetail.decorEventType && (
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#8C8C8C]">Jenis Acara Dekorasi</span>
-                        <span className="font-medium text-[#262626]">
-                          {selectedSalesOrderDetail.decorEventType}
-                        </span>
-                      </div>
-                    )}
-                    {selectedSalesOrderDetail.decorWidthMeters && (
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#8C8C8C]">Lebar Area Dekorasi Pelaminan</span>
-                        <span className="font-medium text-[#262626]">
-                          {selectedSalesOrderDetail.decorWidthMeters} meter
-                        </span>
-                      </div>
-                    )}
-                  </>
-                )}
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#8C8C8C]">Hari dan Tanggal Acara</span>
-                  <span className="text-slate-800">
-                    {formatIndonesianDate(selectedSalesOrderDetail.eventDate)}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#8C8C8C]">Waktu Akad &amp; Kedatangan Tim</span>
-                  <span className="text-slate-800">
-                    Akad {selectedSalesOrderDetail.akadTime || '-'} WIB · Kedatangan Tim {selectedSalesOrderDetail.eventTime} WIB
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#8C8C8C]">Layanan Tambahan</span>
-                  <span className="text-slate-800">{soBreak.extraMakeupCount} orang</span>
-                </div>
-                {(selectedSalesOrderDetail.estimatedGuests || 0) > 0 && (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#8C8C8C]">Estimasi Tamu</span>
-                    <span className="text-slate-800 font-medium tabular-nums">
-                      {(selectedSalesOrderDetail.estimatedGuests || 0).toLocaleString('id-ID')} orang
-                    </span>
-                  </div>
-                )}
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#8C8C8C]">Alamat Lokasi Acara</span>
-                  <span className="text-slate-800 text-right max-w-xs">{selectedSalesOrderDetail.eventLocation}</span>
-                </div>
-                {selectedSalesOrderDetail.estimatedDistanceKm !== undefined && (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#8C8C8C]">Estimasi Jarak dari Studio</span>
-                    <span className="text-[#0958D9] font-semibold tabular-nums">
-                      ± {formatDistanceKm(selectedSalesOrderDetail.estimatedDistanceKm)}
-                      {profile.city ? ` (${profile.city})` : ''}
-                    </span>
-                  </div>
-                )}
-                {soCatLabel && soCat === 'both' && soBreak.decorAmount > 0 && soBreak.makeupAmount > 0 && (
-                  <div className="flex justify-between gap-2 text-[11px] text-slate-600 pt-1">
-                    <span>Rincian Kategori</span>
-                    <span className="tabular-nums">
-                      Decor {formatRupiah(soBreak.decorAmount)} · Makeup {formatRupiah(soBreak.makeupAmount)}
-                    </span>
-                  </div>
-                )}
-                <div className="flex justify-between pt-2 border-t border-[#F0F0F0] font-semibold text-[#262626]">
-                  <span>Total Nilai Penjualan</span>
-                  <span className="tabular-nums">{formatRupiah(selectedSalesOrderDetail.totalPrice)}</span>
-                </div>
-              </div>
-
-              {selectedSalesOrderDetail.blCode ? (
-                <div className="p-3 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-[#389E0D]">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>
-                      Sudah terkonfirmasi ke Booking List:{' '}
-                      <strong className="font-mono">{selectedSalesOrderDetail.blCode}</strong>
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedSalesOrderDetail(null);
-                      setOpenMenuGroup('sales');
-                      setActiveTab('bookings');
-                    }}
-                    className="text-[#237804] font-semibold hover:underline"
-                  >
-                    Buka BL &rarr;
-                  </button>
-                </div>
-              ) : (
-                <div className="pt-1 flex flex-col sm:flex-row gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleConfirmSOToBookingList(selectedSalesOrderDetail)}
-                    className="flex-1 py-2.5 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>Konfirmasi ke Booking List (Buat Kode BL)</span>
-                  </button>
-                </div>
-              )}
-              </div>
-
-              <div className="px-6 py-3.5 bg-[#FAFAFA] border-t border-[#F0F0F0] flex flex-wrap items-center justify-between gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReminderModalBooking(selectedSalesOrderDetail);
-                    setSelectedReminderType(
-                      selectedSalesOrderDetail.blCode ? 'order_confirmed' : 'order_created'
-                    );
-                    setReminderDispatchStatus('');
-                  }}
-                  className="px-3.5 py-2 bg-[#F6FFED] hover:bg-[#D9F7BE] text-[#389E0D] border border-[#B7EB8F] rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Kirim Pesan WA</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedSalesOrderDetail(null)}
-                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
-                >
-                  Tutup
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* DETAIL BOOKING LIST (BL) MODAL */}
-      {selectedBookingListDetail && (() => {
-        const blCat = resolveBookingCategory(selectedBookingListDetail);
-        const blCatLabel = resolveDynamicBookingCategoryLabel(
-          selectedBookingListDetail,
-          serviceCategories
-        );
-        const blBreak = getBookingCategoryBreakdown(selectedBookingListDetail);
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
-            <div className="bg-white rounded-xl max-w-xl w-full border border-[#E6EBF1] shadow-2xl overflow-hidden text-xs my-auto max-h-[90vh] flex flex-col">
-              <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3 shrink-0">
-                <div className="min-w-0">
-                  <span className="text-[10px] uppercase tracking-wider font-semibold text-[#1677FF] block">
-                    Detail Booking List{blCatLabel ? ` · ${blCatLabel}` : ''}
-                  </span>
-                  <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626] mt-0.5 truncate">
-                    {selectedBookingListDetail.blCode}
-                  </h4>
-                  <p className="text-[11px] text-[#8C8C8C] mt-0.5 truncate">
-                    Kode Client: <span className="font-mono font-semibold text-[#262626]">{selectedBookingListDetail.clientCode}</span>
-                    {selectedBookingListDetail.soCode && (
-                      <>
-                        <span className="mx-1.5">·</span>
-                        Kode SO: <span className="font-mono font-semibold text-[#262626]">{selectedBookingListDetail.soCode}</span>
-                      </>
-                    )}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setEditingBookingData({ ...selectedBookingListDetail })}
-                    className="px-2.5 py-1.5 text-[11px] font-medium bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg inline-flex items-center gap-1 transition-colors"
-                  >
-                    <Edit className="w-3.5 h-3.5" />
-                    <span>Edit Form</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedBookingListDetail(null)}
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
-                    aria-label="Tutup detail Booking List"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-              <div className="p-6 overflow-y-auto flex-1 space-y-4">
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-[#FAFAFA] rounded-xl border border-[#E6EBF1]">
-                <div>
-                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Klien, Pasangan &amp; Ortu</span>
-                  <span className="font-semibold text-[#262626] block">
-                    {selectedBookingListDetail.clientName}
-                    {selectedBookingListDetail.partnerName ? ` & ${selectedBookingListDetail.partnerName}` : ''}
-                  </span>
-                  {selectedBookingListDetail.parentsName && (
-                    <span className="text-slate-600 block">Ortu: {selectedBookingListDetail.parentsName}</span>
-                  )}
-                  <a
-                    href={`https://wa.me/${selectedBookingListDetail.clientPhone}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-[#389E0D] hover:underline block"
-                  >
-                    +{selectedBookingListDetail.clientPhone}
-                  </a>
-                  {selectedBookingListDetail.socialMediaHandle && (
-                    <span className="text-[11px] text-[#8C8C8C] block">
-                      Media Sosial: {selectedBookingListDetail.socialMediaHandle}
-                    </span>
-                  )}
-                </div>
-                <div>
-                  <span className="text-[10px] text-[#8C8C8C] uppercase block">Jadwal, Waktu Akad &amp; Lokasi Acara</span>
-                  <span className="font-semibold text-[#262626] block">
-                    {formatIndonesianDate(selectedBookingListDetail.eventDate)}
-                  </span>
-                  <span className="text-[#595959] block">
-                    {selectedBookingListDetail.akadTime ? `Akad Nikah: ${selectedBookingListDetail.akadTime} WIB · ` : ''}
-                    Kedatangan Tim: {selectedBookingListDetail.eventTime} WIB
-                  </span>
-                  <span className="text-slate-600 block">{selectedBookingListDetail.eventLocation}</span>
-                  {selectedBookingListDetail.estimatedDistanceKm !== undefined && (
-                    <span className="text-[11px] text-[#0958D9] font-semibold tabular-nums block mt-0.5">
-                      Estimasi jarak ± {formatDistanceKm(selectedBookingListDetail.estimatedDistanceKm)}
-                      {profile.city ? ` dari ${profile.city}` : ''}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="p-3.5 bg-white rounded-xl border border-[#E6EBF1] space-y-2">
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#8C8C8C]">{blCatLabel ? 'Kategori & Paket' : 'Paket Layanan'}</span>
-                  <span className="font-semibold text-[#262626] text-right">
-                    {blCatLabel ? `${blCatLabel} · ` : ''}{selectedBookingListDetail.serviceName}
-                  </span>
-                </div>
-                {(selectedBookingListDetail.decorEventType || selectedBookingListDetail.decorWidthMeters) && (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#8C8C8C]">Dekorasi &amp; Lebar</span>
-                    <span className="font-medium text-[#262626]">
-                      {selectedBookingListDetail.decorEventType || '-'}
-                      {selectedBookingListDetail.decorWidthMeters ? ` · ${selectedBookingListDetail.decorWidthMeters} meter` : ''}
-                    </span>
-                  </div>
-                )}
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#8C8C8C]">Layanan Tambahan</span>
-                  <span className="text-[#262626]">{blBreak.extraMakeupCount} orang</span>
-                </div>
-                {(selectedBookingListDetail.estimatedGuests || 0) > 0 && (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#8C8C8C]">Estimasi Tamu</span>
-                    <span className="text-[#262626] font-medium tabular-nums">
-                      {(selectedBookingListDetail.estimatedGuests || 0).toLocaleString('id-ID')} orang
-                    </span>
-                  </div>
-                )}
-                {blCatLabel && blCat === 'both' && blBreak.decorAmount > 0 && blBreak.makeupAmount > 0 && (
-                  <div className="flex justify-between gap-2 text-[11px] text-slate-600">
-                    <span>Rincian Kategori</span>
-                    <span className="tabular-nums">
-                      Decor {formatRupiah(blBreak.decorAmount)} · Makeup {formatRupiah(blBreak.makeupAmount)}
-                    </span>
-                  </div>
-                )}
-                <div className="flex justify-between">
-                  <span className="text-[#8C8C8C]">Total Nilai Penjualan (Netto)</span>
-                  <span className="font-semibold text-[#262626] tabular-nums">
-                    {formatRupiah(selectedBookingListDetail.totalPrice)}
-                  </span>
-                </div>
-
-                <div className="pt-2 border-t border-[#F0F0F0] flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] text-[#8C8C8C]">
-                    Status Jadwal Booking List
-                  </span>
-
-                  <select
-                    value={selectedBookingListDetail.status}
-                    onChange={(e) => {
-                      const nextStatus = e.target.value as Booking['status'];
-                      onUpdateBookingStatus(selectedBookingListDetail.id, nextStatus);
-                      setSelectedBookingListDetail({ ...selectedBookingListDetail, status: nextStatus });
-                    }}
-                    className="px-2 py-1 text-xs border border-[#E6EBF1] rounded-md bg-[#FAFAFA] text-slate-800"
-                  >
-                    <option value="confirmed">Terkonfirmasi</option>
-                    <option value="reminder_sent">Reminder Terkirim</option>
-                    <option value="completed">Acara Selesai</option>
-                    <option value="cancelled">Dibatalkan</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Operational Quick Tools */}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedRundownBooking(selectedBookingListDetail)}
-                  className="px-3 py-2 text-xs font-medium text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] rounded-lg inline-flex items-center gap-1.5"
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>Atur Rundown Hari-H</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReminderModalBooking(selectedBookingListDetail);
-                    setSelectedReminderType('reminder_h3');
-                    setReminderDispatchStatus('');
-                  }}
-                  className="px-3 py-2 text-xs font-medium text-[#389E0D] bg-[#F6FFED] hover:bg-[#D9F7BE] border border-[#B7EB8F] rounded-lg inline-flex items-center gap-1.5"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Kirim Pengingat WA</span>
-                </button>
-              </div>
-
-              {/* Invoice Generation / Confirmation Action */}
-              {selectedBookingListDetail.inCode ? (
-                <div className="p-3 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-[#389E0D]">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>
-                      Invoice telah terbit:{' '}
-                      <strong className="font-mono">{selectedBookingListDetail.inCode}</strong>
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedInvoiceBooking(selectedBookingListDetail)}
-                      className="px-3 py-1.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium inline-flex items-center gap-1"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span>Print Faktur</span>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => handleConfirmBookingToInvoice(selectedBookingListDetail)}
-                  className="w-full py-2.5 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
-                >
-                  <FileText className="w-4 h-4" />
-                  <span>Konfirmasi &amp; Buat Invoice (Terbitkan Kode IN)</span>
-                </button>
-              )}
-              </div>
-
-              <div className="px-6 py-3.5 bg-[#FAFAFA] border-t border-[#F0F0F0] flex justify-end shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setSelectedBookingListDetail(null)}
-                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
-                >
-                  Tutup
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {/* SO & BL Detail Views are now rendered full-page inside their respective tabs */}
 
       {/* EDIT BOOKING MODAL */}
       {editingBookingData && (() => {
@@ -7418,6 +8072,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }
                 if (selectedBookingListDetail?.id === finalUpdated.id) {
                   setSelectedBookingListDetail(finalUpdated);
+                }
+                if (selectedInvoiceDetail?.id === finalUpdated.id) {
+                  setSelectedInvoiceDetail(finalUpdated);
                 }
                 setEditingBookingData(null);
               }}
@@ -7734,8 +8391,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* CREATE INVOICE FROM CONFIRMED BOOKING LIST MODAL */}
       {createInvoiceModalOpen && (() => {
-        const eligibleBookings = bookings.filter(
-          (b) => Boolean(b.blCode) && !b.inCode && b.status !== 'cancelled'
+        const eligibleBookings = sortBookingsNewestFirst(
+          bookings.filter((b) => Boolean(b.blCode) && !b.inCode && b.status !== 'cancelled'),
+          'bl'
         );
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">

@@ -55,12 +55,15 @@ export interface TenantServerRecord {
   updatedAt?: string;
 }
 
+export const PRIMARY_PLATFORM_DOMAIN = 'aura.zyvora.my.id';
+
 export const DEFAULT_TENANT_RECORD: TenantServerRecord = {
   id: 'default',
   tenantCode: '01',
   slug: 'default',
   name: 'Aura Atelier Makeup',
-  domains: [],
+  domains: [PRIMARY_PLATFORM_DOMAIN],
+  primaryDomain: PRIMARY_PLATFORM_DOMAIN,
   status: 'active',
   plan: 'enterprise',
   createdAt: new Date(0).toISOString(),
@@ -880,9 +883,18 @@ export async function listTenantsFromDb(): Promise<TenantServerRecord[]> {
       'select=*&order=created_at.asc'
     );
     const rawList = rows.map(mapTenantRowToRecord);
-    const withDefault = rawList.some((t) => t.id === 'default')
-      ? rawList
-      : [DEFAULT_TENANT_RECORD, ...rawList];
+    const withDefault = (
+      rawList.some((t) => t.id === 'default') ? rawList : [DEFAULT_TENANT_RECORD, ...rawList]
+    ).map((t) => {
+      if (t.id !== 'default') return t;
+      const hasPrimary = Boolean(t.primaryDomain);
+      const nextPrimary = hasPrimary ? t.primaryDomain : PRIMARY_PLATFORM_DOMAIN;
+      const nextDomains = Array.isArray(t.domains) ? [...t.domains] : [];
+      if (nextPrimary && !nextDomains.includes(nextPrimary)) {
+        nextDomains.unshift(nextPrimary);
+      }
+      return { ...t, primaryDomain: nextPrimary, domains: nextDomains };
+    });
     return attachDeterministicTenantCodes(withDefault, storedCodes);
   } catch {
     return attachDeterministicTenantCodes([DEFAULT_TENANT_RECORD], storedCodes);
@@ -922,7 +934,7 @@ export async function resolveTenantByRequest(params: {
     const parts = noWww.split('.').filter(Boolean);
     if (parts.length >= 3) {
       const subSlug = sanitizeTenantId(parts[0]);
-      if (subSlug && subSlug !== 'www' && subSlug !== 'app' && subSlug !== 'api') {
+      if (subSlug && subSlug !== 'www' && subSlug !== 'app' && subSlug !== 'api' && subSlug !== 'aura') {
         const bySub = tenants.find((t) => t.slug === subSlug && t.id !== 'default');
         if (bySub) return bySub;
       }
@@ -1362,6 +1374,7 @@ function mapRowToSchedule(row: Record<string, unknown>) {
 }
 
 function mapCashAccountToRow(acc: Record<string, unknown>, tenantId = 'default') {
+  const isCheckoutType = acc.type === 'bank' || acc.type === 'qris';
   return {
     id: acc.id,
     tenant_id: sanitizeTenantId(tenantId),
@@ -1371,10 +1384,16 @@ function mapCashAccountToRow(acc: Record<string, unknown>, tenantId = 'default')
     account_holder: acc.accountHolder || null,
     opening_balance: Number(acc.openingBalance || 0),
     is_active: acc.isActive !== false,
+    show_in_checkout: isCheckoutType ? acc.showInCheckout !== false : false,
+    qris_image_url:
+      acc.type === 'qris' && typeof acc.qrisImageUrl === 'string' && acc.qrisImageUrl.trim()
+        ? acc.qrisImageUrl.trim()
+        : null,
   };
 }
 
 export function mapRowToCashAccount(row: Record<string, unknown>) {
+  const isCheckoutType = row.type === 'bank' || row.type === 'qris';
   return {
     id: row.id,
     name: row.name,
@@ -1383,6 +1402,11 @@ export function mapRowToCashAccount(row: Record<string, unknown>) {
     accountHolder: row.account_holder || undefined,
     openingBalance: Number(row.opening_balance || 0),
     isActive: row.is_active !== false,
+    showInCheckout: isCheckoutType ? row.show_in_checkout !== false : false,
+    qrisImageUrl:
+      typeof row.qris_image_url === 'string' && row.qris_image_url.trim()
+        ? row.qris_image_url.trim()
+        : undefined,
   };
 }
 
@@ -1887,6 +1911,10 @@ export interface PlatformServicePlanRecord {
   division: string;
   billingCycle: 'monthly' | 'yearly';
   defaultPrice: number;
+  minDuration: number;
+  monthlyPrice?: number;
+  yearlyPrice?: number;
+  yearlyMinDuration?: number;
   description: string;
   features: string[];
   isPopular: boolean;
@@ -1899,6 +1927,13 @@ export interface TenantSubscriptionMeta {
   plan: string;
   billingCycle: 'monthly' | 'yearly';
   price: number;
+  durationCount?: number;
+  subscriptionStatus?: 'active' | 'trial' | 'trial_expired';
+  trialEndsAt?: string;
+  paidAmount?: number;
+  remainingAmount?: number;
+  totalAmount?: number;
+  activeOrderId?: string;
   subscribedAt: string;
   expiresAt: string;
 }
@@ -1907,12 +1942,17 @@ export const DEFAULT_PLATFORM_SERVICES: PlatformServicePlanRecord[] = [
   {
     id: 'plan-starter-monthly',
     code: 'starter',
-    name: 'Paket Starter Bulanan',
+    name: 'Paket Starter',
     category: 'subscription',
     division: 'platform',
     billingCycle: 'monthly',
     defaultPrice: 150000,
-    description: 'Paket langganan bulanan untuk studio rias & dekorasi pemula dengan subdomain bawaan.',
+    minDuration: 6,
+    monthlyPrice: 150000,
+    yearlyPrice: 1490000,
+    yearlyMinDuration: 1,
+    description:
+      'Paket untuk studio rias & dekorasi pemula dengan subdomain bawaan. Lebih hemat jika berlangganan tahunan sekaligus.',
     features: [
       'Subdomain studio khusus (studio.domain)',
       'Manajemen Sales Order, Booking & Invoice PDF',
@@ -1925,12 +1965,17 @@ export const DEFAULT_PLATFORM_SERVICES: PlatformServicePlanRecord[] = [
   {
     id: 'plan-pro-monthly',
     code: 'pro',
-    name: 'Paket Pro Bulanan',
+    name: 'Paket Pro',
     category: 'subscription',
     division: 'platform',
     billingCycle: 'monthly',
     defaultPrice: 350000,
-    description: 'Paket bulanan favorit dengan custom domain studio, token WhatsApp Fonnte sendiri, dan storage R2.',
+    minDuration: 6,
+    monthlyPrice: 350000,
+    yearlyPrice: 3500000,
+    yearlyMinDuration: 1,
+    description:
+      'Paket favorit dengan custom domain studio, token WhatsApp Fonnte sendiri, dan storage R2. Hemat 2 bulan dengan paket tahunan.',
     features: [
       'Custom Domain Studio Sendiri (CNAME / Domain Pribadi)',
       'Token WhatsApp Fonnte Studio Sendiri + Fallback Penyedia',
@@ -1942,32 +1987,19 @@ export const DEFAULT_PLATFORM_SERVICES: PlatformServicePlanRecord[] = [
     isActive: true,
   },
   {
-    id: 'plan-pro-yearly',
-    code: 'pro-yearly',
-    name: 'Paket Pro Tahunan (Hemat 2 Bulan)',
-    category: 'subscription',
-    division: 'platform',
-    billingCycle: 'yearly',
-    defaultPrice: 3500000,
-    description: 'Langganan tahunan penuh dengan seluruh fitur Paket Pro lebih hemat 2 bulan biaya bulanan.',
-    features: [
-      'Semua Fitur Lengkap Paket Pro Bulanan',
-      'Bayar 10 Bulan untuk Akses Penuh 12 Bulan',
-      'Custom Domain Studio + Dukungan Setup DNS',
-      'Prioritas Bantuan Teknis & Onboarding Studio',
-    ],
-    isPopular: true,
-    isActive: true,
-  },
-  {
     id: 'plan-enterprise-yearly',
     code: 'enterprise',
-    name: 'Paket Enterprise Tahunan',
+    name: 'Paket Enterprise',
     category: 'subscription',
     division: 'platform',
-    billingCycle: 'yearly',
-    defaultPrice: 7500000,
-    description: 'Solusi lengkap skala enterprise & multi-tim untuk manajemen atelier wedding bervolume tinggi.',
+    billingCycle: 'monthly',
+    defaultPrice: 750000,
+    minDuration: 6,
+    monthlyPrice: 750000,
+    yearlyPrice: 7500000,
+    yearlyMinDuration: 1,
+    description:
+      'Solusi lengkap skala enterprise & multi-tim untuk manajemen atelier wedding bervolume tinggi.',
     features: [
       'Unlimited Sales Order, Katalog Paket & Galeri Portofolio',
       'Kapasitas Penuh Media Cloudflare R2 & Custom Public Domain',
@@ -2007,6 +2039,34 @@ export function sanitizePlatformServicesList(raw: unknown): PlatformServicePlanR
     const features = Array.isArray(obj.features)
       ? obj.features.map((f) => String(f || '').trim()).filter(Boolean).slice(0, 15)
       : [];
+    const rawMin = Number(obj.minDuration);
+    const minDuration =
+      Number.isFinite(rawMin) && rawMin >= 1
+        ? Math.min(60, Math.round(rawMin))
+        : billingCycle === 'monthly'
+        ? 6
+        : 1;
+    const rawMonthly = Number(obj.monthlyPrice);
+    const monthlyPrice =
+      Number.isFinite(rawMonthly) && rawMonthly > 0 ? Math.round(rawMonthly) : undefined;
+    const rawYearly = Number(obj.yearlyPrice);
+    const yearlyPrice =
+      Number.isFinite(rawYearly) && rawYearly > 0 ? Math.round(rawYearly) : undefined;
+    const rawYearlyMin = Number(obj.yearlyMinDuration);
+    const yearlyMinDuration =
+      Number.isFinite(rawYearlyMin) && rawYearlyMin >= 1
+        ? Math.min(60, Math.round(rawYearlyMin))
+        : yearlyPrice
+        ? 1
+        : undefined;
+    const baseDefault = Math.max(0, Math.round(Number(obj.defaultPrice) || 0));
+    const defaultPrice =
+      baseDefault > 0
+        ? baseDefault
+        : billingCycle === 'yearly'
+        ? yearlyPrice || 0
+        : monthlyPrice || 0;
+
     normalized.push({
       id: rawId || `plan-${Date.now()}-${i}`,
       code: rawCode || 'pro',
@@ -2014,7 +2074,11 @@ export function sanitizePlatformServicesList(raw: unknown): PlatformServicePlanR
       category: String(obj.category || 'subscription').trim().slice(0, 40) || 'subscription',
       division: String(obj.division || 'platform').trim().slice(0, 40) || 'platform',
       billingCycle,
-      defaultPrice: Math.max(0, Math.round(Number(obj.defaultPrice) || 0)),
+      defaultPrice,
+      minDuration,
+      ...(monthlyPrice ? { monthlyPrice } : {}),
+      ...(yearlyPrice ? { yearlyPrice } : {}),
+      ...(yearlyMinDuration ? { yearlyMinDuration } : {}),
       description: String(obj.description || '').trim().slice(0, 500),
       features,
       isPopular: Boolean(obj.isPopular),
@@ -2093,12 +2157,32 @@ export async function readAllTenantSubscriptionMeta(): Promise<
     )) {
       if (val && typeof val === 'object') {
         const obj = val as Record<string, unknown>;
+        const trialEndsAt = obj.trialEndsAt ? String(obj.trialEndsAt) : undefined;
+        let subscriptionStatus: TenantSubscriptionMeta['subscriptionStatus'] =
+          obj.subscriptionStatus === 'trial'
+            ? 'trial'
+            : obj.subscriptionStatus === 'trial_expired'
+            ? 'trial_expired'
+            : 'active';
+        if (subscriptionStatus === 'trial' && trialEndsAt) {
+          const tEnd = Date.parse(trialEndsAt);
+          if (Number.isFinite(tEnd) && Date.now() > tEnd) {
+            subscriptionStatus = 'trial_expired';
+          }
+        }
         out[sanitizeTenantId(key)] = {
           serviceId: String(obj.serviceId || ''),
           serviceName: String(obj.serviceName || ''),
           plan: String(obj.plan || 'pro'),
           billingCycle: obj.billingCycle === 'yearly' ? 'yearly' : 'monthly',
           price: Math.max(0, Math.round(Number(obj.price) || 0)),
+          durationCount: Number(obj.durationCount) > 0 ? Math.round(Number(obj.durationCount)) : undefined,
+          subscriptionStatus,
+          trialEndsAt,
+          paidAmount: Number(obj.paidAmount) >= 0 ? Math.round(Number(obj.paidAmount)) : undefined,
+          remainingAmount: Number(obj.remainingAmount) >= 0 ? Math.round(Number(obj.remainingAmount)) : undefined,
+          totalAmount: Number(obj.totalAmount) >= 0 ? Math.round(Number(obj.totalAmount)) : undefined,
+          activeOrderId: obj.activeOrderId ? String(obj.activeOrderId) : undefined,
           subscribedAt: String(obj.subscribedAt || new Date().toISOString()),
           expiresAt: String(obj.expiresAt || '2027-12-31T00:00:00.000Z'),
         };
@@ -2106,14 +2190,33 @@ export async function readAllTenantSubscriptionMeta(): Promise<
     }
   }
   for (const [key, val] of runtimeTenantSubscriptions.entries()) {
-    out[key] = val;
+    const nextVal = { ...val };
+    if (nextVal.subscriptionStatus === 'trial' && nextVal.trialEndsAt) {
+      const tEnd = Date.parse(nextVal.trialEndsAt);
+      if (Number.isFinite(tEnd) && Date.now() > tEnd) {
+        nextVal.subscriptionStatus = 'trial_expired';
+      }
+    }
+    out[key] = nextVal;
   }
   return out;
 }
 
 export async function subscribeTenantToService(
   tenantId: string,
-  serviceId: string
+  serviceId: string,
+  options?: {
+    durationCount?: number;
+    billingCycle?: 'monthly' | 'yearly';
+    unitPrice?: number;
+    serviceName?: string;
+    mode?: 'active' | 'trial';
+    trialDays?: number;
+    paidAmount?: number;
+    remainingAmount?: number;
+    totalAmount?: number;
+    activeOrderId?: string;
+  }
 ): Promise<{
   tenant: TenantServerRecord;
   subscription: TenantSubscriptionMeta;
@@ -2125,20 +2228,75 @@ export async function subscribeTenantToService(
     throw new Error('Layanan langganan tidak ditemukan atau sedang nonaktif.');
   }
 
+  const effectiveCycle: 'monthly' | 'yearly' =
+    options?.billingCycle === 'yearly' &&
+    ((chosen.yearlyPrice && chosen.yearlyPrice > 0) || chosen.billingCycle === 'yearly')
+      ? 'yearly'
+      : options?.billingCycle === 'monthly' &&
+        ((chosen.monthlyPrice && chosen.monthlyPrice > 0) || chosen.billingCycle === 'monthly')
+      ? 'monthly'
+      : chosen.billingCycle;
+
+  const effectiveUnitPrice =
+    typeof options?.unitPrice === 'number' && options.unitPrice >= 0
+      ? Math.round(options.unitPrice)
+      : effectiveCycle === 'yearly' && chosen.yearlyPrice && chosen.yearlyPrice > 0
+      ? chosen.yearlyPrice
+      : effectiveCycle === 'monthly' && chosen.monthlyPrice && chosen.monthlyPrice > 0
+      ? chosen.monthlyPrice
+      : chosen.defaultPrice;
+
+  const defaultMinForCycle =
+    effectiveCycle === 'yearly'
+      ? chosen.yearlyMinDuration || (chosen.billingCycle === 'yearly' ? chosen.minDuration : 1)
+      : chosen.billingCycle === 'monthly'
+      ? chosen.minDuration
+      : 6;
+
   const now = new Date();
   const expires = new Date(now);
-  if (chosen.billingCycle === 'yearly') {
-    expires.setFullYear(expires.getFullYear() + 1);
+  const mode = options?.mode === 'trial' ? 'trial' : 'active';
+  const durationCount = Math.max(
+    1,
+    Math.round(Number(options?.durationCount) || defaultMinForCycle || 1)
+  );
+  if (mode === 'trial') {
+    const trialDays = Math.max(1, Math.min(30, Math.round(Number(options?.trialDays) || 3)));
+    expires.setDate(expires.getDate() + trialDays);
+  } else if (effectiveCycle === 'yearly') {
+    expires.setFullYear(expires.getFullYear() + durationCount);
   } else {
-    expires.setMonth(expires.getMonth() + 1);
+    expires.setMonth(expires.getMonth() + durationCount);
   }
+
+  const totalAmount =
+    options?.totalAmount !== undefined
+      ? Math.max(0, Math.round(options.totalAmount))
+      : effectiveUnitPrice * durationCount;
+  const paidAmount =
+    options?.paidAmount !== undefined
+      ? Math.max(0, Math.round(options.paidAmount))
+      : mode === 'active'
+      ? totalAmount
+      : 0;
+  const remainingAmount =
+    options?.remainingAmount !== undefined
+      ? Math.max(0, Math.round(options.remainingAmount))
+      : Math.max(0, totalAmount - paidAmount);
 
   const meta: TenantSubscriptionMeta = {
     serviceId: chosen.id,
-    serviceName: chosen.name,
+    serviceName: options?.serviceName || chosen.name,
     plan: chosen.code || chosen.id,
-    billingCycle: chosen.billingCycle,
-    price: chosen.defaultPrice,
+    billingCycle: effectiveCycle,
+    price: effectiveUnitPrice,
+    durationCount,
+    subscriptionStatus: mode,
+    trialEndsAt: mode === 'trial' ? expires.toISOString() : undefined,
+    paidAmount,
+    remainingAmount,
+    totalAmount,
+    activeOrderId: options?.activeOrderId,
     subscribedAt: now.toISOString(),
     expiresAt: expires.toISOString(),
   };
@@ -2215,6 +2373,75 @@ export interface PlatformBillingConfigRecord {
   qrisImageUrl?: string;
   qrisNote?: string;
   whatsappContact?: string;
+  dpPercentage: number;
+  trialDays: number;
+  providerName?: string;
+  providerTagline?: string;
+  providerSignatureDataUrl?: string;
+}
+
+export type ContractVerificationStatusRecord = 'pending_verification' | 'verified' | 'rejected';
+
+export interface SubscriptionContractSignatureRecord {
+  contractNumber?: string;
+  orderId?: string;
+  ownerName: string;
+  businessName: string;
+  businessField: string;
+  whatsappNumber?: string;
+  agreementDate?: string;
+  clientSignatureDataUrl?: string;
+  clientSignedAt?: string;
+  clientSignedByName?: string;
+  providerSignatureDataUrl?: string;
+  providerSignedAt?: string;
+  providerSignedByName?: string;
+  signatureHash?: string;
+  verificationStatus?: ContractVerificationStatusRecord;
+  verifiedAt?: string;
+  verifiedBy?: string;
+  verificationNotes?: string;
+  rejectedAt?: string;
+  rejectionReason?: string;
+}
+
+export interface SuperAdminContractListItemRecord {
+  key: string;
+  sourceType: 'order' | 'tenant';
+  tenantId: string;
+  tenantSlug: string;
+  tenantName: string;
+  primaryDomain?: string;
+  ownerEmail?: string;
+  orderId?: string;
+  invoiceCode?: string;
+  serviceName?: string;
+  billingCycle?: 'monthly' | 'yearly';
+  durationCount?: number;
+  amount?: number;
+  paidAmount?: number;
+  remainingAmount?: number;
+  orderStatus?: TenantSubscriptionOrderRecord['status'];
+  createdAt?: string;
+  contractNumber: string;
+  verificationStatus: 'unsigned' | ContractVerificationStatusRecord;
+  contractData: SubscriptionContractSignatureRecord;
+}
+
+export interface SubscriptionPaymentRecordItem {
+  id: string;
+  stage: 'dp' | 'pelunasan' | 'full';
+  amount: number;
+  paymentMethod: 'transfer_bank' | 'qris' | 'virtual_account';
+  paymentBankName?: string;
+  paymentSenderName?: string;
+  paymentReceiptUrl?: string;
+  paymentNotes?: string;
+  status: 'waiting_confirmation' | 'confirmed' | 'rejected';
+  submittedAt: string;
+  confirmedAt?: string;
+  confirmedBy?: string;
+  rejectionReason?: string;
 }
 
 export interface TenantSubscriptionOrderRecord {
@@ -2227,7 +2454,19 @@ export interface TenantSubscriptionOrderRecord {
   serviceCode: string;
   serviceName: string;
   billingCycle: 'monthly' | 'yearly';
+  unitPrice: number;
+  durationCount: number;
+  minDuration: number;
   amount: number;
+  paymentPlan: 'dp' | 'full';
+  dpPercentage: number;
+  dpAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  trialDays: number;
+  trialStartedAt?: string;
+  trialEndsAt?: string;
+  dpConfirmedAt?: string;
   paymentMethod: 'transfer_bank' | 'qris' | 'virtual_account';
   paymentBankName?: string;
   paymentSenderName?: string;
@@ -2235,13 +2474,15 @@ export interface TenantSubscriptionOrderRecord {
   paymentNotes?: string;
   submittedByEmail?: string;
   submittedByName?: string;
-  status: 'pending_payment' | 'waiting_confirmation' | 'confirmed' | 'rejected';
+  status: 'pending_payment' | 'waiting_confirmation' | 'trial_active' | 'confirmed' | 'rejected';
   createdAt: string;
   paidSubmittedAt?: string;
   confirmedAt?: string;
   confirmedBy?: string;
   rejectionReason?: string;
   activatedExpiresAt?: string;
+  paymentHistory: SubscriptionPaymentRecordItem[];
+  contractData?: SubscriptionContractSignatureRecord;
 }
 
 const DEFAULT_PLATFORM_BILLING: PlatformBillingConfigRecord = {
@@ -2250,10 +2491,85 @@ const DEFAULT_PLATFORM_BILLING: PlatformBillingConfigRecord = {
   accountHolder: 'PT Aura Atelier Platform',
   qrisNote: 'Scan QRIS resmi Aura Atelier Platform atau transfer ke rekening tujuan dan cantumkan Kode Invoice pada berita transfer.',
   whatsappContact: '6281234567890',
+  dpPercentage: 30,
+  trialDays: 3,
+  providerName: 'MEDIA CREATIVE DIGITAL',
+  providerTagline: 'DIGITAL SOLUTION & WEBSITE DEVELOPMENT',
 };
 
 let runtimePlatformBilling: PlatformBillingConfigRecord | null = null;
 let runtimeSubscriptionOrders: TenantSubscriptionOrderRecord[] | null = null;
+const runtimeTenantContracts = new Map<string, SubscriptionContractSignatureRecord>();
+
+function sanitizeSignatureUrl(raw: unknown): string | undefined {
+  const safe = sanitizeSafeDisplayUrl(raw);
+  if (!safe) return undefined;
+  if (safe.length > 350000) return undefined;
+  return safe;
+}
+
+function sanitizeContractRecord(
+  raw: unknown
+): SubscriptionContractSignatureRecord | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const ownerName = String(obj.ownerName || '').trim().slice(0, 120);
+  const businessName = String(obj.businessName || '').trim().slice(0, 120);
+  if (!ownerName && !businessName && !obj.clientSignatureDataUrl && !obj.providerSignatureDataUrl) {
+    return undefined;
+  }
+  const rawVerStatus = String(obj.verificationStatus || '');
+  const clientSignatureDataUrl = sanitizeSignatureUrl(obj.clientSignatureDataUrl);
+  const verificationStatus: ContractVerificationStatusRecord | undefined =
+    rawVerStatus === 'verified'
+      ? 'verified'
+      : rawVerStatus === 'rejected'
+      ? 'rejected'
+      : rawVerStatus === 'pending_verification'
+      ? 'pending_verification'
+      : clientSignatureDataUrl
+      ? 'pending_verification'
+      : undefined;
+
+  return {
+    contractNumber: obj.contractNumber ? String(obj.contractNumber).trim().slice(0, 80) : undefined,
+    orderId: obj.orderId ? String(obj.orderId).trim().slice(0, 80) : undefined,
+    ownerName,
+    businessName,
+    businessField: String(obj.businessField || 'Wedding Decoration & Make Up Artist')
+      .trim()
+      .slice(0, 160),
+    whatsappNumber: obj.whatsappNumber ? String(obj.whatsappNumber).trim().slice(0, 32) : undefined,
+    agreementDate: obj.agreementDate ? String(obj.agreementDate).trim().slice(0, 40) : undefined,
+    clientSignatureDataUrl,
+    clientSignedAt: obj.clientSignedAt ? String(obj.clientSignedAt) : undefined,
+    clientSignedByName: obj.clientSignedByName
+      ? String(obj.clientSignedByName).trim().slice(0, 120)
+      : undefined,
+    providerSignatureDataUrl: sanitizeSignatureUrl(obj.providerSignatureDataUrl),
+    providerSignedAt: obj.providerSignedAt ? String(obj.providerSignedAt) : undefined,
+    providerSignedByName: obj.providerSignedByName
+      ? String(obj.providerSignedByName).trim().slice(0, 120)
+      : undefined,
+    signatureHash: obj.signatureHash ? String(obj.signatureHash).trim().slice(0, 40) : undefined,
+    verificationStatus,
+    verifiedAt: obj.verifiedAt ? String(obj.verifiedAt) : undefined,
+    verifiedBy: obj.verifiedBy ? String(obj.verifiedBy).trim().slice(0, 120) : undefined,
+    verificationNotes: obj.verificationNotes
+      ? String(obj.verificationNotes).trim().slice(0, 500)
+      : undefined,
+    rejectedAt: obj.rejectedAt ? String(obj.rejectedAt) : undefined,
+    rejectionReason: obj.rejectionReason
+      ? String(obj.rejectionReason).trim().slice(0, 500)
+      : undefined,
+  };
+}
+
+function clampInt(val: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
 
 export async function readPlatformBillingConfig(): Promise<PlatformBillingConfigRecord> {
   if (runtimePlatformBilling) return runtimePlatformBilling;
@@ -2270,6 +2586,15 @@ export async function readPlatformBillingConfig(): Promise<PlatformBillingConfig
       whatsappContact: obj.whatsappContact
         ? normalizeServerPhone(String(obj.whatsappContact))
         : DEFAULT_PLATFORM_BILLING.whatsappContact,
+      dpPercentage: clampInt(obj.dpPercentage, DEFAULT_PLATFORM_BILLING.dpPercentage, 1, 100),
+      trialDays: clampInt(obj.trialDays, DEFAULT_PLATFORM_BILLING.trialDays, 1, 30),
+      providerName: obj.providerName
+        ? String(obj.providerName).trim().slice(0, 120)
+        : DEFAULT_PLATFORM_BILLING.providerName,
+      providerTagline: obj.providerTagline
+        ? String(obj.providerTagline).trim().slice(0, 160)
+        : DEFAULT_PLATFORM_BILLING.providerTagline,
+      providerSignatureDataUrl: sanitizeSignatureUrl(obj.providerSignatureDataUrl),
     };
     runtimePlatformBilling = cfg;
     return cfg;
@@ -2306,6 +2631,28 @@ export async function writePlatformBillingConfig(
       input.whatsappContact !== undefined
         ? normalizeServerPhone(String(input.whatsappContact))
         : current.whatsappContact,
+    dpPercentage:
+      input.dpPercentage !== undefined
+        ? clampInt(input.dpPercentage, current.dpPercentage, 1, 100)
+        : current.dpPercentage,
+    trialDays:
+      input.trialDays !== undefined
+        ? clampInt(input.trialDays, current.trialDays, 1, 30)
+        : current.trialDays,
+    providerName:
+      input.providerName !== undefined
+        ? String(input.providerName).trim().slice(0, 120) || DEFAULT_PLATFORM_BILLING.providerName
+        : current.providerName || DEFAULT_PLATFORM_BILLING.providerName,
+    providerTagline:
+      input.providerTagline !== undefined
+        ? String(input.providerTagline).trim().slice(0, 160) || DEFAULT_PLATFORM_BILLING.providerTagline
+        : current.providerTagline || DEFAULT_PLATFORM_BILLING.providerTagline,
+    providerSignatureDataUrl:
+      input.providerSignatureDataUrl !== undefined
+        ? String(input.providerSignatureDataUrl).trim()
+          ? sanitizeSignatureUrl(input.providerSignatureDataUrl)
+          : undefined
+        : current.providerSignatureDataUrl,
   };
   runtimePlatformBilling = next;
 
@@ -2343,6 +2690,37 @@ export async function writePlatformBillingConfig(
   return next;
 }
 
+function sanitizePaymentHistory(raw: unknown): SubscriptionPaymentRecordItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+    .map((p) => ({
+      id: String(p.id || `subpay-${crypto.randomUUID()}`),
+      stage: (
+        p.stage === 'dp' || p.stage === 'pelunasan' ? p.stage : 'full'
+      ) as SubscriptionPaymentRecordItem['stage'],
+      amount: Math.max(0, Math.round(Number(p.amount) || 0)),
+      paymentMethod: (
+        p.paymentMethod === 'qris'
+          ? 'qris'
+          : p.paymentMethod === 'virtual_account'
+          ? 'virtual_account'
+          : 'transfer_bank'
+      ) as SubscriptionPaymentRecordItem['paymentMethod'],
+      paymentBankName: p.paymentBankName ? String(p.paymentBankName) : undefined,
+      paymentSenderName: p.paymentSenderName ? String(p.paymentSenderName) : undefined,
+      paymentReceiptUrl: p.paymentReceiptUrl ? String(p.paymentReceiptUrl) : undefined,
+      paymentNotes: p.paymentNotes ? String(p.paymentNotes) : undefined,
+      status: (
+        p.status === 'confirmed' || p.status === 'rejected' ? p.status : 'waiting_confirmation'
+      ) as SubscriptionPaymentRecordItem['status'],
+      submittedAt: String(p.submittedAt || new Date().toISOString()),
+      confirmedAt: p.confirmedAt ? String(p.confirmedAt) : undefined,
+      confirmedBy: p.confirmedBy ? String(p.confirmedBy) : undefined,
+      rejectionReason: p.rejectionReason ? String(p.rejectionReason) : undefined,
+    }));
+}
+
 export async function readSubscriptionOrders(): Promise<TenantSubscriptionOrderRecord[]> {
   if (runtimeSubscriptionOrders) {
     return runtimeSubscriptionOrders;
@@ -2352,44 +2730,115 @@ export async function readSubscriptionOrders(): Promise<TenantSubscriptionOrderR
   if (Array.isArray(rawRecord.subscriptionOrders)) {
     const parsed = rawRecord.subscriptionOrders
       .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
-      .map((o) => ({
-        id: String(o.id || ''),
-        invoiceCode: String(o.invoiceCode || ''),
-        tenantId: sanitizeTenantId(o.tenantId),
-        tenantName: String(o.tenantName || 'Studio MUA'),
-        tenantSlug: sanitizeTenantId(o.tenantSlug || o.tenantId),
-        serviceId: String(o.serviceId || ''),
-        serviceCode: String(o.serviceCode || 'pro'),
-        serviceName: String(o.serviceName || 'Paket Langganan'),
-        billingCycle: (o.billingCycle === 'yearly' ? 'yearly' : 'monthly') as 'monthly' | 'yearly',
-        amount: Math.max(0, Math.round(Number(o.amount) || 0)),
-        paymentMethod: (
-          o.paymentMethod === 'qris'
-            ? 'qris'
-            : o.paymentMethod === 'virtual_account'
-            ? 'virtual_account'
-            : 'transfer_bank'
-        ) as 'transfer_bank' | 'qris' | 'virtual_account',
-        paymentBankName: o.paymentBankName ? String(o.paymentBankName) : undefined,
-        paymentSenderName: o.paymentSenderName ? String(o.paymentSenderName) : undefined,
-        paymentReceiptUrl: o.paymentReceiptUrl ? String(o.paymentReceiptUrl) : undefined,
-        paymentNotes: o.paymentNotes ? String(o.paymentNotes) : undefined,
-        submittedByEmail: o.submittedByEmail ? String(o.submittedByEmail) : undefined,
-        submittedByName: o.submittedByName ? String(o.submittedByName) : undefined,
-        status: (
+      .map((o) => {
+        const billingCycle = (o.billingCycle === 'yearly' ? 'yearly' : 'monthly') as
+          | 'monthly'
+          | 'yearly';
+        const amount = Math.max(0, Math.round(Number(o.amount) || 0));
+        const durationCount = Math.max(1, Math.round(Number(o.durationCount) || 1));
+        const minDuration = Math.max(1, Math.round(Number(o.minDuration) || 1));
+        const unitPrice = Math.max(0, Math.round(Number(o.unitPrice) || Math.round(amount / durationCount)));
+        const dpPercentage = clampInt(o.dpPercentage, 30, 1, 100);
+        const dpAmount =
+          Number(o.dpAmount) >= 0
+            ? Math.round(Number(o.dpAmount))
+            : Math.round((amount * dpPercentage) / 100);
+        const status = (
           o.status === 'waiting_confirmation' ||
+          o.status === 'trial_active' ||
           o.status === 'confirmed' ||
           o.status === 'rejected'
             ? o.status
             : 'pending_payment'
-        ) as TenantSubscriptionOrderRecord['status'],
-        createdAt: String(o.createdAt || new Date().toISOString()),
-        paidSubmittedAt: o.paidSubmittedAt ? String(o.paidSubmittedAt) : undefined,
-        confirmedAt: o.confirmedAt ? String(o.confirmedAt) : undefined,
-        confirmedBy: o.confirmedBy ? String(o.confirmedBy) : undefined,
-        rejectionReason: o.rejectionReason ? String(o.rejectionReason) : undefined,
-        activatedExpiresAt: o.activatedExpiresAt ? String(o.activatedExpiresAt) : undefined,
-      }))
+        ) as TenantSubscriptionOrderRecord['status'];
+        const paidAmount =
+          Number(o.paidAmount) >= 0
+            ? Math.round(Number(o.paidAmount))
+            : status === 'confirmed'
+            ? amount
+            : 0;
+        const remainingAmount =
+          Number(o.remainingAmount) >= 0
+            ? Math.round(Number(o.remainingAmount))
+            : Math.max(0, amount - paidAmount);
+        let history = sanitizePaymentHistory(o.paymentHistory);
+        if (history.length === 0 && (o.paidSubmittedAt || o.paymentSenderName || o.paymentReceiptUrl)) {
+          history = [
+            {
+              id: `subpay-legacy-${String(o.id || '1')}`,
+              stage: o.paymentPlan === 'dp' && remainingAmount > 0 ? 'dp' : 'full',
+              amount: paidAmount > 0 ? paidAmount : amount,
+              paymentMethod: (
+                o.paymentMethod === 'qris'
+                  ? 'qris'
+                  : o.paymentMethod === 'virtual_account'
+                  ? 'virtual_account'
+                  : 'transfer_bank'
+              ) as 'transfer_bank' | 'qris' | 'virtual_account',
+              paymentBankName: o.paymentBankName ? String(o.paymentBankName) : undefined,
+              paymentSenderName: o.paymentSenderName ? String(o.paymentSenderName) : undefined,
+              paymentReceiptUrl: o.paymentReceiptUrl ? String(o.paymentReceiptUrl) : undefined,
+              paymentNotes: o.paymentNotes ? String(o.paymentNotes) : undefined,
+              status:
+                status === 'confirmed'
+                  ? 'confirmed'
+                  : status === 'rejected'
+                  ? 'rejected'
+                  : 'waiting_confirmation',
+              submittedAt: String(o.paidSubmittedAt || o.createdAt || new Date().toISOString()),
+              confirmedAt: o.confirmedAt ? String(o.confirmedAt) : undefined,
+              confirmedBy: o.confirmedBy ? String(o.confirmedBy) : undefined,
+              rejectionReason: o.rejectionReason ? String(o.rejectionReason) : undefined,
+            },
+          ];
+        }
+        return {
+          id: String(o.id || ''),
+          invoiceCode: String(o.invoiceCode || ''),
+          tenantId: sanitizeTenantId(o.tenantId),
+          tenantName: String(o.tenantName || 'Studio MUA'),
+          tenantSlug: sanitizeTenantId(o.tenantSlug || o.tenantId),
+          serviceId: String(o.serviceId || ''),
+          serviceCode: String(o.serviceCode || 'pro'),
+          serviceName: String(o.serviceName || 'Paket Langganan'),
+          billingCycle,
+          unitPrice,
+          durationCount,
+          minDuration,
+          amount,
+          paymentPlan: (o.paymentPlan === 'dp' ? 'dp' : 'full') as 'dp' | 'full',
+          dpPercentage,
+          dpAmount,
+          paidAmount,
+          remainingAmount,
+          trialDays: clampInt(o.trialDays, 3, 1, 30),
+          trialStartedAt: o.trialStartedAt ? String(o.trialStartedAt) : undefined,
+          trialEndsAt: o.trialEndsAt ? String(o.trialEndsAt) : undefined,
+          dpConfirmedAt: o.dpConfirmedAt ? String(o.dpConfirmedAt) : undefined,
+          paymentMethod: (
+            o.paymentMethod === 'qris'
+              ? 'qris'
+              : o.paymentMethod === 'virtual_account'
+              ? 'virtual_account'
+              : 'transfer_bank'
+          ) as 'transfer_bank' | 'qris' | 'virtual_account',
+          paymentBankName: o.paymentBankName ? String(o.paymentBankName) : undefined,
+          paymentSenderName: o.paymentSenderName ? String(o.paymentSenderName) : undefined,
+          paymentReceiptUrl: o.paymentReceiptUrl ? String(o.paymentReceiptUrl) : undefined,
+          paymentNotes: o.paymentNotes ? String(o.paymentNotes) : undefined,
+          submittedByEmail: o.submittedByEmail ? String(o.submittedByEmail) : undefined,
+          submittedByName: o.submittedByName ? String(o.submittedByName) : undefined,
+          status,
+          createdAt: String(o.createdAt || new Date().toISOString()),
+          paidSubmittedAt: o.paidSubmittedAt ? String(o.paidSubmittedAt) : undefined,
+          confirmedAt: o.confirmedAt ? String(o.confirmedAt) : undefined,
+          confirmedBy: o.confirmedBy ? String(o.confirmedBy) : undefined,
+          rejectionReason: o.rejectionReason ? String(o.rejectionReason) : undefined,
+          activatedExpiresAt: o.activatedExpiresAt ? String(o.activatedExpiresAt) : undefined,
+          paymentHistory: history,
+          contractData: sanitizeContractRecord(o.contractData),
+        };
+      })
       .filter((o) => Boolean(o.id && o.invoiceCode));
     runtimeSubscriptionOrders = parsed;
     return parsed;
@@ -2454,6 +2903,9 @@ function generateSubInvoiceCode(existing: TenantSubscriptionOrderRecord[]): stri
 export async function createSubscriptionCheckoutOrder(params: {
   tenantId: string;
   serviceId: string;
+  billingCycle?: 'monthly' | 'yearly';
+  durationCount?: number;
+  paymentPlan?: 'dp' | 'full';
   paymentMethod: 'transfer_bank' | 'qris' | 'virtual_account';
   paymentBankName?: string;
   paymentSenderName?: string;
@@ -2463,25 +2915,99 @@ export async function createSubscriptionCheckoutOrder(params: {
   submittedByName?: string;
 }): Promise<TenantSubscriptionOrderRecord> {
   const tid = sanitizeTenantId(params.tenantId);
-  const [services, tenants, existingOrders] = await Promise.all([
+  const [services, tenants, existingOrders, billingCfg] = await Promise.all([
     readPlatformServices(),
     listTenantsFromDb(),
     readSubscriptionOrders(),
+    readPlatformBillingConfig(),
   ]);
   const chosen = services.find((s) => s.id === params.serviceId && s.isActive);
   if (!chosen) {
     throw new Error('Layanan langganan tidak ditemukan atau sedang nonaktif.');
   }
+
+  const supportsMonthly = Boolean(
+    (chosen.monthlyPrice && chosen.monthlyPrice > 0) || chosen.billingCycle === 'monthly'
+  );
+  const supportsYearly = Boolean(
+    (chosen.yearlyPrice && chosen.yearlyPrice > 0) || chosen.billingCycle === 'yearly'
+  );
+  const effectiveCycle: 'monthly' | 'yearly' =
+    params.billingCycle === 'yearly' && supportsYearly
+      ? 'yearly'
+      : params.billingCycle === 'monthly' && supportsMonthly
+      ? 'monthly'
+      : chosen.billingCycle;
+
+  const minDuration = Math.max(
+    1,
+    effectiveCycle === 'yearly'
+      ? Math.round(
+          Number(chosen.yearlyMinDuration) ||
+            (chosen.billingCycle === 'yearly' ? chosen.minDuration : 1) ||
+            1
+        )
+      : Math.round(
+          Number(chosen.billingCycle === 'monthly' ? chosen.minDuration : 6) || 6
+        )
+  );
+  const requestedDuration = Math.round(Number(params.durationCount) || minDuration);
+  if (requestedDuration < minDuration) {
+    throw new Error(
+      `Minimal pembelian paket "${chosen.name}" adalah ${minDuration} ${
+        effectiveCycle === 'yearly' ? 'tahun' : 'bulan'
+      }.`
+    );
+  }
+  const durationCount = Math.min(60, requestedDuration);
+  const rawPrice =
+    effectiveCycle === 'yearly'
+      ? chosen.yearlyPrice && chosen.yearlyPrice > 0
+        ? chosen.yearlyPrice
+        : chosen.defaultPrice
+      : chosen.monthlyPrice && chosen.monthlyPrice > 0
+      ? chosen.monthlyPrice
+      : chosen.defaultPrice;
+  const unitPrice = Math.max(0, Math.round(rawPrice));
+  const totalAmount = unitPrice * durationCount;
+  const dpPercentage = clampInt(billingCfg.dpPercentage, 30, 1, 100);
+  const trialDays = clampInt(billingCfg.trialDays, 3, 1, 30);
+  const paymentPlan: 'dp' | 'full' = params.paymentPlan === 'dp' ? 'dp' : 'full';
+  const dpAmount = Math.round((totalAmount * dpPercentage) / 100);
+  const initialPayAmount = paymentPlan === 'dp' ? dpAmount : totalAmount;
+
   const tenant = tenants.find((t) => t.id === tid) || {
     ...DEFAULT_TENANT_RECORD,
     id: tid,
     slug: tid,
   };
 
-  const hasPaymentProof = Boolean(
-    params.paymentSenderName?.trim() || params.paymentReceiptUrl?.trim()
-  );
+  const cycleTag = effectiveCycle === 'yearly' ? 'Tahunan' : 'Bulanan';
+  const displayServiceName =
+    supportsMonthly && supportsYearly && !/bulanan|tahunan/i.test(chosen.name)
+      ? `${chosen.name} (${cycleTag})`
+      : chosen.name;
+
+  const receiptUrl = sanitizeSafeDisplayUrl(params.paymentReceiptUrl);
+  const hasPaymentProof = Boolean(params.paymentSenderName?.trim() || receiptUrl);
   const nowIso = new Date().toISOString();
+  const initialHistory: SubscriptionPaymentRecordItem[] = hasPaymentProof
+    ? [
+        {
+          id: `subpay-${crypto.randomUUID()}`,
+          stage: paymentPlan === 'dp' ? 'dp' : 'full',
+          amount: initialPayAmount,
+          paymentMethod: params.paymentMethod || 'transfer_bank',
+          paymentBankName: params.paymentBankName?.trim().slice(0, 80) || undefined,
+          paymentSenderName: params.paymentSenderName?.trim().slice(0, 120) || undefined,
+          paymentReceiptUrl: receiptUrl,
+          paymentNotes: params.paymentNotes?.trim().slice(0, 500) || undefined,
+          status: 'waiting_confirmation',
+          submittedAt: nowIso,
+        },
+      ]
+    : [];
+
   const newOrder: TenantSubscriptionOrderRecord = {
     id: `subord-${crypto.randomUUID()}`,
     invoiceCode: generateSubInvoiceCode(existingOrders),
@@ -2490,19 +3016,29 @@ export async function createSubscriptionCheckoutOrder(params: {
     tenantSlug: tenant.slug,
     serviceId: chosen.id,
     serviceCode: chosen.code || chosen.id,
-    serviceName: chosen.name,
-    billingCycle: chosen.billingCycle,
-    amount: chosen.defaultPrice,
+    serviceName: displayServiceName,
+    billingCycle: effectiveCycle,
+    unitPrice,
+    durationCount,
+    minDuration,
+    amount: totalAmount,
+    paymentPlan,
+    dpPercentage,
+    dpAmount,
+    paidAmount: 0,
+    remainingAmount: totalAmount,
+    trialDays,
     paymentMethod: params.paymentMethod || 'transfer_bank',
     paymentBankName: params.paymentBankName?.trim().slice(0, 80) || undefined,
     paymentSenderName: params.paymentSenderName?.trim().slice(0, 120) || undefined,
-    paymentReceiptUrl: params.paymentReceiptUrl?.trim().slice(0, 500) || undefined,
+    paymentReceiptUrl: receiptUrl,
     paymentNotes: params.paymentNotes?.trim().slice(0, 500) || undefined,
     submittedByEmail: params.submittedByEmail?.trim().slice(0, 120) || undefined,
     submittedByName: params.submittedByName?.trim().slice(0, 120) || undefined,
     status: hasPaymentProof ? 'waiting_confirmation' : 'pending_payment',
     createdAt: nowIso,
     paidSubmittedAt: hasPaymentProof ? nowIso : undefined,
+    paymentHistory: initialHistory,
   };
 
   await persistSubscriptionOrders([newOrder, ...existingOrders]);
@@ -2513,6 +3049,7 @@ export async function submitSubscriptionOrderPayment(params: {
   orderId: string;
   tenantId: string;
   isSuperAdmin: boolean;
+  paymentPlan?: 'dp' | 'full';
   paymentMethod?: 'transfer_bank' | 'qris' | 'virtual_account';
   paymentBankName?: string;
   paymentSenderName?: string;
@@ -2527,13 +3064,52 @@ export async function submitSubscriptionOrderPayment(params: {
   if (!params.isSuperAdmin && target.tenantId !== sanitizeTenantId(params.tenantId)) {
     throw new Error('Anda tidak memiliki akses ke tagihan langganan tenant lain.');
   }
-  if (target.status === 'confirmed') {
-    throw new Error('Tagihan langganan ini sudah terkonfirmasi dan aktif.');
+  if (target.status === 'confirmed' && target.remainingAmount <= 0) {
+    throw new Error('Tagihan langganan ini sudah terkonfirmasi lunas dan aktif.');
   }
 
   const nowIso = new Date().toISOString();
+  const receiptUrl = sanitizeSafeDisplayUrl(params.paymentReceiptUrl);
+  const hasExistingWaiting = (target.paymentHistory || []).some(
+    (p) => p.status === 'waiting_confirmation'
+  );
+  if (hasExistingWaiting && target.status === 'waiting_confirmation') {
+    throw new Error('Pembayaran sebelumnya sedang menunggu konfirmasi Super Admin.');
+  }
+
+  const isPelunasan = target.paidAmount > 0 && target.remainingAmount > 0;
+  const chosenPlan: 'dp' | 'full' = isPelunasan
+    ? 'full'
+    : params.paymentPlan === 'dp' || params.paymentPlan === 'full'
+    ? params.paymentPlan
+    : target.paymentPlan;
+  const stage: SubscriptionPaymentRecordItem['stage'] = isPelunasan
+    ? 'pelunasan'
+    : chosenPlan === 'dp'
+    ? 'dp'
+    : 'full';
+  const payAmount = isPelunasan
+    ? target.remainingAmount
+    : chosenPlan === 'dp'
+    ? target.dpAmount || Math.round((target.amount * (target.dpPercentage || 30)) / 100)
+    : target.amount;
+
+  const paymentEntry: SubscriptionPaymentRecordItem = {
+    id: `subpay-${crypto.randomUUID()}`,
+    stage,
+    amount: payAmount,
+    paymentMethod: params.paymentMethod || target.paymentMethod,
+    paymentBankName: params.paymentBankName?.trim().slice(0, 80) || undefined,
+    paymentSenderName: params.paymentSenderName?.trim().slice(0, 120) || undefined,
+    paymentReceiptUrl: receiptUrl,
+    paymentNotes: params.paymentNotes?.trim().slice(0, 500) || undefined,
+    status: 'waiting_confirmation',
+    submittedAt: nowIso,
+  };
+
   const updated: TenantSubscriptionOrderRecord = {
     ...target,
+    paymentPlan: isPelunasan ? target.paymentPlan : chosenPlan,
     paymentMethod: params.paymentMethod || target.paymentMethod,
     paymentBankName:
       params.paymentBankName !== undefined
@@ -2543,10 +3119,7 @@ export async function submitSubscriptionOrderPayment(params: {
       params.paymentSenderName !== undefined
         ? params.paymentSenderName.trim().slice(0, 120) || undefined
         : target.paymentSenderName,
-    paymentReceiptUrl:
-      params.paymentReceiptUrl !== undefined
-        ? params.paymentReceiptUrl.trim().slice(0, 500) || undefined
-        : target.paymentReceiptUrl,
+    paymentReceiptUrl: receiptUrl || target.paymentReceiptUrl,
     paymentNotes:
       params.paymentNotes !== undefined
         ? params.paymentNotes.trim().slice(0, 500) || undefined
@@ -2554,6 +3127,7 @@ export async function submitSubscriptionOrderPayment(params: {
     status: 'waiting_confirmation',
     paidSubmittedAt: nowIso,
     rejectionReason: undefined,
+    paymentHistory: [...(target.paymentHistory || []), paymentEntry],
   };
 
   await persistSubscriptionOrders(orders.map((o) => (o.id === target.id ? updated : o)));
@@ -2568,21 +3142,91 @@ export async function approveSubscriptionOrder(params: {
   tenant: TenantServerRecord;
   subscription: TenantSubscriptionMeta;
 }> {
-  const orders = await readSubscriptionOrders();
+  const [orders, billingCfg] = await Promise.all([
+    readSubscriptionOrders(),
+    readPlatformBillingConfig(),
+  ]);
   const target = orders.find((o) => o.id === params.orderId);
   if (!target) {
     throw new Error('Order langganan tidak ditemukan.');
   }
 
-  const result = await subscribeTenantToService(target.tenantId, target.serviceId);
   const nowIso = new Date().toISOString();
+  const confirmedBy = params.confirmedByName.trim().slice(0, 120) || 'Super Admin';
+  const history = [...(target.paymentHistory || [])];
+  const waitingIdx = history.findIndex((p) => p.status === 'waiting_confirmation');
+  const pendingPayment = waitingIdx >= 0 ? history[waitingIdx] : null;
+  const effectiveStage: SubscriptionPaymentRecordItem['stage'] = pendingPayment
+    ? pendingPayment.stage
+    : target.paidAmount > 0 && target.remainingAmount > 0
+    ? 'pelunasan'
+    : target.paymentPlan === 'dp'
+    ? 'dp'
+    : 'full';
+  const payAmount = pendingPayment
+    ? pendingPayment.amount
+    : effectiveStage === 'pelunasan'
+    ? target.remainingAmount
+    : effectiveStage === 'dp'
+    ? target.dpAmount || Math.round((target.amount * (target.dpPercentage || 30)) / 100)
+    : target.amount;
+
+  const newPaidAmount = Math.min(target.amount, (target.paidAmount || 0) + payAmount);
+  const newRemainingAmount = Math.max(0, target.amount - newPaidAmount);
+  const isNowFull = newRemainingAmount <= 0 || effectiveStage === 'full' || effectiveStage === 'pelunasan';
+  const effectiveTrialDays = clampInt(target.trialDays || billingCfg.trialDays, 3, 1, 30);
+
+  if (waitingIdx >= 0) {
+    history[waitingIdx] = {
+      ...history[waitingIdx],
+      status: 'confirmed',
+      confirmedAt: nowIso,
+      confirmedBy,
+      rejectionReason: undefined,
+    };
+  } else {
+    history.push({
+      id: `subpay-${crypto.randomUUID()}`,
+      stage: effectiveStage,
+      amount: payAmount,
+      paymentMethod: target.paymentMethod,
+      paymentBankName: target.paymentBankName,
+      paymentSenderName: target.paymentSenderName,
+      paymentReceiptUrl: target.paymentReceiptUrl,
+      paymentNotes: target.paymentNotes,
+      status: 'confirmed',
+      submittedAt: target.paidSubmittedAt || nowIso,
+      confirmedAt: nowIso,
+      confirmedBy,
+    });
+  }
+
+  const result = await subscribeTenantToService(target.tenantId, target.serviceId, {
+    durationCount: target.durationCount,
+    billingCycle: target.billingCycle,
+    unitPrice: target.unitPrice,
+    serviceName: target.serviceName,
+    mode: isNowFull ? 'active' : 'trial',
+    trialDays: effectiveTrialDays,
+    paidAmount: isNowFull ? target.amount : newPaidAmount,
+    remainingAmount: isNowFull ? 0 : newRemainingAmount,
+    totalAmount: target.amount,
+    activeOrderId: target.id,
+  });
+
   const updatedOrder: TenantSubscriptionOrderRecord = {
     ...target,
-    status: 'confirmed',
-    confirmedAt: nowIso,
-    confirmedBy: params.confirmedByName.trim().slice(0, 120) || 'Super Admin',
+    paidAmount: isNowFull ? target.amount : newPaidAmount,
+    remainingAmount: isNowFull ? 0 : newRemainingAmount,
+    status: isNowFull ? 'confirmed' : 'trial_active',
+    trialStartedAt: !isNowFull ? nowIso : target.trialStartedAt,
+    trialEndsAt: !isNowFull ? result.subscription.expiresAt : target.trialEndsAt,
+    dpConfirmedAt: !isNowFull ? nowIso : target.dpConfirmedAt,
+    confirmedAt: isNowFull ? nowIso : target.confirmedAt,
+    confirmedBy,
     rejectionReason: undefined,
     activatedExpiresAt: result.subscription.expiresAt,
+    paymentHistory: history,
   };
 
   await persistSubscriptionOrders(orders.map((o) => (o.id === target.id ? updatedOrder : o)));
@@ -2602,18 +3246,566 @@ export async function rejectSubscriptionOrder(params: {
   if (!target) {
     throw new Error('Order langganan tidak ditemukan.');
   }
-  if (target.status === 'confirmed') {
-    throw new Error('Order yang sudah terkonfirmasi aktif tidak dapat ditolak.');
+  if (target.status === 'confirmed' && target.remainingAmount <= 0) {
+    throw new Error('Order yang sudah terkonfirmasi lunas tidak dapat ditolak.');
   }
 
+  const cleanReason =
+    params.reason?.trim().slice(0, 300) ||
+    'Bukti pembayaran belum sesuai. Silakan periksa dan kirim ulang bukti transfer.';
+  const history = [...(target.paymentHistory || [])];
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].status === 'waiting_confirmation') {
+      history[i] = {
+        ...history[i],
+        status: 'rejected',
+        rejectionReason: cleanReason,
+      };
+      break;
+    }
+  }
+
+  const hasConfirmedDp = target.paidAmount > 0 && target.remainingAmount > 0;
   const updated: TenantSubscriptionOrderRecord = {
     ...target,
-    status: 'rejected',
-    rejectionReason:
-      params.reason?.trim().slice(0, 300) ||
-      'Bukti pembayaran belum sesuai. Silakan periksa dan kirim ulang bukti transfer.',
+    status: hasConfirmedDp ? 'trial_active' : 'rejected',
+    rejectionReason: cleanReason,
+    paymentHistory: history,
   };
 
   await persistSubscriptionOrders(orders.map((o) => (o.id === target.id ? updated : o)));
   return updated;
+}
+
+async function persistTenantContractEntry(
+  tid: string,
+  contract: SubscriptionContractSignatureRecord
+): Promise<void> {
+  const cleanTid = sanitizeTenantId(tid);
+  runtimeTenantContracts.set(cleanTid, contract);
+  const nowIso = new Date().toISOString();
+  const creds = getSupabaseCreds();
+  if (creds) {
+    const existingRows = await selectSupabaseTable(
+      creds.url,
+      creds.serviceKey,
+      'mua_atelier_config',
+      'id=eq.default&select=*'
+    ).catch(() => []);
+    const row = existingRows[0] || {};
+    const existingIntegrationCfg =
+      row.integration_config && typeof row.integration_config === 'object'
+        ? (row.integration_config as Record<string, unknown>)
+        : {};
+    const currentContracts =
+      existingIntegrationCfg.tenantContracts &&
+      typeof existingIntegrationCfg.tenantContracts === 'object'
+        ? (existingIntegrationCfg.tenantContracts as Record<string, unknown>)
+        : {};
+
+    await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_atelier_config', [
+      {
+        id: 'default',
+        tenant_id: 'default',
+        profile:
+          row.profile && typeof row.profile === 'object'
+            ? row.profile
+            : { atelierName: 'Aura Atelier Makeup' },
+        homepage_config:
+          row.homepage_config && typeof row.homepage_config === 'object' ? row.homepage_config : {},
+        integration_config: {
+          ...existingIntegrationCfg,
+          tenantContracts: {
+            ...currentContracts,
+            [cleanTid]: contract,
+          },
+        },
+        updated_at: nowIso,
+      },
+    ]);
+  }
+}
+
+export async function readAllTenantSubscriptionContracts(): Promise<
+  Record<string, SubscriptionContractSignatureRecord>
+> {
+  const result: Record<string, SubscriptionContractSignatureRecord> = {};
+  const { saved } = await readRawIntegrationState('default');
+  const rawRecord = saved as unknown as Record<string, unknown>;
+  if (rawRecord.tenantContracts && typeof rawRecord.tenantContracts === 'object') {
+    const mapObj = rawRecord.tenantContracts as Record<string, unknown>;
+    for (const [k, v] of Object.entries(mapObj)) {
+      const parsed = sanitizeContractRecord(v);
+      if (parsed) {
+        const cleanTid = sanitizeTenantId(k);
+        result[cleanTid] = parsed;
+        runtimeTenantContracts.set(cleanTid, parsed);
+      }
+    }
+  }
+  for (const [tid, contract] of runtimeTenantContracts.entries()) {
+    if (!result[tid]) {
+      result[tid] = contract;
+    }
+  }
+  return result;
+}
+
+export async function readTenantSubscriptionContract(
+  tenantId: string
+): Promise<SubscriptionContractSignatureRecord | null> {
+  const tid = sanitizeTenantId(tenantId);
+  if (runtimeTenantContracts.has(tid)) {
+    return runtimeTenantContracts.get(tid) || null;
+  }
+  const allContracts = await readAllTenantSubscriptionContracts();
+  return allContracts[tid] || null;
+}
+
+export async function signTenantSubscriptionContract(params: {
+  tenantId: string;
+  isSuperAdmin: boolean;
+  orderId?: string;
+  contractNumber?: string;
+  ownerName: string;
+  businessName: string;
+  businessField?: string;
+  whatsappNumber?: string;
+  clientSignatureDataUrl: string;
+  signedByName?: string;
+}): Promise<{
+  contract: SubscriptionContractSignatureRecord;
+  order?: TenantSubscriptionOrderRecord;
+}> {
+  const tid = sanitizeTenantId(params.tenantId);
+  const ownerName = String(params.ownerName || '').trim().slice(0, 120);
+  const businessName = String(params.businessName || '').trim().slice(0, 120);
+  const businessField =
+    String(params.businessField || '').trim().slice(0, 160) ||
+    'Wedding Decoration & Make Up Artist';
+  const whatsappNumber = String(params.whatsappNumber || '').trim().slice(0, 32) || undefined;
+  const cleanSignature = sanitizeSignatureUrl(params.clientSignatureDataUrl);
+
+  if (!ownerName) {
+    throw new Error('Nama pemilik wajib diisi sebelum menandatangani kontrak.');
+  }
+  if (!businessName) {
+    throw new Error('Nama website / studio wajib diisi.');
+  }
+  if (!cleanSignature) {
+    throw new Error('Gambar tanda tangan digital tidak valid atau terlalu besar.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const billingCfg = await readPlatformBillingConfig();
+  const existingContract = await readTenantSubscriptionContract(tid);
+  const orders = await readSubscriptionOrders();
+  const targetOrder = params.orderId
+    ? orders.find((o) => o.id === params.orderId)
+    : undefined;
+
+  if (targetOrder && !params.isSuperAdmin && targetOrder.tenantId !== tid) {
+    throw new Error('Anda tidak memiliki akses ke kontrak tenant lain.');
+  }
+
+  const existingTargetContract = targetOrder ? targetOrder.contractData : existingContract;
+  const existingVerStatus =
+    existingTargetContract?.verificationStatus ||
+    (existingTargetContract?.clientSignatureDataUrl ? 'pending_verification' : undefined);
+  if (existingTargetContract?.clientSignatureDataUrl && existingVerStatus !== 'rejected') {
+    throw new Error(
+      existingVerStatus === 'verified'
+        ? 'Kontrak ini sudah ditandatangani, diverifikasi Super Admin, dan terkunci sebagai arsip.'
+        : 'Kontrak ini sudah ditandatangani dan terkunci di arsip sambil menunggu verifikasi Super Admin.'
+    );
+  }
+
+  const contractNumber =
+    params.contractNumber?.trim().slice(0, 80) ||
+    targetOrder?.contractData?.contractNumber ||
+    (targetOrder ? `MCD/PNW/${targetOrder.invoiceCode}` : existingContract?.contractNumber) ||
+    `MCD/PNW/${tid.toUpperCase()}/2026`;
+
+  const nextContract: SubscriptionContractSignatureRecord = {
+    contractNumber,
+    orderId: targetOrder?.id,
+    ownerName,
+    businessName,
+    businessField,
+    whatsappNumber,
+    agreementDate: nowIso.split('T')[0],
+    clientSignatureDataUrl: cleanSignature,
+    clientSignedAt: nowIso,
+    clientSignedByName: params.signedByName?.trim().slice(0, 120) || ownerName,
+    providerSignatureDataUrl:
+      targetOrder?.contractData?.providerSignatureDataUrl ||
+      existingContract?.providerSignatureDataUrl ||
+      billingCfg.providerSignatureDataUrl,
+    providerSignedAt:
+      targetOrder?.contractData?.providerSignedAt ||
+      existingContract?.providerSignedAt ||
+      (billingCfg.providerSignatureDataUrl ? nowIso : undefined),
+    providerSignedByName:
+      targetOrder?.contractData?.providerSignedByName ||
+      existingContract?.providerSignedByName ||
+      billingCfg.providerName ||
+      'Media Creative Digital',
+    signatureHash: `SIG-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`,
+    verificationStatus: 'pending_verification',
+    verifiedAt: undefined,
+    verifiedBy: undefined,
+    verificationNotes: undefined,
+    rejectedAt: undefined,
+    rejectionReason: undefined,
+  };
+
+  let updatedOrder: TenantSubscriptionOrderRecord | undefined;
+  if (targetOrder) {
+    updatedOrder = {
+      ...targetOrder,
+      contractData: nextContract,
+    };
+    await persistSubscriptionOrders(
+      orders.map((o) => (o.id === targetOrder.id ? updatedOrder! : o))
+    );
+  }
+
+  await persistTenantContractEntry(tid, nextContract);
+
+  return { contract: nextContract, order: updatedOrder };
+}
+
+export async function signProviderSubscriptionOrderContract(params: {
+  orderId: string;
+  providerSignatureDataUrl: string;
+  providerSignedByName?: string;
+}): Promise<TenantSubscriptionOrderRecord> {
+  const cleanSig = sanitizeSignatureUrl(params.providerSignatureDataUrl);
+  if (!cleanSig) {
+    throw new Error('Gambar tanda tangan digital penyedia layanan tidak valid.');
+  }
+  const orders = await readSubscriptionOrders();
+  const target = orders.find((o) => o.id === params.orderId);
+  if (!target) {
+    throw new Error('Order langganan tidak ditemukan.');
+  }
+  const nowIso = new Date().toISOString();
+  const billingCfg = await readPlatformBillingConfig();
+  const baseContract: SubscriptionContractSignatureRecord = target.contractData || {
+    contractNumber: `MCD/PNW/${target.invoiceCode}`,
+    orderId: target.id,
+    ownerName: target.submittedByName || target.tenantName,
+    businessName: target.tenantName,
+    businessField: 'Wedding Decoration & Make Up Artist',
+    agreementDate: nowIso.split('T')[0],
+  };
+  const updatedContract: SubscriptionContractSignatureRecord = {
+    ...baseContract,
+    orderId: target.id,
+    providerSignatureDataUrl: cleanSig,
+    providerSignedAt: nowIso,
+    providerSignedByName:
+      params.providerSignedByName?.trim().slice(0, 120) ||
+      billingCfg.providerName ||
+      'Media Creative Digital',
+    signatureHash:
+      baseContract.signatureHash ||
+      `SIG-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`,
+  };
+  const updatedOrder: TenantSubscriptionOrderRecord = {
+    ...target,
+    contractData: updatedContract,
+  };
+  await persistSubscriptionOrders(orders.map((o) => (o.id === target.id ? updatedOrder : o)));
+  const currentTenantContract = await readTenantSubscriptionContract(target.tenantId);
+  if (
+    currentTenantContract &&
+    (currentTenantContract.orderId === target.id ||
+      currentTenantContract.contractNumber === updatedContract.contractNumber)
+  ) {
+    await persistTenantContractEntry(target.tenantId, updatedContract);
+  }
+  return updatedOrder;
+}
+
+export async function listAllContractsForSuperAdmin(): Promise<{
+  contracts: SuperAdminContractListItemRecord[];
+  platformBilling: PlatformBillingConfigRecord;
+}> {
+  const [tenants, orders, tenantContractsMap, platformBilling] = await Promise.all([
+    listTenantsFromDb(),
+    readSubscriptionOrders(),
+    readAllTenantSubscriptionContracts(),
+    readPlatformBillingConfig(),
+  ]);
+
+  const tenantMap = new Map(tenants.map((t) => [t.id, t]));
+  const items: SuperAdminContractListItemRecord[] = [];
+  const representedOrderIds = new Set<string>();
+  const representedSignatures = new Set<string>();
+
+  for (const o of orders) {
+    representedOrderIds.add(o.id);
+    const t = tenantMap.get(o.tenantId);
+    const c = o.contractData;
+    if (c?.signatureHash) representedSignatures.add(`${o.tenantId}:${c.signatureHash}`);
+    if (c?.contractNumber) representedSignatures.add(`${o.tenantId}:${c.contractNumber}`);
+
+    const contractData: SubscriptionContractSignatureRecord = c || {
+      contractNumber: `MCD/PNW/${o.invoiceCode}`,
+      orderId: o.id,
+      ownerName: o.submittedByName || t?.name || o.tenantName,
+      businessName: t?.name || o.tenantName,
+      businessField: 'Wedding Decoration & Make Up Artist',
+      agreementDate: o.createdAt.split('T')[0],
+    };
+    const verificationStatus: SuperAdminContractListItemRecord['verificationStatus'] =
+      contractData.clientSignatureDataUrl
+        ? contractData.verificationStatus || 'pending_verification'
+        : 'unsigned';
+
+    items.push({
+      key: `order:${o.id}`,
+      sourceType: 'order',
+      tenantId: o.tenantId,
+      tenantSlug: t?.slug || o.tenantSlug || o.tenantId,
+      tenantName: t?.name || o.tenantName,
+      primaryDomain: t?.primaryDomain,
+      ownerEmail: t?.ownerEmail,
+      orderId: o.id,
+      invoiceCode: o.invoiceCode,
+      serviceName: o.serviceName,
+      billingCycle: o.billingCycle,
+      durationCount: o.durationCount,
+      amount: o.amount,
+      paidAmount: o.paidAmount,
+      remainingAmount: o.remainingAmount,
+      orderStatus: o.status,
+      createdAt: contractData.clientSignedAt || o.createdAt,
+      contractNumber: contractData.contractNumber || `MCD/PNW/${o.invoiceCode}`,
+      verificationStatus,
+      contractData,
+    });
+  }
+
+  for (const [tid, standalone] of Object.entries(tenantContractsMap)) {
+    const isRepresented =
+      (standalone.orderId && representedOrderIds.has(standalone.orderId)) ||
+      (standalone.signatureHash && representedSignatures.has(`${tid}:${standalone.signatureHash}`)) ||
+      (standalone.contractNumber && representedSignatures.has(`${tid}:${standalone.contractNumber}`));
+    if (isRepresented) continue;
+
+    const t = tenantMap.get(tid);
+    const verificationStatus: SuperAdminContractListItemRecord['verificationStatus'] =
+      standalone.clientSignatureDataUrl
+        ? standalone.verificationStatus || 'pending_verification'
+        : 'unsigned';
+
+    items.push({
+      key: `tenant:${tid}`,
+      sourceType: 'tenant',
+      tenantId: tid,
+      tenantSlug: t?.slug || tid,
+      tenantName: t?.name || standalone.businessName || tid,
+      primaryDomain: t?.primaryDomain,
+      ownerEmail: t?.ownerEmail,
+      createdAt: standalone.clientSignedAt || t?.createdAt || new Date().toISOString(),
+      contractNumber: standalone.contractNumber || `MCD/PNW/${tid.toUpperCase()}/2026`,
+      verificationStatus,
+      contractData: standalone,
+    });
+  }
+
+  const priorityRank: Record<SuperAdminContractListItemRecord['verificationStatus'], number> = {
+    pending_verification: 0,
+    rejected: 1,
+    unsigned: 2,
+    verified: 3,
+  };
+
+  items.sort((a, b) => {
+    const rankDiff = priorityRank[a.verificationStatus] - priorityRank[b.verificationStatus];
+    if (rankDiff !== 0) return rankDiff;
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+
+  return { contracts: items, platformBilling };
+}
+
+export async function verifySuperAdminContract(params: {
+  key: string;
+  verifiedByName?: string;
+  verificationNotes?: string;
+  providerSignatureDataUrl?: string;
+}): Promise<SuperAdminContractListItemRecord> {
+  const key = String(params.key || '').trim();
+  const nowIso = new Date().toISOString();
+  const billingCfg = await readPlatformBillingConfig();
+  const verifiedBy = String(params.verifiedByName || 'Super Admin').trim().slice(0, 120);
+  const verificationNotes = params.verificationNotes
+    ? String(params.verificationNotes).trim().slice(0, 500)
+    : undefined;
+  const customProviderSig = params.providerSignatureDataUrl
+    ? sanitizeSignatureUrl(params.providerSignatureDataUrl)
+    : undefined;
+
+  if (key.startsWith('order:')) {
+    const orderId = key.slice('order:'.length);
+    const orders = await readSubscriptionOrders();
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) {
+      throw new Error('Kontrak order tidak ditemukan.');
+    }
+    const base = target.contractData;
+    if (!base?.clientSignatureDataUrl) {
+      throw new Error('Kontrak ini belum ditandatangani oleh Owner studio.');
+    }
+    const providerSig =
+      customProviderSig || base.providerSignatureDataUrl || billingCfg.providerSignatureDataUrl;
+    const updatedContract: SubscriptionContractSignatureRecord = {
+      ...base,
+      orderId: target.id,
+      verificationStatus: 'verified',
+      verifiedAt: nowIso,
+      verifiedBy,
+      verificationNotes,
+      rejectedAt: undefined,
+      rejectionReason: undefined,
+      providerSignatureDataUrl: providerSig,
+      providerSignedAt: providerSig ? base.providerSignedAt || nowIso : base.providerSignedAt,
+      providerSignedByName:
+        base.providerSignedByName || billingCfg.providerName || 'Media Creative Digital',
+      signatureHash:
+        base.signatureHash ||
+        `SIG-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`,
+    };
+    const updatedOrder: TenantSubscriptionOrderRecord = {
+      ...target,
+      contractData: updatedContract,
+    };
+    await persistSubscriptionOrders(orders.map((o) => (o.id === target.id ? updatedOrder : o)));
+    const tenantSnapshot = await readTenantSubscriptionContract(target.tenantId);
+    if (
+      !tenantSnapshot ||
+      tenantSnapshot.orderId === target.id ||
+      tenantSnapshot.contractNumber === updatedContract.contractNumber
+    ) {
+      await persistTenantContractEntry(target.tenantId, updatedContract);
+    }
+    const { contracts } = await listAllContractsForSuperAdmin();
+    const refreshed = contracts.find((c) => c.key === key);
+    if (refreshed) return refreshed;
+  } else if (key.startsWith('tenant:')) {
+    const tid = sanitizeTenantId(key.slice('tenant:'.length));
+    const base = await readTenantSubscriptionContract(tid);
+    if (!base || !base.clientSignatureDataUrl) {
+      throw new Error('Kontrak tenant belum ditandatangani oleh Owner studio.');
+    }
+    const providerSig =
+      customProviderSig || base.providerSignatureDataUrl || billingCfg.providerSignatureDataUrl;
+    const updatedContract: SubscriptionContractSignatureRecord = {
+      ...base,
+      verificationStatus: 'verified',
+      verifiedAt: nowIso,
+      verifiedBy,
+      verificationNotes,
+      rejectedAt: undefined,
+      rejectionReason: undefined,
+      providerSignatureDataUrl: providerSig,
+      providerSignedAt: providerSig ? base.providerSignedAt || nowIso : base.providerSignedAt,
+      providerSignedByName:
+        base.providerSignedByName || billingCfg.providerName || 'Media Creative Digital',
+      signatureHash:
+        base.signatureHash ||
+        `SIG-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`,
+    };
+    await persistTenantContractEntry(tid, updatedContract);
+    if (updatedContract.orderId) {
+      const orders = await readSubscriptionOrders();
+      const linked = orders.find((o) => o.id === updatedContract.orderId);
+      if (linked) {
+        await persistSubscriptionOrders(
+          orders.map((o) => (o.id === linked.id ? { ...o, contractData: updatedContract } : o))
+        );
+      }
+    }
+    const { contracts } = await listAllContractsForSuperAdmin();
+    const refreshed = contracts.find((c) => c.key === key);
+    if (refreshed) return refreshed;
+  }
+
+  throw new Error('Kontrak tidak ditemukan atau format kunci tidak valid.');
+}
+
+export async function rejectSuperAdminContract(params: {
+  key: string;
+  reason?: string;
+}): Promise<SuperAdminContractListItemRecord> {
+  const key = String(params.key || '').trim();
+  const nowIso = new Date().toISOString();
+  const rejectionReason =
+    String(params.reason || '').trim().slice(0, 500) ||
+    'Tanda tangan atau data identitas perlu diperbaiki oleh Owner studio.';
+
+  if (key.startsWith('order:')) {
+    const orderId = key.slice('order:'.length);
+    const orders = await readSubscriptionOrders();
+    const target = orders.find((o) => o.id === orderId);
+    if (!target || !target.contractData?.clientSignatureDataUrl) {
+      throw new Error('Kontrak order yang dapat ditolak tidak ditemukan.');
+    }
+    const updatedContract: SubscriptionContractSignatureRecord = {
+      ...target.contractData,
+      verificationStatus: 'rejected',
+      rejectedAt: nowIso,
+      rejectionReason,
+      verifiedAt: undefined,
+      verifiedBy: undefined,
+    };
+    const updatedOrder: TenantSubscriptionOrderRecord = {
+      ...target,
+      contractData: updatedContract,
+    };
+    await persistSubscriptionOrders(orders.map((o) => (o.id === target.id ? updatedOrder : o)));
+    const tenantSnapshot = await readTenantSubscriptionContract(target.tenantId);
+    if (
+      tenantSnapshot &&
+      (tenantSnapshot.orderId === target.id ||
+        tenantSnapshot.contractNumber === updatedContract.contractNumber)
+    ) {
+      await persistTenantContractEntry(target.tenantId, updatedContract);
+    }
+    const { contracts } = await listAllContractsForSuperAdmin();
+    const refreshed = contracts.find((c) => c.key === key);
+    if (refreshed) return refreshed;
+  } else if (key.startsWith('tenant:')) {
+    const tid = sanitizeTenantId(key.slice('tenant:'.length));
+    const base = await readTenantSubscriptionContract(tid);
+    if (!base || !base.clientSignatureDataUrl) {
+      throw new Error('Kontrak tenant yang dapat ditolak tidak ditemukan.');
+    }
+    const updatedContract: SubscriptionContractSignatureRecord = {
+      ...base,
+      verificationStatus: 'rejected',
+      rejectedAt: nowIso,
+      rejectionReason,
+      verifiedAt: undefined,
+      verifiedBy: undefined,
+    };
+    await persistTenantContractEntry(tid, updatedContract);
+    if (updatedContract.orderId) {
+      const orders = await readSubscriptionOrders();
+      const linked = orders.find((o) => o.id === updatedContract.orderId);
+      if (linked) {
+        await persistSubscriptionOrders(
+          orders.map((o) => (o.id === linked.id ? { ...o, contractData: updatedContract } : o))
+        );
+      }
+    }
+    const { contracts } = await listAllContractsForSuperAdmin();
+    const refreshed = contracts.find((c) => c.key === key);
+    if (refreshed) return refreshed;
+  }
+
+  throw new Error('Kontrak tidak ditemukan atau format kunci tidak valid.');
 }

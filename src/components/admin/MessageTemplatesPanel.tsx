@@ -20,6 +20,7 @@ import {
 } from '../../lib/messageTemplates';
 import { createDirectWhatsAppUrl, formatIndonesianDate, formatRupiah, sendFonnteMessage } from '../../lib/fonnte';
 import { buildAuthHeaders } from '../../lib/authSession';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   Check,
   Clock,
@@ -131,6 +132,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
   onAddReminderLog,
   onFonnteGatewayUpdated,
 }) => {
+  const confirm = useConfirm();
   const initialMap = useMemo(() => mergeMessageTemplates(settings), [settings]);
   const [draftTemplates, setDraftTemplates] = useState<MessageTemplatesMap>(initialMap);
   const [selectedKey, setSelectedKey] = useState<MessageTemplateKey>('order_created');
@@ -353,7 +355,15 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
     });
   };
 
-  const handleResetSingle = () => {
+  const handleResetSingle = async () => {
+    const ok = await confirm({
+      title: 'Reset Template Pesan?',
+      description: `Isi pesan untuk template "${activeDef.label}" akan dikembalikan ke teks bawaan sistem.`,
+      variant: 'warning',
+      confirmLabel: 'Ya, Reset',
+      cancelLabel: 'Tidak',
+    });
+    if (!ok) return;
     setDraftTemplates((prev) => ({
       ...prev,
       [selectedKey]: {

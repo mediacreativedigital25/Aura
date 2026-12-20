@@ -37,7 +37,16 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   if (!isOpen || !booking) return null;
 
   const cashAccounts = store.getCashAccounts();
-  const bankAccounts = cashAccounts.filter((acc) => acc.type === 'bank' && acc.isActive);
+  const bankAccounts = cashAccounts.filter(
+    (acc) => acc.type === 'bank' && acc.isActive && acc.showInCheckout !== false
+  );
+  const qrisAccounts = cashAccounts.filter(
+    (acc) =>
+      acc.type === 'qris' &&
+      acc.isActive &&
+      acc.showInCheckout !== false &&
+      Boolean(acc.qrisImageUrl)
+  );
 
   const invoiceNumber =
     booking.inCode ||
@@ -211,8 +220,16 @@ Diskon            : ${discount > 0 ? `- ${formatRupiah(discount)}` : formatRupia
 *Netto            : ${formatRupiah(netto)}*
 ----------------------------------------
 *REKENING RESMI STUDIO:*
-BCA: 8820-3341-99 a.n Adinda Larasati
-Mandiri: 157-000-8812-44 a.n Adinda Larasati
+${
+  bankAccounts.length > 0
+    ? bankAccounts
+        .map(
+          (b) =>
+            `${b.name}: ${b.accountNumber || '-'}${b.accountHolder ? ` a.n ${b.accountHolder}` : ''}`
+        )
+        .join('\n')
+    : 'Hubungi admin untuk informasi rekening transfer.'
+}
 ----------------------------------------
 Terima kasih telah mempercayakan momen berharga Anda pada ${profile.atelierName}.`;
 
@@ -573,9 +590,31 @@ Silakan simpan faktur ini sebagai bukti transaksi resmi ${profile.atelierName}. 
                     </p>
                   ))
                 ) : (
-                  <p className="text-stone-500 italic">Belum ada rekening bank yang dikonfigurasi.</p>
+                  <p className="text-stone-500 italic">
+                    {qrisAccounts.length > 0
+                      ? 'Pembayaran tersedia melalui QRIS di bawah ini.'
+                      : 'Hubungi admin untuk informasi rekening transfer.'}
+                  </p>
                 )}
               </div>
+              {qrisAccounts.length > 0 && (
+                <div className="mt-2.5 pt-2.5 border-t border-stone-200/70 flex items-center gap-2.5">
+                  <img
+                    src={qrisAccounts[0].qrisImageUrl}
+                    alt={`QRIS ${qrisAccounts[0].name}`}
+                    className="w-16 h-16 rounded-lg border border-stone-200 bg-white object-contain shrink-0"
+                  />
+                  <div className="text-[10px] text-stone-600 leading-snug">
+                    <span className="font-semibold text-stone-800 block">
+                      {qrisAccounts[0].name}
+                    </span>
+                    {qrisAccounts[0].accountHolder && (
+                      <span className="block">{qrisAccounts[0].accountHolder}</span>
+                    )}
+                    <span className="block text-stone-500">Scan QRIS untuk pembayaran instan</span>
+                  </div>
+                </div>
+              )}
               <p className="mt-2 text-[10px] text-stone-500 italic">
                 *Mohon cantumkan nomor invoice ({invoiceNumber}) pada berita transfer.
               </p>

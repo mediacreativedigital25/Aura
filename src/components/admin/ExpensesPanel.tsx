@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { AuthUser, CashBankAccount, ExpenseItem } from '../../types/mua';
 import { formatRupiah } from '../../lib/fonnte';
-import { generateNextExpenseCode } from '../../lib/documentCodes';
+import { generateNextExpenseCode, sortByNewestCodeOrDate } from '../../lib/documentCodes';
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { AdminFilterToolbar, ADMIN_SELECT_CLS } from './AdminFilterToolbar';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   Receipt,
   Plus,
@@ -84,6 +85,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
   onDeleteExpense,
   authToken,
 }) => {
+  const confirm = useConfirm();
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -110,17 +112,20 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
 
   const filteredExpenses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return expenses.filter((exp) => {
-      const matchType = typeFilter === 'all' || exp.expenseType === typeFilter;
-      const matchStatus = statusFilter === 'all' || exp.status === statusFilter;
-      const matchSearch =
-        !q ||
-        exp.expenseCode.toLowerCase().includes(q) ||
-        exp.title.toLowerCase().includes(q) ||
-        (exp.description || '').toLowerCase().includes(q) ||
-        exp.expenseType.toLowerCase().includes(q);
-      return matchType && matchStatus && matchSearch;
-    });
+    return sortByNewestCodeOrDate(
+      expenses.filter((exp) => {
+        const matchType = typeFilter === 'all' || exp.expenseType === typeFilter;
+        const matchStatus = statusFilter === 'all' || exp.status === statusFilter;
+        const matchSearch =
+          !q ||
+          exp.expenseCode.toLowerCase().includes(q) ||
+          exp.title.toLowerCase().includes(q) ||
+          (exp.description || '').toLowerCase().includes(q) ||
+          exp.expenseType.toLowerCase().includes(q);
+        return matchType && matchStatus && matchSearch;
+      }),
+      (exp) => exp.expenseCode
+    );
   }, [expenses, typeFilter, statusFilter, searchQuery]);
 
   // Total amount calculated only from approved/paid expenses
@@ -222,8 +227,16 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleApproveFromModal = () => {
+  const handleApproveFromModal = async () => {
     if (!editingExpense || !isOwnerOrSuperAdmin) return;
+    const ok = await confirm({
+      title: `Setujui Pengeluaran "${formTitle.trim() || editingExpense.title}"?`,
+      description: `Pengeluaran sebesar ${formatRupiah(Number(formAmount) || 0)} akan disetujui dan langsung mempengaruhi saldo kas/bank.`,
+      confirmLabel: 'Ya, Setujui',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
     const selectedAccount = cashAccounts.find((a) => a.id === formAccountId);
     const updated: ExpenseItem = {
       ...editingExpense,
@@ -243,8 +256,16 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     setModalOpen(false);
   };
 
-  const handleRejectFromModal = () => {
+  const handleRejectFromModal = async () => {
     if (!editingExpense || !isOwnerOrSuperAdmin) return;
+    const ok = await confirm({
+      title: `Tolak Pengeluaran "${formTitle.trim() || editingExpense.title}"?`,
+      description: 'Pengajuan pengeluaran ini akan ditandai sebagai Ditolak.',
+      confirmLabel: 'Ya, Tolak',
+      cancelLabel: 'Tidak',
+      variant: 'danger',
+    });
+    if (!ok) return;
     const selectedAccount = cashAccounts.find((a) => a.id === formAccountId);
     const updated: ExpenseItem = {
       ...editingExpense,
@@ -560,11 +581,17 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                             <button
                               type="button"
                               disabled={isApprovedLocked}
-                              onClick={() => {
+                              onClick={async () => {
                                 if (isApprovedLocked) return;
-                                if (confirm(`Hapus pengeluaran "${exp.title}" (${exp.expenseCode})?`)) {
-                                  onDeleteExpense(exp.id);
-                                }
+                                const ok = await confirm({
+                                  title: `Hapus Pengeluaran "${exp.title}"?`,
+                                  description: `Catatan pengeluaran (${exp.expenseCode}) akan dihapus permanen.`,
+                                  confirmLabel: 'Ya, Hapus',
+                                  cancelLabel: 'Tidak',
+                                  variant: 'danger',
+                                });
+                                if (!ok) return;
+                                onDeleteExpense(exp.id);
                               }}
                               className={`p-1.5 rounded-md transition-colors ${
                                 isApprovedLocked

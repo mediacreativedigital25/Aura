@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { AuthUser, UserRole } from '../../types/mua';
+import { AuthUser, TenantRecord, UserRole } from '../../types/mua';
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { buildAuthHeaders, updateAuthUser } from '../../lib/authSession';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   AdminFilterToolbar,
   AdminPaginationFooter,
@@ -25,13 +26,19 @@ import {
   Phone,
   X,
   ArrowRight,
+  Key,
+  MessageCircle,
+  Copy,
+  Check,
 } from 'lucide-react';
+import { renderMessageTemplate, DEFAULT_MESSAGE_TEMPLATES } from '../../lib/messageTemplates';
 
 interface UserManagementPanelProps {
   authToken: string;
   currentUser: AuthUser;
   showUserDirectory: boolean;
   activeTenantId?: string;
+  tenants?: TenantRecord[];
   onProfileUpdated?: (updatedUser: AuthUser) => void;
   onOpenAccountSecurity?: () => void;
 }
@@ -43,14 +50,28 @@ const ROLE_BADGE_STYLES: Record<UserRole, string> = {
   Client: 'bg-[#F5F5F5] text-[#595959] border border-[#E6EBF1]',
 };
 
+const DEFAULT_FALLBACK_TENANT: TenantRecord = {
+  id: 'default',
+  tenantCode: '01',
+  slug: 'default',
+  name: 'Aura Atelier Makeup',
+  domains: ['aura.zyvora.my.id'],
+  primaryDomain: 'aura.zyvora.my.id',
+  status: 'active',
+  plan: 'Enterprise',
+  createdAt: '',
+};
+
 export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   authToken,
   currentUser,
   showUserDirectory,
   activeTenantId,
+  tenants,
   onProfileUpdated,
   onOpenAccountSecurity,
 }) => {
+  const confirm = useConfirm();
   const [users, setUsers] = useState<AuthUser[]>([]);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [createModalError, setCreateModalError] = useState('');
@@ -77,11 +98,18 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState<UserRole>('Admin');
+  const [newTenantId, setNewTenantId] = useState<string>(activeTenantId || 'default');
   const [isCreating, setIsCreating] = useState(false);
+  const [createdUserCredentialData, setCreatedUserCredentialData] = useState<{
+    user: AuthUser;
+    password: string;
+  } | null>(null);
+  const [copiedUserMsg, setCopiedUserMsg] = useState(false);
 
   // Users Directory Filter & Pagination
   const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<'all' | UserRole>('all');
+  const [userTenantFilter, setUserTenantFilter] = useState<string>('all');
   const [userPageSize, setUserPageSize] = useState<PageSizeOption>(10);
   const [userPage, setUserPage] = useState(1);
 
@@ -104,11 +132,31 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     ? ['Super Admin', 'Owner', 'Admin', 'Client']
     : ['Admin', 'Client'];
 
+  const tenantOptions: TenantRecord[] =
+    tenants && tenants.length > 0 ? tenants : [DEFAULT_FALLBACK_TENANT];
+
+  const getTenantLabel = (tenantId?: string): string => {
+    const tid = tenantId || 'default';
+    const found = tenantOptions.find((t) => t.id === tid);
+    if (!found) return tid;
+    const code = found.tenantCode || (found.id === 'default' ? '01' : '');
+    const domain = found.primaryDomain || found.domains?.[0] || '';
+    return `${code ? `[${code}] ` : ''}${found.name}${domain ? ` (${domain})` : ''}`;
+  };
+
+  const formatTenantOption = (t: TenantRecord): string => {
+    const code = t.tenantCode || (t.id === 'default' ? '01' : '');
+    const domain = t.primaryDomain || t.domains?.[0] || '';
+    const statusSuffix = t.status === 'suspended' ? ' • Suspended' : '';
+    return `${code ? `[${code}] ` : ''}${t.name}${domain ? ` (${domain})` : ''}${statusSuffix}`;
+  };
+
   const fetchUsers = useCallback(async () => {
     if (!showUserDirectory) return;
     setIsLoading(true);
     try {
-      const res = await fetch('/api/users', {
+      const endpoint = canManageAllRoles ? '/api/users?scope=all' : '/api/users';
+      const res = await fetch(endpoint, {
         credentials: 'same-origin',
         headers: buildAuthHeaders({}, authToken),
       });
@@ -129,7 +177,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [authToken, showUserDirectory, activeTenantId]);
+  }, [authToken, showUserDirectory, activeTenantId, canManageAllRoles]);
 
   useEffect(() => {
     fetchUsers();
@@ -216,6 +264,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     setNewEmail('');
     setNewPassword('');
     setNewRole('Admin');
+    setNewTenantId(activeTenantId || 'default');
     setIsCreateModalOpen(true);
   };
 
@@ -225,17 +274,21 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     setCreateModalError('');
     setIsCreating(true);
     try {
+      const payload: Record<string, string> = {
+        name: newName,
+        username: newUsername,
+        email: newEmail,
+        password: newPassword,
+        role: newRole,
+      };
+      if (canManageAllRoles) {
+        payload.tenantId = newRole === 'Super Admin' ? 'default' : newTenantId;
+      }
       const res = await fetch('/api/users', {
         method: 'POST',
         credentials: 'same-origin',
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
-        body: JSON.stringify({
-          name: newName,
-          username: newUsername,
-          email: newEmail,
-          password: newPassword,
-          role: newRole,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -243,14 +296,25 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
         return;
       }
       setUsers((prev) => [...prev, data.user]);
+      const savedPassword = newPassword;
       setNewName('');
       setNewUsername('');
       setNewEmail('');
       setNewPassword('');
       setIsCreateModalOpen(false);
+      if (data?.user && (data.user.role === 'Admin' || data.user.role === 'Client')) {
+        setCreatedUserCredentialData({
+          user: data.user,
+          password: savedPassword,
+        });
+      }
+      const assignedLabel =
+        canManageAllRoles && data.user.role !== 'Super Admin'
+          ? ` di ${getTenantLabel(data.user.tenantId)}`
+          : '';
       setStatusBanner({
         type: 'success',
-        message: `Akun ${data.user.name} (${data.user.role}) berhasil ditambahkan.`,
+        message: `Akun ${data.user.name} (${data.user.role}) berhasil ditambahkan${assignedLabel}.`,
       });
     } catch {
       setCreateModalError('Terjadi kesalahan jaringan saat membuat akun.');
@@ -289,6 +353,37 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     }
   };
 
+  const handleUpdateTenant = async (target: AuthUser, nextTenantId: string) => {
+    if (!canManageAllRoles) return;
+    setStatusBanner(null);
+    try {
+      const res = await fetch(`/api/users/${target.id}`, {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
+        body: JSON.stringify({ tenantId: nextTenantId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusBanner({
+          type: 'error',
+          message: data.error || 'Gagal memindahkan tenant akun.',
+        });
+        return;
+      }
+      setUsers((prev) => prev.map((u) => (u.id === target.id ? data.user : u)));
+      setStatusBanner({
+        type: 'success',
+        message: `Penempatan tenant untuk ${data.user.name} diperbarui ke ${getTenantLabel(data.user.tenantId)}.`,
+      });
+    } catch {
+      setStatusBanner({
+        type: 'error',
+        message: 'Gagal menghubungi server untuk memindahkan tenant akun.',
+      });
+    }
+  };
+
   const handleResetUserPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetTarget) return;
@@ -323,6 +418,14 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   };
 
   const handleDeleteUser = async (target: AuthUser) => {
+    const ok = await confirm({
+      title: `Hapus Akun "${target.name}"?`,
+      description: `Akun ${target.email} (${target.role}) akan dihapus permanen dan tidak bisa login kembali.`,
+      confirmLabel: 'Ya, Hapus',
+      cancelLabel: 'Tidak',
+      variant: 'danger',
+    });
+    if (!ok) return;
     setStatusBanner(null);
     try {
       const res = await fetch(`/api/users/${target.id}`, {
@@ -743,6 +846,9 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
             const q = userSearch.trim().toLowerCase();
             const filteredUsers = users.filter((u) => {
               if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
+              if (canManageAllRoles && userTenantFilter !== 'all') {
+                if ((u.tenantId || 'default') !== userTenantFilter) return false;
+              }
               if (q) {
                 const matchName = u.name.toLowerCase().includes(q);
                 const matchUser = u.username.toLowerCase().includes(q);
@@ -752,7 +858,11 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
               return true;
             });
             const pagedUsers = paginateList(filteredUsers, userPageSize, userPage);
-            const hasUserFilters = Boolean(userSearch.trim() || userRoleFilter !== 'all');
+            const hasUserFilters = Boolean(
+              userSearch.trim() ||
+                userRoleFilter !== 'all' ||
+                (canManageAllRoles && userTenantFilter !== 'all')
+            );
 
             return (
               <div className="space-y-4">
@@ -764,21 +874,41 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                   }}
                   searchPlaceholder="Cari nama, username, atau email pengguna..."
                   filters={
-                    <select
-                      value={userRoleFilter}
-                      onChange={(e) => {
-                        setUserRoleFilter(e.target.value as 'all' | UserRole);
-                        setUserPage(1);
-                      }}
-                      className={ADMIN_SELECT_CLS}
-                      aria-label="Filter Role Pengguna"
-                    >
-                      <option value="all">Semua Role</option>
-                      <option value="Super Admin">Super Admin</option>
-                      <option value="Owner">Owner</option>
-                      <option value="Admin">Admin</option>
-                      <option value="Client">Client</option>
-                    </select>
+                    <>
+                      <select
+                        value={userRoleFilter}
+                        onChange={(e) => {
+                          setUserRoleFilter(e.target.value as 'all' | UserRole);
+                          setUserPage(1);
+                        }}
+                        className={ADMIN_SELECT_CLS}
+                        aria-label="Filter Role Pengguna"
+                      >
+                        <option value="all">Semua Role</option>
+                        <option value="Super Admin">Super Admin</option>
+                        <option value="Owner">Owner</option>
+                        <option value="Admin">Admin</option>
+                        <option value="Client">Client</option>
+                      </select>
+                      {canManageAllRoles && (
+                        <select
+                          value={userTenantFilter}
+                          onChange={(e) => {
+                            setUserTenantFilter(e.target.value);
+                            setUserPage(1);
+                          }}
+                          className={ADMIN_SELECT_CLS}
+                          aria-label="Filter Tenant Aktif"
+                        >
+                          <option value="all">Semua Tenant</option>
+                          {tenantOptions.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {formatTenantOption(t)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </>
                   }
                   pageSize={userPageSize}
                   onPageSizeChange={(size) => {
@@ -789,6 +919,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                   onReset={() => {
                     setUserSearch('');
                     setUserRoleFilter('all');
+                    setUserTenantFilter('all');
                     setUserPage(1);
                   }}
                   actionsRight={
@@ -833,6 +964,9 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                           <th className="p-3.5">Nama &amp; Email</th>
                           <th className="p-3.5">Username</th>
                           <th className="p-3.5">Role</th>
+                          {canManageAllRoles && (
+                            <th className="p-3.5">Tenant Aktif</th>
+                          )}
                           <th className="p-3.5 text-right">Aksi</th>
                         </tr>
                       </thead>
@@ -877,6 +1011,39 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                                   </span>
                                 )}
                               </td>
+                              {canManageAllRoles && (
+                                <td className="p-3.5">
+                                  {u.role === 'Super Admin' ? (
+                                    <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF] whitespace-nowrap">
+                                      Semua Tenant (01)
+                                    </span>
+                                  ) : editable && !isSelf ? (
+                                    <select
+                                      value={u.tenantId || 'default'}
+                                      onChange={(e) => handleUpdateTenant(u, e.target.value)}
+                                      className="max-w-[240px] px-2.5 py-1 text-xs border border-[#E6EBF1] rounded-lg bg-white text-[#262626] focus:outline-none focus:border-[#1677FF]"
+                                      aria-label={`Tenant aktif untuk ${u.name}`}
+                                    >
+                                      {!tenantOptions.some(
+                                        (t) => t.id === (u.tenantId || 'default')
+                                      ) && (
+                                        <option value={u.tenantId || 'default'}>
+                                          {u.tenantId || 'default'}
+                                        </option>
+                                      )}
+                                      {tenantOptions.map((t) => (
+                                        <option key={t.id} value={t.id}>
+                                          {formatTenantOption(t)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <span className="text-xs text-[#595959]">
+                                      {getTenantLabel(u.tenantId)}
+                                    </span>
+                                  )}
+                                </td>
+                              )}
                               <td className="p-3.5 text-right">
                                 <div className="inline-flex items-center gap-1.5">
                                   {editable && (
@@ -910,7 +1077,10 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                         })}
                         {filteredUsers.length === 0 && !isLoading && (
                           <tr>
-                            <td colSpan={4} className="p-6 text-center text-[#8C8C8C]">
+                            <td
+                              colSpan={canManageAllRoles ? 5 : 4}
+                              className="p-6 text-center text-[#8C8C8C]"
+                            >
                               {hasUserFilters
                                 ? 'Tidak ada pengguna yang cocok dengan filter.'
                                 : 'Belum ada data pengguna.'}
@@ -1068,6 +1238,35 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                 </div>
               </div>
 
+              {canManageAllRoles && (
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1">
+                    Tenant Aktif (Penempatan Akun) *
+                  </label>
+                  <select
+                    value={newRole === 'Super Admin' ? 'default' : newTenantId}
+                    onChange={(e) => setNewTenantId(e.target.value)}
+                    disabled={newRole === 'Super Admin'}
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] bg-white focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15 disabled:bg-[#F5F5F5] disabled:text-[#8C8C8C] disabled:cursor-not-allowed"
+                  >
+                    {newRole === 'Super Admin' ? (
+                      <option value="default">Semua Tenant (Platform / 01)</option>
+                    ) : (
+                      tenantOptions.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {formatTenantOption(t)}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <p className="mt-1 text-[11px] text-[#8C8C8C]">
+                    {newRole === 'Super Admin'
+                      ? 'Akun Super Admin memiliki akses lintas semua tenant dan selalu ditempatkan di platform utama.'
+                      : 'Tentukan tenant mana akun ini dapat masuk dan mengelola datanya.'}
+                  </p>
+                </div>
+              )}
+
               <div>
                 <label className="block font-semibold text-[#595959] mb-1">
                   Password Awal *
@@ -1152,6 +1351,145 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* User Credential Notification Modal */}
+      {createdUserCredentialData && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl max-w-xl w-full shadow-2xl border border-[#E6EBF1] overflow-hidden text-xs my-auto">
+            <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Key className="w-4 h-4 text-[#1677FF]" />
+                <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
+                  Notifikasi Kredensial Akun {createdUserCredentialData.user.role} Baru
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreatedUserCredentialData(null)}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="p-3.5 rounded-xl bg-[#F6FFED] border border-[#B7EB8F] text-[#237804] space-y-1">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-[#389E0D]" />
+                  <span>Akun {createdUserCredentialData.user.role} &quot;{createdUserCredentialData.user.name}&quot; Berhasil Dibuat!</span>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  Berikut adalah rincian kredensial akun yang dapat dikirimkan kepada {createdUserCredentialData.user.role}.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
+                <div className="p-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg space-y-1">
+                  <span className="text-[#8C8C8C] block uppercase font-sans text-[10px]">Akses Login</span>
+                  <div className="text-slate-800 font-semibold truncate">
+                    Role: {createdUserCredentialData.user.role}
+                  </div>
+                  <div className="text-slate-600 truncate">
+                    Login: {typeof window !== 'undefined' ? window.location.origin : ''}/?tenant={createdUserCredentialData.user.tenantId || 'default'}/dashboard/
+                  </div>
+                </div>
+                <div className="p-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg space-y-1">
+                  <span className="text-[#8C8C8C] block uppercase font-sans text-[10px]">Kredensial Pengguna</span>
+                  <div className="text-slate-800 font-semibold truncate">
+                    Email: {createdUserCredentialData.user.email}
+                  </div>
+                  <div className="text-slate-800 font-semibold truncate">
+                    Password: {createdUserCredentialData.password}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#595959] mb-1">
+                  Template Pesan Notifikasi:
+                </label>
+                <div className="p-4 bg-[#EFEAE2] rounded-xl border border-[#E6EBF1] max-h-48 overflow-y-auto">
+                  <div className="bg-white rounded-lg p-3 text-[12px] font-mono whitespace-pre-wrap text-slate-800 leading-relaxed">
+                    {renderMessageTemplate(
+                      DEFAULT_MESSAGE_TEMPLATES.user_created_credential.content,
+                      {},
+                      { atelierName: getTenantLabel(createdUserCredentialData.user.tenantId) },
+                      {
+                        userName: createdUserCredentialData.user.name,
+                        userEmail: createdUserCredentialData.user.email,
+                        username: createdUserCredentialData.user.username,
+                        userPassword: createdUserCredentialData.password,
+                        role: createdUserCredentialData.user.role,
+                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdUserCredentialData.user.tenantId || 'default'}/dashboard/`,
+                      }
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-[#F0F0F0] flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = renderMessageTemplate(
+                      DEFAULT_MESSAGE_TEMPLATES.user_created_credential.content,
+                      {},
+                      { atelierName: getTenantLabel(createdUserCredentialData.user.tenantId) },
+                      {
+                        userName: createdUserCredentialData.user.name,
+                        userEmail: createdUserCredentialData.user.email,
+                        username: createdUserCredentialData.user.username,
+                        userPassword: createdUserCredentialData.password,
+                        role: createdUserCredentialData.user.role,
+                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdUserCredentialData.user.tenantId || 'default'}/dashboard/`,
+                      }
+                    );
+                    navigator.clipboard.writeText(text);
+                    setCopiedUserMsg(true);
+                    setTimeout(() => setCopiedUserMsg(false), 2000);
+                  }}
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors"
+                >
+                  {copiedUserMsg ? <Check className="w-3.5 h-3.5 text-[#389E0D]" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedUserMsg ? 'Pesan Disalin!' : 'Salin Teks Pesan'}</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(
+                      renderMessageTemplate(
+                        DEFAULT_MESSAGE_TEMPLATES.user_created_credential.content,
+                        {},
+                        { atelierName: getTenantLabel(createdUserCredentialData.user.tenantId) },
+                        {
+                          userName: createdUserCredentialData.user.name,
+                          userEmail: createdUserCredentialData.user.email,
+                          username: createdUserCredentialData.user.username,
+                          userPassword: createdUserCredentialData.password,
+                          role: createdUserCredentialData.user.role,
+                          loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdUserCredentialData.user.tenantId || 'default'}/dashboard/`,
+                        }
+                      )
+                    )}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Kirim via WhatsApp</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setCreatedUserCredentialData(null)}
+                    className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors"
+                  >
+                    Selesai
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}

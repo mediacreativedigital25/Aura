@@ -30,6 +30,7 @@ import {
   isSectionStyleCustomized,
   resolveSectionStyles,
 } from '../../lib/homepageStyles';
+import { useConfirm } from '../common/ConfirmDialog';
 
 interface SectionStyleEditorProps {
   sectionKey: HomepageSectionKey;
@@ -68,6 +69,7 @@ export const SectionStyleEditor: React.FC<SectionStyleEditorProps> = ({
   previewSample,
   onChange,
 }) => {
+  const confirm = useConfirm();
   const currentStyle: SectionStyleConfig = style || {};
   const palette = SECTION_DEFAULT_PALETTES[sectionKey];
   const resolved = resolveSectionStyles(sectionKey, currentStyle);
@@ -98,7 +100,15 @@ export const SectionStyleEditor: React.FC<SectionStyleEditorProps> = ({
     });
   };
 
-  const handleResetSectionStyle = () => {
+  const handleResetSectionStyle = async () => {
+    const ok = await confirm({
+      title: `Reset Gaya "${sectionLabel}"?`,
+      description: `Warna, tipografi, dan tata letak khusus pada bagian "${sectionLabel}" akan dikembalikan ke standar bawaan.`,
+      variant: 'warning',
+      confirmLabel: 'Ya, Reset',
+      cancelLabel: 'Tidak',
+    });
+    if (!ok) return;
     onChange(undefined);
   };
 

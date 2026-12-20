@@ -8,6 +8,7 @@ import {
   paginateList,
   PageSizeOption,
 } from './AdminFilterToolbar';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   Plus,
   Edit,
@@ -44,6 +45,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
   onSaveEventTypes,
   onNavigateToPackages,
 }) => {
+  const confirm = useConfirm();
   const isCategoryMode = mode === 'categories';
   const items = isCategoryMode ? categories : eventTypes;
 
@@ -158,7 +160,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
     }
   };
 
-  const handleDelete = (item: ServiceCategoryItem | EventTypeItem) => {
+  const handleDelete = async (item: ServiceCategoryItem | EventTypeItem) => {
     const usage = getUsageCount(item.id);
     if (usage > 0) {
       setErrorBanner(
@@ -166,6 +168,15 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
       );
       return;
     }
+    const label = isCategoryMode ? 'Kategori' : 'Jenis Acara';
+    const ok = await confirm({
+      title: `Hapus ${label}?`,
+      description: `${label} "${item.name}" akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.`,
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus',
+      cancelLabel: 'Tidak',
+    });
+    if (!ok) return;
     const nextList = items.filter((it) => it.id !== item.id);
     if (isCategoryMode) {
       onSaveCategories(nextList);

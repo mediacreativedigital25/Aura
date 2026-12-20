@@ -12,10 +12,14 @@ import {
   Upload,
   Route,
   Trash2,
+  Info,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { WilayahSelector } from '../common/WilayahSelector';
 import { generateGoogleMapsUrl } from '../../lib/wilayah';
+import { useConfirm } from '../common/ConfirmDialog';
 
 interface StudioProfileEditorProps {
   profile: MUAProfile;
@@ -82,6 +86,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
   onSaveProfile,
   onPreviewHomepage,
 }) => {
+  const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState<ProfileTabKey>('profile');
   const [profileDraft, setProfileDraft] = useState<ProfileDraft>(() => pickProfileDraft(profile));
   const [addressDraft, setAddressDraft] = useState<AddressDraft>(() => pickAddressDraft(profile));
@@ -92,6 +97,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
   const [isUploadingLogo, setIsUploadingLogo] = useState<boolean>(false);
   const [isUploadingPortrait, setIsUploadingPortrait] = useState<boolean>(false);
   const [isUploadingHero, setIsUploadingHero] = useState<boolean>(false);
+  const [showLogoGuide, setShowLogoGuide] = useState<boolean>(true);
 
   // Sinkronkan hanya bagian profil saat field profil berubah, tanpa menghapus draf alamat yang belum disimpan
   useEffect(() => {
@@ -161,7 +167,15 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
     setTimeout(() => setProfileNotice(''), 4000);
   };
 
-  const handleResetProfileTab = () => {
+  const handleResetProfileTab = async () => {
+    const ok = await confirm({
+      title: 'Reset Draf Profil Studio?',
+      description: 'Perubahan yang belum disimpan pada tab Profil Studio akan dibuang dan dikembalikan ke data tersimpan.',
+      variant: 'warning',
+      confirmLabel: 'Ya, Reset',
+      cancelLabel: 'Tidak',
+    });
+    if (!ok) return;
     setProfileDraft(pickProfileDraft(profile));
     setValidationError('');
     setUploadError('');
@@ -191,7 +205,15 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
     setTimeout(() => setAddressNotice(''), 4000);
   };
 
-  const handleResetAddressTab = () => {
+  const handleResetAddressTab = async () => {
+    const ok = await confirm({
+      title: 'Reset Draf Alamat & Lokasi?',
+      description: 'Perubahan yang belum disimpan pada tab Alamat & Lokasi akan dibuang dan dikembalikan ke data tersimpan.',
+      variant: 'warning',
+      confirmLabel: 'Ya, Reset',
+      cancelLabel: 'Tidak',
+    });
+    if (!ok) return;
     setAddressDraft(pickAddressDraft(profile));
     setValidationError('');
     setAddressNotice('Draf Alamat & Lokasi dikembalikan ke data tersimpan.');
@@ -419,26 +441,42 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
             </div>
 
             {/* Logo Brand (Navbar, Footer, Dashboard & Faktur) */}
-            <div className="p-4 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1] space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="p-4 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1] space-y-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <span className="text-xs font-semibold text-[#262626] block">
                     Logo Brand (Navbar, Footer, Dashboard &amp; Faktur)
                   </span>
                   <span className="text-[11px] text-[#8C8C8C]">
-                    Mendukung PNG transparan, SVG, JPG, atau WebP. Tersimpan otomatis ke Cloudflare R2.
+                    Mendukung PNG transparan, SVG, JPG, atau WebP. Otomatis dikonversi ke WebP (maks lebar 480 px) &amp; tersimpan ke Cloudflare R2.
                   </span>
                 </div>
-                {profileDraft.brandLogo && (
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setProfileDraft({ ...profileDraft, brandLogo: '' })}
-                    className="text-[11px] text-[#CF1322] hover:underline font-medium inline-flex items-center gap-1 shrink-0"
+                    onClick={() => setShowLogoGuide((prev) => !prev)}
+                    aria-expanded={showLogoGuide}
+                    className="text-[11px] text-[#1677FF] hover:text-[#0958D9] font-medium inline-flex items-center gap-1"
                   >
-                    <Trash2 className="w-3 h-3" />
-                    <span>Hapus Logo</span>
+                    <Info className="w-3.5 h-3.5" />
+                    <span>{showLogoGuide ? 'Sembunyikan Panduan' : 'Panduan Ukuran Logo'}</span>
+                    {showLogoGuide ? (
+                      <ChevronUp className="w-3 h-3" />
+                    ) : (
+                      <ChevronDown className="w-3 h-3" />
+                    )}
                   </button>
-                )}
+                  {profileDraft.brandLogo && (
+                    <button
+                      type="button"
+                      onClick={() => setProfileDraft({ ...profileDraft, brandLogo: '' })}
+                      className="text-[11px] text-[#CF1322] hover:underline font-medium inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Hapus Logo</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
@@ -485,6 +523,130 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                   />
                 </div>
               </div>
+
+              {/* Pratinjau Mini Langsung (Navbar, Sidebar, Footer) */}
+              {profileDraft.brandLogo && (
+                <div className="space-y-2 pt-2 border-t border-[#E6EBF1]">
+                  <span className="text-[11px] font-semibold text-[#595959] block">
+                    Pratinjau Tampilan Logo (sebelum disimpan)
+                  </span>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    <div className="rounded-lg border border-[#E6EBF1] bg-white px-3 py-2.5 space-y-1.5 min-w-0">
+                      <span className="text-[10px] uppercase tracking-wider font-semibold text-[#8C8C8C] block">
+                        Navbar Publik (Terang)
+                      </span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <img
+                          src={profileDraft.brandLogo}
+                          alt="Pratinjau Navbar"
+                          className="h-7 sm:h-8 w-auto max-w-20 sm:max-w-28 object-contain shrink-0 rounded"
+                        />
+                        <span className="font-serif text-base text-stone-900 truncate">
+                          {profileDraft.atelierName || 'Nama Studio'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-[#E6EBF1] bg-white px-3 py-2.5 space-y-1.5 min-w-0">
+                      <span className="text-[10px] uppercase tracking-wider font-semibold text-[#8C8C8C] block">
+                        Sidebar Dashboard (Ringkas)
+                      </span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <img
+                          src={profileDraft.brandLogo}
+                          alt="Pratinjau Sidebar"
+                          className="h-8 w-auto max-w-14 object-contain shrink-0 rounded-lg border border-[#E6EBF1] bg-[#FAFAFA] p-0.5"
+                        />
+                        <span className="font-semibold text-xs text-slate-900 truncate">
+                          {profileDraft.atelierName || 'Nama Studio'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-stone-800 bg-stone-900 px-3 py-2.5 space-y-1.5 min-w-0">
+                      <span className="text-[10px] uppercase tracking-wider font-semibold text-stone-400 block">
+                        Footer Publik (Gelap)
+                      </span>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src={profileDraft.brandLogo}
+                          alt="Pratinjau Footer"
+                          className="h-10 w-auto max-w-36 object-contain shrink-0 rounded-md bg-white/95 p-1"
+                        />
+                        <span className="font-serif text-sm text-white truncate">
+                          {profileDraft.atelierName || 'Nama Studio'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Panduan Pemasangan & Ukuran Logo */}
+              {showLogoGuide && (
+                <div className="rounded-xl bg-white border border-[#D6E4FF] p-3.5 sm:p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#1677FF]">
+                    <Info className="w-4 h-4 shrink-0" />
+                    <span>Panduan Ukuran &amp; Pemasangan Logo</span>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-lg border border-[#F0F0F0]">
+                    <table className="w-full text-left text-[11px] min-w-[420px]">
+                      <thead className="bg-[#FAFAFA] text-[#595959] font-semibold border-b border-[#F0F0F0]">
+                        <tr>
+                          <th className="px-3 py-2">Lokasi Tampil</th>
+                          <th className="px-3 py-2">Ukuran Tampil</th>
+                          <th className="px-3 py-2">Catatan Latar</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F5F5F5] text-[#595959]">
+                        <tr>
+                          <td className="px-3 py-1.5 font-medium text-[#262626]">Navbar Publik (HP / Desktop)</td>
+                          <td className="px-3 py-1.5 tabular-nums">Tinggi 28–32 px · Lebar maks 80–112 px</td>
+                          <td className="px-3 py-1.5">Latar terang (sebelah nama studio)</td>
+                        </tr>
+                        <tr>
+                          <td className="px-3 py-1.5 font-medium text-[#262626]">Footer Publik</td>
+                          <td className="px-3 py-1.5 tabular-nums">Tinggi 40 px · Lebar maks 144 px</td>
+                          <td className="px-3 py-1.5">Latar gelap (otomatis kotak putih tipis)</td>
+                        </tr>
+                        <tr className="bg-[#FFFBE6]/40">
+                          <td className="px-3 py-1.5 font-medium text-[#262626]">Sidebar Dashboard</td>
+                          <td className="px-3 py-1.5 tabular-nums font-medium text-[#AD6800]">
+                            Tinggi 32 px · Lebar maks 56 px (paling sempit)
+                          </td>
+                          <td className="px-3 py-1.5">Latar abu muda + border tipis</td>
+                        </tr>
+                        <tr>
+                          <td className="px-3 py-1.5 font-medium text-[#262626]">Halaman Login</td>
+                          <td className="px-3 py-1.5 tabular-nums">Tinggi 32 px · Lebar maks 96 px</td>
+                          <td className="px-3 py-1.5">Latar terang (sebelah nama studio)</td>
+                        </tr>
+                        <tr>
+                          <td className="px-3 py-1.5 font-medium text-[#262626]">Faktur / Invoice</td>
+                          <td className="px-3 py-1.5 tabular-nums">Tinggi 48 px · Lebar maks 112 px</td>
+                          <td className="px-3 py-1.5">Latar putih (kop &amp; cetak)</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-[#595959]">
+                    <div className="rounded-lg bg-[#FAFAFA] border border-[#F0F0F0] p-2.5 leading-relaxed">
+                      <span className="font-semibold text-[#262626] block mb-0.5">
+                        Rasio &amp; Ukuran Kanvas Ideal
+                      </span>
+                      Gunakan ikon/monogram <strong>1:1</strong> (ideal <strong>256×256 – 480×480 px</strong>) agar tajam di semua titik. Jika logo horizontal, batasi rasio maks <strong>2:1</strong> (ideal <strong>480×240 px</strong>) agar tidak terlalu kecil di sidebar.
+                    </div>
+                    <div className="rounded-lg bg-[#FAFAFA] border border-[#F0F0F0] p-2.5 leading-relaxed">
+                      <span className="font-semibold text-[#262626] block mb-0.5">
+                        Format, Padding &amp; Warna
+                      </span>
+                      Pakai <strong>PNG / SVG transparan</strong> tanpa ruang kosong berlebih di pinggir gambar. Gunakan warna <strong>gelap atau berwarna</strong> (hindari putih polos) karena mayoritas area berlatar terang.
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -567,9 +729,14 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="p-3.5 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1] space-y-2.5">
-                <label className="block text-xs font-semibold text-[#262626]">
-                  Foto Portrait MUA / Studio
-                </label>
+                <div>
+                  <label className="block text-xs font-semibold text-[#262626]">
+                    Foto Portrait MUA / Studio
+                  </label>
+                  <p className="text-[10.5px] text-[#8C8C8C] mt-0.5">
+                    Rasio 1:1 (ideal 400×400 px). Tampil bulat 36–40 px pada kartu profil hero; pastikan wajah di tengah.
+                  </p>
+                </div>
                 <div className="flex items-center gap-3">
                   <img
                     src={profileDraft.portraitImage}
@@ -599,9 +766,14 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
               </div>
 
               <div className="p-3.5 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1] space-y-2.5">
-                <label className="block text-xs font-semibold text-[#262626]">
-                  Foto Banner / Hero Utama
-                </label>
+                <div>
+                  <label className="block text-xs font-semibold text-[#262626]">
+                    Foto Banner / Hero Utama
+                  </label>
+                  <p className="text-[10.5px] text-[#8C8C8C] mt-0.5">
+                    Rasio 3:4 (ideal 900×1200 px) di desktop / 4:3 di HP. Posisikan subjek di atas–tengah agar tidak terpotong.
+                  </p>
+                </div>
                 <div className="flex items-center gap-3">
                   <img
                     src={profileDraft.heroImage}
