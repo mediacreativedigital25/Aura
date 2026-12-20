@@ -1,4 +1,4 @@
-import { buildAuthHeaders, getAuthToken } from './authSession';
+import { buildAuthHeaders, buildTenantHeaders, getAuthToken } from './authSession';
 
 /**
  * Reads an image File selected by the user, compresses it,
@@ -163,6 +163,7 @@ export async function uploadPublicMediaAsset(
     headers: {
       'Content-Type': 'application/json',
       'X-Requested-With': 'XMLHttpRequest',
+      ...buildTenantHeaders(),
     },
     body: JSON.stringify({
       folder: options?.folder || 'checkout',
@@ -221,19 +222,23 @@ export async function deleteR2MediaAsset(
 ): Promise<boolean> {
   const key = extractR2ObjectKeyFromUrl(mediaUrl, options?.r2PublicDomain);
   if (!key) return false;
-  const parts = key.split('/');
-  if (parts.length !== 2) return false;
+  const parts = key.split('/').filter(Boolean);
+  let deleteUrl = '';
+  if (parts.length === 2) {
+    deleteUrl = `/api/media/r2/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`;
+  } else if (parts.length === 4 && parts[0] === 'tenants') {
+    deleteUrl = `/api/media/r2/tenants/${encodeURIComponent(parts[1])}/${encodeURIComponent(parts[2])}/${encodeURIComponent(parts[3])}`;
+  } else {
+    return false;
+  }
 
   try {
     const token = options?.authToken || getAuthToken();
-    const res = await fetch(
-      `/api/media/r2/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`,
-      {
-        method: 'DELETE',
-        credentials: 'same-origin',
-        headers: buildAuthHeaders({}, token),
-      }
-    );
+    const res = await fetch(deleteUrl, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: buildAuthHeaders({}, token),
+    });
     return res.ok;
   } catch {
     return false;

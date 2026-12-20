@@ -20,6 +20,7 @@ import {
   EventTypeItem,
   MessageTemplateKey,
   ExpenseItem,
+  TenantRecord,
 } from '../../types/mua';
 import { INITIAL_HOMEPAGE_CONFIG } from '../../data/initialData';
 import { DEFAULT_CHANGELOG_ENTRIES } from '../../data/changelogData';
@@ -33,6 +34,10 @@ import { PackageCatalogMetaPanel } from './PackageCatalogMetaPanel';
 import { ServiceCheckoutCatalogPanel } from './ServiceCheckoutCatalogPanel';
 import { MessageTemplatesPanel } from './MessageTemplatesPanel';
 import { ChangelogPanel } from './ChangelogPanel';
+import { TenantManagementPanel } from './TenantManagementPanel';
+import { TenantSubscriptionPanel } from './TenantSubscriptionPanel';
+import { GlobalServicesPanel } from './GlobalServicesPanel';
+import { SubscriptionOrdersPanel } from './SubscriptionOrdersPanel';
 import {
   AdminFilterToolbar,
   AdminPaginationFooter,
@@ -41,11 +46,12 @@ import {
   paginateList,
   PageSizeOption,
 } from './AdminFilterToolbar';
-import { BookingModal } from '../BookingModal';
+import { BookingModal, ReservationFlow } from '../BookingModal';
 import { InvoiceModal } from '../InvoiceModal';
 import { RundownModal } from '../RundownModal';
 import { uploadMediaAsset, deleteR2MediaAsset } from '../../lib/imageUpload';
-import { store } from '../../lib/store';
+import { store, isTxVerified } from '../../lib/store';
+import { formatDistanceKm } from '../../lib/wilayah';
 import {
   getAuthToken,
   getAuthUser,
@@ -54,6 +60,9 @@ import {
   restoreAuthSession,
   subscribeAuthSession,
   buildAuthHeaders,
+  buildTenantHeaders,
+  getActiveTenantId,
+  setActiveTenantId,
 } from '../../lib/authSession';
 import {
   formatRupiah,
@@ -141,6 +150,7 @@ import {
   Sparkles,
   Filter,
   History,
+  Shield,
 } from 'lucide-react';
 
 interface AdminDashboardProps {
@@ -196,6 +206,7 @@ interface AdminDashboardProps {
 type TabType =
   | 'overview'
   | 'sales-new'
+  | 'sales-create'
   | 'bookings'
   | 'invoices'
   | 'promotions'
@@ -215,6 +226,11 @@ type TabType =
   | 'settings-homepage'
   | 'settings-users'
   | 'settings-templates'
+  | 'settings-subscription'
+  | 'settings-tenants'
+  | 'super-admin-subscriptions'
+  | 'super-admin-services'
+  | 'super-admin-invoices'
   | 'settings-changelog'
   | 'settings'
   | 'account-security'
@@ -224,6 +240,14 @@ type TabType =
 
 function mapUrlToTab(slug: string): TabType | null {
   const s = slug.toLowerCase();
+  if (
+    s === 'penjualan-baru' ||
+    s === 'sales-create' ||
+    s === 'buat-so' ||
+    s === 'create-so'
+  ) {
+    return 'sales-create';
+  }
   if (s === 'penjualan' || s === 'sales' || s === 'sales-new') return 'sales-new';
   if (s === 'bookings' || s === 'pesanan') return 'bookings';
   if (s === 'invoices' || s === 'faktur') return 'invoices';
@@ -234,15 +258,20 @@ function mapUrlToTab(slug: string): TabType | null {
   if (s === 'paket' || s === 'packages') return 'packages';
   if (s === 'portofolio' || s === 'portfolio') return 'portfolio';
   if (s === 'ulasan' || s === 'reviews') return 'reviews';
+  if (s === 'tenant' || s === 'tenants' || s === 'multi-domain' || s === 'settings-tenants') return 'settings-tenants';
+  if (s === 'langganan' || s === 'subscriptions' || s === 'settings-subscription') return 'settings-subscription';
+  if (s === 'super-admin-subscriptions') return 'super-admin-subscriptions';
+  if (s === 'layanan-global' || s === 'global-services' || s === 'super-admin-services') return 'super-admin-services';
+  if (s === 'invoice-langganan' || s === 'super-admin-invoices') return 'super-admin-invoices';
   if (s === 'changelog' || s === 'catatan-rilis' || s === 'settings-changelog') return 'settings-changelog';
   if (s === 'pengaturan' || s === 'settings' || s === 'settings-profile') return 'settings-profile';
   
   const validTabs: TabType[] = [
-    'overview', 'sales-new', 'bookings', 'invoices', 'promotions',
+    'overview', 'sales-new', 'sales-create', 'bookings', 'invoices', 'promotions',
     'payment-bills', 'payment-receive', 'payment-cashbank', 'payment-reports', 'payment-expenses',
     'schedule', 'packages', 'package-categories', 'package-event-types',
     'services', 'portfolio', 'reviews', 'settings-profile', 'settings-homepage',
-    'settings-users', 'settings-templates', 'settings-changelog', 'settings', 'account-security',
+    'settings-users', 'settings-templates', 'settings-subscription', 'settings-tenants', 'super-admin-subscriptions', 'super-admin-services', 'super-admin-invoices', 'settings-changelog', 'settings', 'account-security',
     'client-bookings', 'client-reviews', 'client-services'
   ];
   if (validTabs.includes(s as TabType)) {
@@ -253,6 +282,7 @@ function mapUrlToTab(slug: string): TabType | null {
 
 function mapTabToUrl(tab: TabType): string {
   if (tab === 'sales-new') return 'penjualan';
+  if (tab === 'sales-create') return 'penjualan-baru';
   if (tab === 'bookings') return 'pesanan';
   if (tab === 'invoices') return 'faktur';
   if (tab === 'payment-reports') return 'keuangan';
@@ -264,6 +294,54 @@ function mapTabToUrl(tab: TabType): string {
   if (tab === 'settings-changelog') return 'changelog';
   if (tab === 'settings-profile') return 'pengaturan';
   return tab;
+}
+
+function getMenuGroupForTab(
+  tab: TabType
+): 'sales' | 'payment' | 'packages' | 'setting' | 'superAdmin' | null {
+  if (
+    tab === 'settings-tenants' ||
+    tab === 'super-admin-services' ||
+    tab === 'super-admin-invoices' ||
+    tab === 'settings-users' ||
+    tab === 'settings'
+  ) {
+    return 'superAdmin';
+  }
+  if (
+    tab === 'sales-new' ||
+    tab === 'sales-create' ||
+    tab === 'bookings' ||
+    tab === 'invoices' ||
+    tab === 'promotions'
+  ) {
+    return 'sales';
+  }
+  if (
+    tab === 'payment-bills' ||
+    tab === 'payment-receive' ||
+    tab === 'payment-cashbank' ||
+    tab === 'payment-expenses' ||
+    tab === 'payment-reports'
+  ) {
+    return 'payment';
+  }
+  if (
+    tab === 'packages' ||
+    tab === 'package-categories' ||
+    tab === 'package-event-types'
+  ) {
+    return 'packages';
+  }
+  if (
+    tab === 'settings-profile' ||
+    tab === 'settings-homepage' ||
+    tab === 'settings-templates' ||
+    tab === 'settings-subscription'
+  ) {
+    return 'setting';
+  }
+  return null;
 }
 
 function getDashboardSubTab(): string {
@@ -358,7 +436,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleConfirmSOToBookingList = (booking: Booking) => {
     const nowIso = new Date().toISOString();
-    const blCode = booking.blCode || generateNextDocumentCode('BL', bookings, nowIso);
+    const tCode = store.getTenant()?.tenantCode;
+    const blCode = booking.blCode || generateNextDocumentCode('BL', bookings, nowIso, undefined, tCode);
     const updated: Booking = {
       ...booking,
       blCode,
@@ -399,8 +478,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleConfirmBookingToInvoice = (booking: Booking) => {
     const nowIso = new Date().toISOString();
-    const blCode = booking.blCode || generateNextDocumentCode('BL', bookings, nowIso);
-    const inCode = booking.inCode || generateNextDocumentCode('IN', bookings, nowIso);
+    const tCode = store.getTenant()?.tenantCode;
+    const blCode = booking.blCode || generateNextDocumentCode('BL', bookings, nowIso, undefined, tCode);
+    const inCode = booking.inCode || generateNextDocumentCode('IN', bookings, nowIso, undefined, tCode);
     const updated: Booking = {
       ...booking,
       blCode,
@@ -459,6 +539,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const handleStoreSync = () => {
       if (isCancelled) return;
       setDbSyncStatus({ ...store.getSyncStatus() });
+      const resolvedId = store.getTenant()?.id;
+      if (resolvedId && !getActiveTenantId()) {
+        setActiveTenantIdState(resolvedId);
+      }
     };
     window.addEventListener('aura_storage_updated', handleStoreSync);
 
@@ -485,26 +569,102 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return 'overview';
   });
 
-  // Sync activeTab to URL history
+  const isPopStateNavRef = useRef(false);
+  const hasSyncedInitialUrlRef = useRef(false);
+  const [openMenuGroup, setOpenMenuGroup] = useState<'sales' | 'payment' | 'packages' | 'setting' | 'superAdmin' | null>(() =>
+    getMenuGroupForTab(activeTab)
+  );
+
+  // Sync activeTab to URL history without breaking browser Back/Forward
   useEffect(() => {
     const tabSlug = mapTabToUrl(activeTab);
     const targetPath = tabSlug === 'overview' ? '/dashboard/' : `/dashboard/${tabSlug}`;
-    if (window.location.pathname !== targetPath) {
+    const currentNorm = window.location.pathname.replace(/\/+$/, '') || '/';
+    const targetNorm = targetPath.replace(/\/+$/, '') || '/';
+    const targetFull = `${targetPath}${window.location.search || ''}`;
+
+    if (isPopStateNavRef.current) {
+      isPopStateNavRef.current = false;
+    } else if (!hasSyncedInitialUrlRef.current) {
+      hasSyncedInitialUrlRef.current = true;
       try {
-        window.history.pushState({}, '', targetPath);
+        window.history.replaceState({ tab: activeTab }, '', targetFull);
+      } catch {
+        // ignore
+      }
+    } else if (currentNorm !== targetNorm) {
+      try {
+        window.history.pushState({ tab: activeTab }, '', targetFull);
       } catch {
         // ignore
       }
     }
+
+    setOpenMenuGroup(getMenuGroupForTab(activeTab));
     setTablePage(1);
     setTableDateFrom('');
     setTableDateTo('');
   }, [activeTab]);
-  const [openMenuGroup, setOpenMenuGroup] = useState<'sales' | 'payment' | 'packages' | 'setting' | null>(null);
+
+  // Listen to browser Back/Forward (popstate) and hashchange so menu follows URL history
+  useEffect(() => {
+    const handleHistoryNavigation = (event: PopStateEvent) => {
+      const path = window.location.pathname.toLowerCase();
+      const hash = window.location.hash.toLowerCase();
+      const stillInDashboard =
+        path.startsWith('/dashboard') ||
+        path.startsWith('/admin') ||
+        hash.startsWith('#/dashboard') ||
+        hash === '#dashboard' ||
+        hash.startsWith('#/admin') ||
+        hash === '#admin';
+      if (!stillInDashboard) return;
+
+      const stateTab =
+        event.state && typeof event.state.tab === 'string'
+          ? mapUrlToTab(event.state.tab)
+          : null;
+      const urlTab = mapUrlToTab(getDashboardSubTab());
+      const nextTab: TabType = stateTab || urlTab || 'overview';
+
+      isPopStateNavRef.current = true;
+      setActiveTab((prev) => {
+        if (prev === nextTab) {
+          isPopStateNavRef.current = false;
+          setOpenMenuGroup(getMenuGroupForTab(nextTab));
+          return prev;
+        }
+        return nextTab;
+      });
+    };
+
+    const handleHashNavigation = () => {
+      const hash = window.location.hash.toLowerCase();
+      if (!hash.startsWith('#/dashboard') && !hash.startsWith('#/admin')) return;
+      const urlTab = mapUrlToTab(getDashboardSubTab()) || 'overview';
+      isPopStateNavRef.current = true;
+      setActiveTab((prev) => {
+        if (prev === urlTab) {
+          isPopStateNavRef.current = false;
+          setOpenMenuGroup(getMenuGroupForTab(urlTab));
+          return prev;
+        }
+        return urlTab;
+      });
+    };
+
+    window.addEventListener('popstate', handleHistoryNavigation);
+    window.addEventListener('hashchange', handleHashNavigation);
+    return () => {
+      window.removeEventListener('popstate', handleHistoryNavigation);
+      window.removeEventListener('hashchange', handleHashNavigation);
+    };
+  }, []);
   const salesDropdownOpen = openMenuGroup === 'sales';
   const paymentDropdownOpen = openMenuGroup === 'payment';
   const packagesDropdownOpen = openMenuGroup === 'packages';
   const settingDropdownOpen = openMenuGroup === 'setting';
+  const superAdminDropdownOpen = openMenuGroup === 'superAdmin';
   const [profileDropdownOpen, setProfileDropdownOpen] = useState<boolean>(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
 
@@ -620,6 +780,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [r2Busy, setR2Busy] = useState<boolean>(false);
   const [envDiagnostics, setEnvDiagnostics] = useState<{
     hasFonnteToken?: boolean;
+    hasProviderFonnteToken?: boolean;
+    fonnteTokenSource?: 'tenant' | 'provider' | 'none';
     hasSupabaseUrl?: boolean;
     hasSupabaseAnonKey?: boolean;
     hasSupabaseServiceRole?: boolean;
@@ -630,6 +792,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     hasR2SecretAccessKey?: boolean;
     hasR2Binding?: boolean;
   } | null>(null);
+  const [tenantsList, setTenantsList] = useState<TenantRecord[]>([]);
+  const [activeTenantIdState, setActiveTenantIdState] = useState<string>(
+    () => getActiveTenantId() || store.getTenant()?.id || 'default'
+  );
+  const [isSwitchingTenant, setIsSwitchingTenant] = useState<boolean>(false);
   const [copiedSql, setCopiedSql] = useState<boolean>(false);
   const [fonnteSaveNotice, setFonnteSaveNotice] = useState<string>('');
   const [changelogSaveNotice, setChangelogSaveNotice] = useState<{
@@ -661,6 +828,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
+          ...buildTenantHeaders(),
         },
         body: JSON.stringify({
           identifier: loginIdentifier,
@@ -708,6 +876,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
+          ...buildTenantHeaders(),
         },
         body: JSON.stringify({
           name: registerName,
@@ -755,11 +924,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       await fetch('/api/auth/logout', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        headers: { 'X-Requested-With': 'XMLHttpRequest', ...buildTenantHeaders() },
       });
     } catch {
       // ignore logout network error
     }
+    setActiveTenantIdState(store.getTenant()?.id || 'default');
     store.hydrateFromServer(null, true);
   };
 
@@ -918,41 +1088,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  // Load server env diagnostics when opening Settings
-  useEffect(() => {
+  const refreshIntegrationStatus = async () => {
     if (!authToken || !currentUser || !['Super Admin', 'Owner'].includes(currentUser.role)) {
       return;
     }
-    fetch('/api/integrations/status', {
+    try {
+      const res = await fetch('/api/integrations/status', {
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({}, authToken),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data) return;
+      if (data.env) setEnvDiagnostics(data.env);
+      if (data.config) {
+        setSupabaseUrl(data.config.supabaseUrl || '');
+        setSupabaseAnonKey(data.config.supabaseAnonKey || '');
+        setSupabaseSyncEnabled(Boolean(data.config.supabaseSyncEnabled));
+        setR2AccountId(data.config.r2AccountId || '');
+        setR2Bucket(data.config.r2BucketName || '');
+        setR2PublicDomain(data.config.r2PublicDomain || '');
+        setAutoSendConfirmation(Boolean(data.config.autoSendConfirmation));
+        setAutoSendReminderH3(Boolean(data.config.autoSendReminderH3));
+        setAutoSendReminderH1(Boolean(data.config.autoSendReminderH1));
+      }
+    } catch {
+      // ignore network error
+    }
+  };
+
+  // Load server env diagnostics when opening Settings or switching active tenant
+  useEffect(() => {
+    void refreshIntegrationStatus();
+  }, [authToken, currentUser, activeTenantIdState]);
+
+  // Load tenant directory when logged in as Super Admin
+  useEffect(() => {
+    if (!authToken || currentUser?.role !== 'Super Admin') {
+      setTenantsList([]);
+      return;
+    }
+    fetch('/api/tenants', {
       credentials: 'same-origin',
       headers: buildAuthHeaders({}, authToken),
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!data) return;
-        if (data.env) setEnvDiagnostics(data.env);
-        if (data.config) {
-          if (data.config.supabaseUrl) setSupabaseUrl(data.config.supabaseUrl);
-          if (data.config.supabaseAnonKey) setSupabaseAnonKey(data.config.supabaseAnonKey);
-          if (data.config.supabaseSyncEnabled !== undefined) {
-            setSupabaseSyncEnabled(Boolean(data.config.supabaseSyncEnabled));
-          }
-          if (data.config.r2AccountId) setR2AccountId(data.config.r2AccountId);
-          if (data.config.r2BucketName) setR2Bucket(data.config.r2BucketName);
-          if (data.config.r2PublicDomain) setR2PublicDomain(data.config.r2PublicDomain);
-          if (data.config.autoSendConfirmation !== undefined) {
-            setAutoSendConfirmation(Boolean(data.config.autoSendConfirmation));
-          }
-          if (data.config.autoSendReminderH3 !== undefined) {
-            setAutoSendReminderH3(Boolean(data.config.autoSendReminderH3));
-          }
-          if (data.config.autoSendReminderH1 !== undefined) {
-            setAutoSendReminderH1(Boolean(data.config.autoSendReminderH1));
-          }
+        if (Array.isArray(data?.tenants)) {
+          setTenantsList(data.tenants as TenantRecord[]);
         }
       })
       .catch(() => {});
-  }, [authToken, currentUser]);
+  }, [authToken, currentUser?.role]);
+
+  const handleSwitchTenant = async (nextTenantId: string) => {
+    if (!authToken || currentUser?.role !== 'Super Admin') return;
+    setIsSwitchingTenant(true);
+    try {
+      setActiveTenantId(nextTenantId);
+      setActiveTenantIdState(nextTenantId);
+      await store.hydrateFromServer(authToken, true);
+      await refreshIntegrationStatus();
+    } finally {
+      setIsSwitchingTenant(false);
+    }
+  };
 
   // Save Supabase config to server & settings
   const handleSaveSupabase = async (nextAutoSync = supabaseSyncEnabled) => {
@@ -1234,7 +1434,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       store.getAppVersion() ||
       (settings?.changelogs && settings.changelogs.length > 0
         ? settings.changelogs[0].version
-        : DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.7');
+        : DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.9');
 
     return (
       <div className="min-h-screen w-full bg-[#FAFAFB] flex flex-col justify-between font-sans dashboard-font selection:bg-blue-100">
@@ -1484,6 +1684,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     ? [
         'overview',
         'sales-new',
+        'sales-create',
         'bookings',
         'invoices',
         'promotions',
@@ -1503,6 +1704,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'settings-homepage',
         'settings-users',
         'settings-templates',
+        'settings-subscription',
+        ...(currentUser.role === 'Super Admin'
+          ? ([
+              'settings-tenants',
+              'super-admin-subscriptions',
+              'super-admin-services',
+              'super-admin-invoices',
+            ] as TabType[])
+          : []),
         'settings-changelog',
         'settings',
         'client-services',
@@ -1511,6 +1721,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     : [
         'overview',
         'sales-new',
+        'sales-create',
         'bookings',
         'invoices',
         'promotions',
@@ -1644,6 +1855,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   }
                   className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
                     effectiveTab === 'sales-new' ||
+                    effectiveTab === 'sales-create' ||
                     effectiveTab === 'bookings' ||
                     effectiveTab === 'invoices' ||
                     effectiveTab === 'promotions'
@@ -1655,6 +1867,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <Receipt
                       className={`w-4 h-4 ${
                         effectiveTab === 'sales-new' ||
+                        effectiveTab === 'sales-create' ||
                         effectiveTab === 'bookings' ||
                         effectiveTab === 'invoices' ||
                         effectiveTab === 'promotions'
@@ -1684,14 +1897,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setIsMobileMenuOpen(false);
                       }}
                       className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
-                        effectiveTab === 'sales-new'
+                        effectiveTab === 'sales-new' || effectiveTab === 'sales-create'
                           ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
                           : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                       }`}
                     >
                       <Plus
                         className={`w-3.5 h-3.5 ${
-                          effectiveTab === 'sales-new'
+                          effectiveTab === 'sales-new' || effectiveTab === 'sales-create'
                             ? 'text-[#1677FF]'
                             : 'text-slate-400 group-hover:text-[#1677FF]'
                         }`}
@@ -1825,6 +2038,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       }`}
                     />
                     <span>Pembayaran &amp; Kas</span>
+                    {(() => {
+                      const pendingPayCount = paymentTransactions.filter(
+                        (t) => t.direction === 'in' && t.verificationStatus === 'pending'
+                      ).length;
+                      if (pendingPayCount === 0) return null;
+                      return (
+                        <span className="ml-auto px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[#FAAD14] text-white tabular-nums leading-none">
+                          {pendingPayCount}
+                        </span>
+                      );
+                    })()}
                   </div>
                   {paymentDropdownOpen ? (
                     <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
@@ -1880,7 +2104,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             : 'text-slate-400 group-hover:text-[#1677FF]'
                         }`}
                       />
-                      <span>Terima Pembayaran</span>
+                      <span className="flex-1">Terima Pembayaran</span>
+                      {(() => {
+                        const pendingPayCount = paymentTransactions.filter(
+                          (t) => t.direction === 'in' && t.verificationStatus === 'pending'
+                        ).length;
+                        if (pendingPayCount === 0) return null;
+                        return (
+                          <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[#FAAD14] text-white tabular-nums leading-none">
+                            {pendingPayCount}
+                          </span>
+                        );
+                      })()}
                     </button>
 
                     <button
@@ -2144,11 +2379,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       setOpenMenuGroup((prev) => (prev === 'setting' ? null : 'setting'))
                     }
                     className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
-                      effectiveTab === 'settings' ||
                       effectiveTab === 'settings-homepage' ||
-                      effectiveTab === 'settings-users' ||
                       effectiveTab === 'settings-templates' ||
-                      effectiveTab === 'settings-profile'
+                      effectiveTab === 'settings-profile' ||
+                      effectiveTab === 'settings-subscription'
                         ? 'bg-slate-100/80 text-slate-900 font-semibold'
                         : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                     }`}
@@ -2156,11 +2390,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="flex items-center gap-2.5">
                       <Settings
                         className={`w-4 h-4 ${
-                          effectiveTab === 'settings' ||
                           effectiveTab === 'settings-homepage' ||
-                          effectiveTab === 'settings-users' ||
                           effectiveTab === 'settings-templates' ||
-                          effectiveTab === 'settings-profile'
+                          effectiveTab === 'settings-profile' ||
+                          effectiveTab === 'settings-subscription'
                             ? 'text-[#1677FF]'
                             : 'text-slate-400 group-hover:text-[#1677FF]'
                         }`}
@@ -2227,28 +2460,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setActiveTab('settings-users');
-                          setIsMobileMenuOpen(false);
-                        }}
-                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
-                          effectiveTab === 'settings-users'
-                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
-                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
-                        }`}
-                      >
-                        <Users
-                          className={`w-3.5 h-3.5 ${
-                            effectiveTab === 'settings-users'
-                              ? 'text-[#1677FF]'
-                              : 'text-slate-400 group-hover:text-[#1677FF]'
-                          }`}
-                        />
-                        <span>Manajemen Akun &amp; Role</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
                           setActiveTab('settings-templates');
                           setIsMobileMenuOpen(false);
                         }}
@@ -2265,30 +2476,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               : 'text-slate-400 group-hover:text-[#1677FF]'
                           }`}
                         />
-                        <span>Template Pesan WhatsApp</span>
+                        <span>WhatsApp &amp; Template Pesan</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => {
-                          setActiveTab('settings');
+                          setActiveTab('settings-subscription');
                           setIsMobileMenuOpen(false);
                         }}
                         className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
-                          effectiveTab === 'settings'
+                          effectiveTab === 'settings-subscription'
                             ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
                             : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                         }`}
                       >
-                        <Database
+                        <CreditCard
                           className={`w-3.5 h-3.5 ${
-                            effectiveTab === 'settings'
+                            effectiveTab === 'settings-subscription'
                               ? 'text-[#1677FF]'
                               : 'text-slate-400 group-hover:text-[#1677FF]'
                           }`}
                         />
-                        <span>Integrasi Supabase &amp; R2</span>
+                        <span>Langganan</span>
                       </button>
+
                     </div>
                   </div>
                 </div>
@@ -2324,6 +2536,134 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   )}
                 </div>
               </button>
+
+              {currentUser.role === 'Super Admin' && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenMenuGroup((prev) => (prev === 'superAdmin' ? null : 'superAdmin'))
+                    }
+                    className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
+                      effectiveTab === 'settings-tenants' ||
+                      effectiveTab === 'super-admin-services' ||
+                      effectiveTab === 'super-admin-invoices' ||
+                      effectiveTab === 'settings-users' ||
+                      effectiveTab === 'settings'
+                        ? 'bg-slate-100/80 text-slate-900 font-semibold'
+                        : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Shield
+                        className={`w-4 h-4 ${
+                          effectiveTab === 'settings-tenants' ||
+                          effectiveTab === 'super-admin-services' ||
+                          effectiveTab === 'super-admin-invoices' ||
+                          effectiveTab === 'settings-users' ||
+                          effectiveTab === 'settings'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>Super Admin</span>
+                    </div>
+                    {superAdminDropdownOpen ? (
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                  </button>
+
+                  <div
+                    className={`grid transition-all duration-200 ease-in-out ${
+                      superAdminDropdownOpen ? 'grid-rows-[1fr] opacity-100 mt-1' : 'grid-rows-[0fr] opacity-0'
+                    }`}
+                  >
+                    <div className="overflow-hidden ml-3.5 pl-2.5 border-l-2 border-[#E6EBF1] space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('settings-tenants');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'settings-tenants'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <LayoutDashboard className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#1677FF]" />
+                        <span>Dashboard</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('super-admin-services');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'super-admin-services'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#1677FF]" />
+                        <span>Layanan</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('super-admin-invoices');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'super-admin-invoices'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <Receipt className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#1677FF]" />
+                        <span>Invoice Langganan</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('settings-users');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'settings-users'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <Users className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#1677FF]" />
+                        <span>Manajemen Akun &amp; Role</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('settings');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'settings'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <Database className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#1677FF]" />
+                        <span>Integrasi Server</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Standalone Menu: Keamanan Akun */}
               <button
@@ -2483,6 +2823,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            {currentUser?.role === 'Super Admin' && (
+              <div className="hidden md:flex items-center gap-1.5 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg px-2.5 h-8 text-xs">
+                <Globe className="w-3.5 h-3.5 text-[#1677FF] shrink-0" />
+                <span className="text-[11px] text-[#8C8C8C] whitespace-nowrap">Studio:</span>
+                <select
+                  value={activeTenantIdState}
+                  disabled={isSwitchingTenant}
+                  onChange={(e) => void handleSwitchTenant(e.target.value)}
+                  className="bg-transparent text-xs font-medium text-[#262626] focus:outline-none max-w-[165px] truncate cursor-pointer"
+                  aria-label="Pilih Studio Tenant Aktif"
+                >
+                  {tenantsList.length > 0 ? (
+                    tenantsList.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        [{t.tenantCode || '01'}] {t.name} ({t.slug})
+                      </option>
+                    ))
+                  ) : (
+                    <option value={activeTenantIdState}>
+                      [{store.getTenant()?.tenantCode || '01'}] {store.getTenant()?.name || 'Studio Utama'} ({store.getTenant()?.slug || 'default'})
+                    </option>
+                  )}
+                </select>
+              </div>
+            )}
             {/* Profile Dropdown */}
             <div className="relative">
               <button
@@ -2599,7 +2964,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {/* Mantis Breadcrumb Trail */}
           {(() => {
-            type MenuGroupKey = 'sales' | 'payment' | 'packages' | 'setting';
+            type MenuGroupKey = 'sales' | 'payment' | 'packages' | 'setting' | 'superAdmin';
             const breadcrumb: {
               group?: { label: string; menuGroup: MenuGroupKey; tab: typeof effectiveTab };
               current: string;
@@ -2609,10 +2974,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   return { current: 'Overview' };
                 case 'sales-new':
                   return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Sales Order (SO)' };
+                case 'sales-create':
+                  return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Buat SO Baru' };
                 case 'bookings':
                   return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Booking List (BL)' };
                 case 'invoices':
-                  return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Invoice (IN)' };
+                  return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Invoice & Print Faktur' };
                 case 'promotions':
                   return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Promosi' };
                 case 'payment-bills':
@@ -2632,17 +2999,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 case 'package-event-types':
                   return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Jenis Acara' };
                 case 'settings-profile':
-                  return { group: { label: 'Setting', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Profil & Alamat' };
+                  return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Profil & Alamat' };
                 case 'settings-homepage':
-                  return { group: { label: 'Setting', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Homepage' };
-                case 'settings-users':
-                  return { group: { label: 'Setting', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Manajemen Akun' };
+                  return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Homepage Studio' };
                 case 'settings-templates':
-                  return { group: { label: 'Setting', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Template Pesan' };
+                  return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'WhatsApp & Template Pesan' };
+                case 'settings-subscription':
+                  return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Langganan' };
+                case 'settings-users':
+                  return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Manajemen Akun & Role' };
+                case 'settings-tenants':
+                  return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Dashboard' };
+                case 'super-admin-services':
+                  return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Layanan' };
+                case 'super-admin-invoices':
+                  return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Invoice Langganan' };
                 case 'settings-changelog':
                   return { current: 'Changelog Sistem' };
                 case 'settings':
-                  return { group: { label: 'Setting', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Integrasi & Keamanan' };
+                  return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Integrasi Server' };
                 case 'schedule':
                   return { current: 'Kalender & Ketersediaan' };
                 case 'services':
@@ -2702,6 +3077,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </nav>
             );
           })()}
+
+              {/* TAB: BUAT SALES ORDER (SO) BARU - FULL PAGE */}
+              {effectiveTab === 'sales-create' && (
+                <ReservationFlow
+                  mode="page"
+                  variant="admin"
+                  isActive={true}
+                  packages={packages}
+                  profile={profile}
+                  schedule={schedule}
+                  settings={settings}
+                  preSelectedPackage={selectedPkgForDashboardBooking}
+                  existingBookings={bookings}
+                  promotions={promotions}
+                  serviceCategories={serviceCategories}
+                  eventTypes={eventTypes}
+                  pageTitle="Buat Sales Order (SO) Baru"
+                  pageSubtitle="Isi data pemesan dan jadwal acara terlebih dahulu, lalu pilih satu atau beberapa layanan."
+                  backToListLabel="Kembali ke Daftar SO"
+                  onBackToList={() => {
+                    setSelectedPkgForDashboardBooking(null);
+                    setOpenMenuGroup('sales');
+                    setActiveTab('sales-new');
+                  }}
+                  onBookingCreated={(newBooking) => {
+                    if (onBookingCreated) {
+                      return onBookingCreated(newBooking);
+                    }
+                    return true;
+                  }}
+                />
+              )}
 
               {/* TAB: PENJUALAN BARU (SALES ORDER / SO) */}
               {effectiveTab === 'sales-new' && (() => {
@@ -2812,7 +3219,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="button"
                           onClick={() => {
                             setSelectedPkgForDashboardBooking(null);
-                            setIsBookingModalOpen(true);
+                            setOpenMenuGroup('sales');
+                            setActiveTab('sales-create');
                           }}
                           className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium shadow-xs transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                         >
@@ -2934,7 +3342,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         ? ` · ${b.decorEventType}${b.decorWidthMeters ? ` ${b.decorWidthMeters}m` : ''}`
                                         : ''}
                                       {extraMakeup > 0 ? ` · +${extraMakeup} tambahan` : ''}
-                                    </span>
+                                      </span>
+                                      {b.estimatedDistanceKm !== undefined && (
+                                        <span className="text-[11px] text-[#0958D9] font-medium tabular-nums block mt-0.5">
+                                          Jarak ± {formatDistanceKm(b.estimatedDistanceKm)}
+                                        </span>
+                                      )}
                                   </td>
                                   <td className="p-3.5 text-right font-semibold text-[#262626] tabular-nums whitespace-nowrap">
                                     {formatRupiah(b.totalPrice)}
@@ -2991,7 +3404,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 );
               })()}
 
-              {/* TAB: INVOICES & PRINT FAKTUR (IN) */}
+              {/* TAB: INVOICES & PRINT FAKTUR PENJUALAN (IN) */}
               {effectiveTab === 'invoices' && (() => {
                 const activeInvoiceCategories = serviceCategories.filter((c) => c.isActive);
                 const hasActiveInvoiceCategories = activeInvoiceCategories.length > 0;
@@ -3266,6 +3679,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   paymentTransactions={paymentTransactions}
                   profile={profile}
                   serviceCategories={serviceCategories}
+                  authToken={authToken}
                   onSwitchToBills={() => setActiveTab('payment-bills')}
                   onUpdateBooking={(updated) => {
                     if (onUpdateBooking) {
@@ -3330,7 +3744,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {effectiveTab === 'overview' && (() => {
                 const recentOrders = bookings.slice(0, 7);
                 const computeAccountBalance = (acc: CashBankAccount) => {
-                  const txs = paymentTransactions.filter((t) => t.accountId === acc.id);
+                  const txs = paymentTransactions.filter((t) => t.accountId === acc.id && isTxVerified(t));
                   const totalIn = txs.filter((t) => t.direction === 'in').reduce((s, t) => s + t.amount, 0);
                   const totalOut = txs.filter((t) => t.direction === 'out').reduce((s, t) => s + t.amount, 0);
                   return acc.openingBalance + totalIn - totalOut;
@@ -3895,6 +4309,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         : ''}
                                       {extraMakeup > 0 ? ` · +${extraMakeup} tambahan` : ''}
                                     </span>
+                                    {b.estimatedDistanceKm !== undefined && (
+                                      <span className="text-[11px] text-[#0958D9] font-medium tabular-nums block mt-0.5">
+                                        Jarak ± {formatDistanceKm(b.estimatedDistanceKm)}
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="p-3.5">
                                     {b.inCode ? (
@@ -4825,11 +5244,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   promotions={promotions}
                   onCheckoutPackage={(pkg) => {
                     setSelectedPkgForDashboardBooking(pkg);
-                    setIsBookingModalOpen(true);
+                    setOpenMenuGroup('sales');
+                    setActiveTab('sales-create');
                   }}
                   onOpenCustomCheckout={() => {
                     setSelectedPkgForDashboardBooking(null);
-                    setIsBookingModalOpen(true);
+                    setOpenMenuGroup('sales');
+                    setActiveTab('sales-create');
                   }}
                 />
               )}
@@ -5127,15 +5548,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               )}
 
-              {/* TAB 7A: SETTING -> HOMEPAGE (SECTION BY SECTION) */}
+              {/* TAB 7A: SETTING -> HOMEPAGE STUDIO (SECTION BY SECTION) */}
               {effectiveTab === 'settings-homepage' && canManageSettings && (
                 <HomepageSettingsEditor
                   homepageConfig={homepageConfig}
                   profile={profile}
                   onSaveHomepageConfig={(cfg) => onUpdateHomepageConfig && onUpdateHomepageConfig(cfg)}
-                  onSaveProfile={onUpdateProfile}
                   onResetHomepageConfig={() => onResetHomepageConfig && onResetHomepageConfig()}
                   onPreviewHomepage={handleBackToPublic}
+                  onOpenProfileSettings={() => setActiveTab('settings-profile')}
                 />
               )}
 
@@ -5145,11 +5566,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   authToken={authToken}
                   currentUser={currentUser}
                   showUserDirectory={true}
+                  activeTenantId={activeTenantIdState}
                   onProfileUpdated={(updated) => setCurrentUser(updated)}
+                  onOpenAccountSecurity={() => {
+                    setActiveTab('account-security');
+                    setOpenMenuGroup(null);
+                  }}
                 />
               )}
 
-              {/* TAB 7C: SETTING -> INTEGRASI & KEAMANAN */}
+              {/* TAB 7C: SETTING -> WHATSAPP & TEMPLATE PESAN (TERMASUK KONEKSI & OTOMASI FONNTE) */}
               {effectiveTab === 'settings-templates' && canManageSettings && (
                 <MessageTemplatesPanel
                   settings={settings}
@@ -5157,8 +5583,68 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   bookings={bookings}
                   authToken={authToken}
                   hasFonnteToken={Boolean(envDiagnostics?.hasFonnteToken)}
+                  autoSendConfirmation={autoSendConfirmation}
+                  autoSendReminderH3={autoSendReminderH3}
+                  autoSendReminderH1={autoSendReminderH1}
+                  onChangeAutoSendConfirmation={setAutoSendConfirmation}
+                  onChangeAutoSendReminderH3={setAutoSendReminderH3}
+                  onChangeAutoSendReminderH1={setAutoSendReminderH1}
+                  fonnteStatus={fonnteStatus}
+                  fonnteSaveNotice={fonnteSaveNotice}
+                  fonnteBusy={fonnteBusy}
+                  onSaveFonnteAutomation={handleSaveFonnteAutomation}
+                  onTestFonnte={handleTestFonnte}
                   onUpdateSettings={onUpdateSettings}
                   onAddReminderLog={onAddReminderLog}
+                  onFonnteGatewayUpdated={refreshIntegrationStatus}
+                />
+              )}
+
+              {/* TAB 7C-2: SETTING -> LANGGANAN TENANT (LAYANAN BULANAN & TAHUNAN DARI SUPER ADMIN) */}
+              {effectiveTab === 'settings-subscription' && canManageSettings && (
+                <TenantSubscriptionPanel
+                  authToken={authToken}
+                  currentUser={currentUser}
+                  activeTenantId={activeTenantIdState}
+                  onSubscribed={(updated) => {
+                    setTenantsList((prev) =>
+                      prev.some((t) => t.id === updated.id)
+                        ? prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t))
+                        : [...prev, updated]
+                    );
+                  }}
+                />
+              )}
+
+              {/* TAB 7D: SUPER ADMIN -> DASHBOARD TENANT & MULTI-DOMAIN */}
+              {effectiveTab === 'settings-tenants' && currentUser.role === 'Super Admin' && (
+                <TenantManagementPanel
+                  authToken={authToken}
+                  activeTenantId={activeTenantIdState}
+                  onSwitchTenant={handleSwitchTenant}
+                  onTenantsChanged={setTenantsList}
+                />
+              )}
+
+              {/* TAB 7E: SUPER ADMIN -> LAYANAN (SERVICE PAKET BULANAN & TAHUNAN UNTUK TENANT) */}
+              {effectiveTab === 'super-admin-services' && currentUser.role === 'Super Admin' && (
+                <GlobalServicesPanel authToken={authToken} />
+              )}
+
+              {/* TAB 7F: SUPER ADMIN -> INVOICE LANGGANAN TENANT (SUB) */}
+              {effectiveTab === 'super-admin-invoices' && currentUser.role === 'Super Admin' && (
+                <SubscriptionOrdersPanel
+                  authToken={authToken}
+                  onActivated={(updatedTenant) => {
+                    if (!updatedTenant) return;
+                    setTenantsList((prev) =>
+                      prev.some((t) => t.id === updatedTenant.id)
+                        ? prev.map((t) =>
+                            t.id === updatedTenant.id ? { ...t, ...updatedTenant } : t
+                          )
+                        : [...prev, updatedTenant]
+                    );
+                  }}
                 />
               )}
 
@@ -5234,115 +5720,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               {effectiveTab === 'settings' && canManageSettings && (
                 <div className="max-w-4xl space-y-4">
-                  {/* Fonnte Section */}
-                  <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight">
-                        <MessageCircle className="w-4 h-4 text-[#389E0D]" />
-                        <span>Integrasi Fonnte (Otomasi WhatsApp)</span>
-                      </div>
-                      <span
-                        className={`text-[11px] font-medium px-2.5 py-1 rounded-md border ${
-                          envDiagnostics?.hasFonnteToken
-                            ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#389E0D]'
-                            : 'bg-[#FFFBE6] border-[#FFE58F] text-[#D48806]'
-                        }`}
-                      >
-                        {envDiagnostics?.hasFonnteToken
-                          ? 'Token Aman di Server Aktif'
-                          : 'Manual WhatsApp Langsung'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Fonnte memungkinkan pengiriman notifikasi pesanan, pembayaran, tagihan terlambat (3–30 hari), dan pengingat jadwal (H-7, H-3, H-1, Hari-H) langsung melalui server agar token tidak pernah terekspos di browser pengunjung.
-                    </p>
-
-                    <div className="p-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg text-[11px] text-slate-600 space-y-1">
-                      <div>
-                        ENV <code className="font-mono text-slate-800">FONNTE_API_TOKEN</code>:{' '}
-                        <strong className={envDiagnostics?.hasFonnteToken ? 'text-[#389E0D]' : 'text-[#D48806]'}>
-                          {envDiagnostics?.hasFonnteToken ? 'Terdeteksi di Server' : 'Belum diset di Secrets'}
-                        </strong>
-                      </div>
-                      <p className="text-[#8C8C8C]">
-                        Demi keamanan, token API Fonnte (<a href="https://fonnte.com" target="_blank" rel="noreferrer" className="underline">fonnte.com</a>) hanya disimpan pada variabel lingkungan server (<code className="font-mono">.env</code> / panel Secrets) dan tidak pernah disimpan di browser.
-                      </p>
-                    </div>
-
-                    <div className="space-y-2 text-xs pt-1">
-                      <label className="flex items-center gap-2 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={autoSendConfirmation}
-                          onChange={(e) => setAutoSendConfirmation(e.target.checked)}
-                          className="rounded border-[#D9D9D9] text-[#262626] focus:ring-[#1677FF]/25"
-                        />
-                        <span className="text-[#595959] font-medium">
-                          Kirim konfirmasi otomatis saat booking baru masuk
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={autoSendReminderH3}
-                          onChange={(e) => setAutoSendReminderH3(e.target.checked)}
-                          className="rounded border-[#D9D9D9] text-[#262626] focus:ring-[#1677FF]/25"
-                        />
-                        <span className="text-[#595959] font-medium">
-                          Aktifkan template pengingat otomatis H-3 (Persiapan Kulit)
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={autoSendReminderH1}
-                          onChange={(e) => setAutoSendReminderH1(e.target.checked)}
-                          className="rounded border-[#D9D9D9] text-[#262626] focus:ring-[#1677FF]/25"
-                        />
-                        <span className="text-[#595959] font-medium">
-                          Aktifkan template pengingat otomatis H-1 (Konfirmasi Jam Hadir)
-                        </span>
-                      </label>
-                    </div>
-
-                    <div className="pt-1 flex flex-wrap items-center gap-2 text-xs">
-                      <button
-                        type="button"
-                        disabled={fonnteBusy}
-                        onClick={handleSaveFonnteAutomation}
-                        className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-60 text-white rounded-lg font-medium transition-colors"
-                      >
-                        Simpan Pengaturan Fonnte
-                      </button>
-                      <button
-                        type="button"
-                        disabled={fonnteBusy}
-                        onClick={handleTestFonnte}
-                        className="px-4 py-2 bg-[#F5F5F5] hover:bg-[#E6EBF1] disabled:opacity-60 text-slate-800 rounded-lg font-medium transition-colors whitespace-nowrap"
-                      >
-                        Uji Koneksi Device
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('settings-templates')}
-                        className="px-4 py-2 bg-[#FFFBE6] hover:bg-[#FFF1B8] text-[#AD6800] border border-[#FFE58F] rounded-lg font-medium transition-colors whitespace-nowrap"
-                      >
-                        Buka Editor Template Pesan &rarr;
-                      </button>
-                      {fonnteSaveNotice && (
-                        <span className="text-xs text-[#389E0D] font-medium">
-                          {fonnteSaveNotice}
-                        </span>
-                      )}
-                    </div>
-
-                    {fonnteStatus && (
-                      <p className="text-[11px] text-[#595959] font-medium p-2.5 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg">
-                        Status: {fonnteStatus}
-                      </p>
-                    )}
-                  </div>
-
                   {/* Supabase Section */}
                   <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -5639,14 +6016,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </p>
                     )}
                   </div>
-
-                  {/* Personal Password Change */}
-                  <UserManagementPanel
-                    authToken={authToken}
-                    currentUser={currentUser}
-                    showUserDirectory={false}
-                    onProfileUpdated={(updated) => setCurrentUser(updated)}
-                  />
                 </div>
               )}
 
@@ -6660,10 +7029,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span className="text-[#8C8C8C]">Layanan Tambahan</span>
                   <span className="text-slate-800">{soBreak.extraMakeupCount} orang</span>
                 </div>
+                {(selectedSalesOrderDetail.estimatedGuests || 0) > 0 && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#8C8C8C]">Estimasi Tamu</span>
+                    <span className="text-slate-800 font-medium tabular-nums">
+                      {(selectedSalesOrderDetail.estimatedGuests || 0).toLocaleString('id-ID')} orang
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between gap-2">
                   <span className="text-[#8C8C8C]">Alamat Lokasi Acara</span>
                   <span className="text-slate-800 text-right max-w-xs">{selectedSalesOrderDetail.eventLocation}</span>
                 </div>
+                {selectedSalesOrderDetail.estimatedDistanceKm !== undefined && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#8C8C8C]">Estimasi Jarak dari Studio</span>
+                    <span className="text-[#0958D9] font-semibold tabular-nums">
+                      ± {formatDistanceKm(selectedSalesOrderDetail.estimatedDistanceKm)}
+                      {profile.city ? ` (${profile.city})` : ''}
+                    </span>
+                  </div>
+                )}
                 {soCatLabel && soCat === 'both' && soBreak.decorAmount > 0 && soBreak.makeupAmount > 0 && (
                   <div className="flex justify-between gap-2 text-[11px] text-slate-600 pt-1">
                     <span>Rincian Kategori</span>
@@ -6825,6 +7211,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     Kedatangan Tim: {selectedBookingListDetail.eventTime} WIB
                   </span>
                   <span className="text-slate-600 block">{selectedBookingListDetail.eventLocation}</span>
+                  {selectedBookingListDetail.estimatedDistanceKm !== undefined && (
+                    <span className="text-[11px] text-[#0958D9] font-semibold tabular-nums block mt-0.5">
+                      Estimasi jarak ± {formatDistanceKm(selectedBookingListDetail.estimatedDistanceKm)}
+                      {profile.city ? ` dari ${profile.city}` : ''}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -6848,6 +7240,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span className="text-[#8C8C8C]">Layanan Tambahan</span>
                   <span className="text-[#262626]">{blBreak.extraMakeupCount} orang</span>
                 </div>
+                {(selectedBookingListDetail.estimatedGuests || 0) > 0 && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#8C8C8C]">Estimasi Tamu</span>
+                    <span className="text-[#262626] font-medium tabular-nums">
+                      {(selectedBookingListDetail.estimatedGuests || 0).toLocaleString('id-ID')} orang
+                    </span>
+                  </div>
+                )}
                 {blCatLabel && blCat === 'both' && blBreak.decorAmount > 0 && blBreak.makeupAmount > 0 && (
                   <div className="flex justify-between gap-2 text-[11px] text-slate-600">
                     <span>Rincian Kategori</span>
@@ -7167,6 +7567,56 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       setEditingBookingData({
                         ...editingBookingData,
                         additionalMakeupCount: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full px-2.5 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1">
+                    Estimasi Tamu (Orang)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50000}
+                    inputMode="numeric"
+                    placeholder="Contoh: 300"
+                    value={editingBookingData.estimatedGuests ?? ''}
+                    onChange={(e) =>
+                      setEditingBookingData({
+                        ...editingBookingData,
+                        estimatedGuests:
+                          e.target.value.trim() !== '' && Number(e.target.value) > 0
+                            ? Math.min(50000, Math.round(Number(e.target.value)))
+                            : undefined,
+                      })
+                    }
+                    className="w-full px-2.5 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1">
+                    Estimasi Jarak (km)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={20000}
+                    step="0.1"
+                    inputMode="decimal"
+                    placeholder="Contoh: 12.5"
+                    value={editingBookingData.estimatedDistanceKm ?? ''}
+                    onChange={(e) =>
+                      setEditingBookingData({
+                        ...editingBookingData,
+                        estimatedDistanceKm:
+                          e.target.value.trim() !== '' && Number(e.target.value) >= 0
+                            ? Math.round(Math.min(20000, Number(e.target.value)) * 10) / 10
+                            : undefined,
                       })
                     }
                     className="w-full px-2.5 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] tabular-nums"

@@ -17,7 +17,18 @@ import { CheckoutPage } from './components/CheckoutPage';
 import { OrderTrackingPage } from './components/OrderTrackingPage';
 import { InvoiceModal } from './components/InvoiceModal';
 import { AdminDashboard } from './components/admin/AdminDashboard';
-import { MessageCircle, Sparkles } from 'lucide-react';
+import { MessageCircle, Sparkles, ShieldAlert } from 'lucide-react';
+
+function withCurrentQuery(target: string): string {
+  if (typeof window === 'undefined') return target;
+  const search = window.location.search || '';
+  if (!search) return target;
+  if (target.startsWith('#')) {
+    return `${window.location.pathname}${search}${target}`;
+  }
+  const [pathOnly, hashPart] = target.split('#');
+  return `${pathOnly}${search}${hashPart ? `#${hashPart}` : ''}`;
+}
 
 function isDashboardLocation(): boolean {
   if (typeof window === 'undefined') return false;
@@ -104,8 +115,19 @@ export default function App() {
     cart,
     recentOrders,
     expenses,
+    tenant,
+    tenantSuspended,
     store,
   } = useMUAStore();
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const brandName = (profile?.atelierName || tenant?.name || 'Aura Atelier').trim();
+    const tagline = (profile?.tagline || 'Studio Rias & Booking Privat').trim();
+    document.title = tenantSuspended
+      ? `${brandName} — Layanan Nonaktif Sementara`
+      : `${brandName} — ${tagline}`;
+  }, [profile?.atelierName, profile?.tagline, tenant?.name, tenantSuspended]);
 
   // Page-level view state: 'public' (/), 'dashboard' (/dashboard/), 'checkout' (#checkout), or 'order' (#cek-pesanan / #pesanan/:code)
   const [currentView, setCurrentView] = useState<
@@ -153,16 +175,18 @@ export default function App() {
   }, []);
 
   const navigateToDashboard = () => {
-    if (window.location.pathname !== '/dashboard/') {
-      window.history.pushState({}, '', '/dashboard/');
+    const nextUrl = withCurrentQuery('/dashboard/');
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.pushState({}, '', nextUrl);
     }
     setCurrentView('dashboard');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const navigateToPublic = () => {
-    if (window.location.pathname !== '/' || window.location.hash) {
-      window.history.pushState({}, '', '/');
+    const nextUrl = withCurrentQuery('/');
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl || window.location.hash) {
+      window.history.pushState({}, '', nextUrl);
     }
     setCurrentView('public');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -175,7 +199,7 @@ export default function App() {
     }
     setCheckoutInitialStep(step);
     if (window.location.hash !== '#checkout') {
-      window.history.pushState({}, '', '#checkout');
+      window.history.pushState({}, '', withCurrentQuery('#checkout'));
     }
     setIsCartDrawerOpen(false);
     setCurrentView('checkout');
@@ -186,7 +210,7 @@ export default function App() {
     setActiveOrderBooking(null);
     setActiveOrderCode('');
     if (window.location.hash !== '#cek-pesanan') {
-      window.history.pushState({}, '', '#cek-pesanan');
+      window.history.pushState({}, '', withCurrentQuery('#cek-pesanan'));
     }
     setIsCartDrawerOpen(false);
     setCurrentView('order');
@@ -199,7 +223,7 @@ export default function App() {
     setActiveOrderCode(code);
     const targetHash = `#pesanan/${encodeURIComponent(code)}`;
     if (window.location.hash !== targetHash) {
-      window.history.pushState({}, '', targetHash);
+      window.history.pushState({}, '', withCurrentQuery(targetHash));
     }
     setCurrentView('order');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -312,6 +336,36 @@ export default function App() {
         onUpdateExpense={(exp) => store.updateExpense(exp)}
         onDeleteExpense={(id) => store.deleteExpense(id)}
       />
+    );
+  }
+
+  // IF TENANT IS SUSPENDED: Show graceful suspension page for visitors & direct Super Admin access
+  if (tenantSuspended) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] text-stone-800 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-stone-200 rounded-2xl p-8 text-center shadow-xs space-y-5">
+          <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl font-semibold text-stone-900">
+              {tenant.name || 'Studio'} Sedang Dinonaktifkan
+            </h1>
+            <p className="text-sm text-stone-600 leading-relaxed">
+              Akses halaman reservasi untuk studio <span className="font-mono text-stone-800">{tenant.slug}</span> sementara tidak tersedia. Silakan hubungi pengelola studio atau administrator platform.
+            </p>
+          </div>
+          <div className="pt-2 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={navigateToDashboard}
+              className="px-4 py-2 rounded-lg bg-stone-900 text-white text-xs font-medium hover:bg-stone-800 transition-colors whitespace-nowrap"
+            >
+              Masuk Dashboard Admin
+            </button>
+          </div>
+        </div>
+      </div>
     );
   }
 

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Booking,
   IntegrationSettings,
@@ -19,6 +19,7 @@ import {
   renderMessageTemplate,
 } from '../../lib/messageTemplates';
 import { createDirectWhatsAppUrl, formatIndonesianDate, formatRupiah, sendFonnteMessage } from '../../lib/fonnte';
+import { buildAuthHeaders } from '../../lib/authSession';
 import {
   Check,
   Clock,
@@ -30,7 +31,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   Eye,
+  EyeOff,
+  KeyRound,
   Plus,
+  Plug,
 } from 'lucide-react';
 
 interface MessageTemplatesPanelProps {
@@ -39,8 +43,20 @@ interface MessageTemplatesPanelProps {
   bookings: Booking[];
   authToken: string | null;
   hasFonnteToken: boolean;
+  autoSendConfirmation: boolean;
+  autoSendReminderH3: boolean;
+  autoSendReminderH1: boolean;
+  onChangeAutoSendConfirmation: (val: boolean) => void;
+  onChangeAutoSendReminderH3: (val: boolean) => void;
+  onChangeAutoSendReminderH1: (val: boolean) => void;
+  fonnteStatus: string;
+  fonnteSaveNotice: string;
+  fonnteBusy: boolean;
+  onSaveFonnteAutomation: () => void;
+  onTestFonnte: () => void;
   onUpdateSettings: (nextSettings: IntegrationSettings) => void;
   onAddReminderLog: (bookingId: string, log: ReminderLog) => void;
+  onFonnteGatewayUpdated?: () => void | Promise<void>;
 }
 
 const CATEGORY_GROUPS: Array<{ id: MessageTemplateCategory; label: string }> = [
@@ -100,13 +116,25 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
   bookings,
   authToken,
   hasFonnteToken,
+  autoSendConfirmation,
+  autoSendReminderH3,
+  autoSendReminderH1,
+  onChangeAutoSendConfirmation,
+  onChangeAutoSendReminderH3,
+  onChangeAutoSendReminderH1,
+  fonnteStatus,
+  fonnteSaveNotice,
+  fonnteBusy,
+  onSaveFonnteAutomation,
+  onTestFonnte,
   onUpdateSettings,
   onAddReminderLog,
+  onFonnteGatewayUpdated,
 }) => {
   const initialMap = useMemo(() => mergeMessageTemplates(settings), [settings]);
   const [draftTemplates, setDraftTemplates] = useState<MessageTemplatesMap>(initialMap);
   const [selectedKey, setSelectedKey] = useState<MessageTemplateKey>('order_created');
-  const [subView, setSubView] = useState<'editor' | 'queue'>('editor');
+  const [subView, setSubView] = useState<'editor' | 'queue' | 'fonnte'>('editor');
   const [previewBookingId, setPreviewBookingId] = useState<string>(
     bookings[0]?.id || 'sample'
   );
@@ -115,8 +143,37 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
   const [queueFeedback, setQueueFeedback] = useState<string>('');
   const [isBatchSending, setIsBatchSending] = useState(false);
+  const [tenantFonnteInput, setTenantFonnteInput] = useState('');
+  const [showTenantFonnteToken, setShowTenantFonnteToken] = useState(false);
+  const [tenantTokenBusy, setTenantTokenBusy] = useState(false);
+  const [tenantTokenFeedback, setTenantTokenFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    setDraftTemplates((prev) => ({
+      ...prev,
+      order_created: {
+        ...prev.order_created,
+        enabled: initialMap.order_created.enabled,
+      },
+      reminder_h3: {
+        ...prev.reminder_h3,
+        enabled: initialMap.reminder_h3.enabled,
+      },
+      reminder_h1: {
+        ...prev.reminder_h1,
+        enabled: initialMap.reminder_h1.enabled,
+      },
+    }));
+  }, [
+    initialMap.order_created.enabled,
+    initialMap.reminder_h3.enabled,
+    initialMap.reminder_h1.enabled,
+  ]);
 
   const activeDef = useMemo(
     () =>
@@ -326,11 +383,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
         const res = await fetch('/api/integrations/config', {
           method: 'PUT',
           credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-            Authorization: `Bearer ${authToken}`,
-          },
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
           body: JSON.stringify({
             autoSendConfirmation: draftTemplates.order_created.enabled,
             autoSendReminderH3: draftTemplates.reminder_h3.enabled,
@@ -350,6 +403,9 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
       }
 
       onUpdateSettings(nextSettings);
+      onChangeAutoSendConfirmation(draftTemplates.order_created.enabled);
+      onChangeAutoSendReminderH3(draftTemplates.reminder_h3.enabled);
+      onChangeAutoSendReminderH1(draftTemplates.reminder_h1.enabled);
       setSaveFeedback({
         type: 'ok',
         text: 'Seluruh template pesan & status aktif berhasil disimpan.',
@@ -451,6 +507,63 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
     );
   };
 
+  const handleSaveTenantFonnteToken = async (clearToken = false) => {
+    if (!authToken) return;
+    if (!clearToken && !tenantFonnteInput.trim()) {
+      setTenantTokenFeedback({
+        type: 'err',
+        text: 'Masukkan token API Fonnte studio terlebih dahulu.',
+      });
+      return;
+    }
+
+    setTenantTokenBusy(true);
+    setTenantTokenFeedback(null);
+    try {
+      const res = await fetch('/api/integrations/config', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
+        body: JSON.stringify(
+          clearToken
+            ? { clearFonnteToken: true }
+            : { fonnteToken: tenantFonnteInput.trim() }
+        ),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTenantTokenFeedback({
+          type: 'err',
+          text: String(data?.error || 'Gagal menyimpan token Fonnte studio.'),
+        });
+        return;
+      }
+
+      onUpdateSettings({
+        ...settings,
+        hasTenantFonnteToken: Boolean(data?.config?.hasTenantFonnteToken),
+        tenantFonnteTokenMasked: data?.config?.tenantFonnteTokenMasked || '',
+        hasProviderFonnteToken: Boolean(data?.config?.hasProviderFonnteToken),
+        fonnteTokenSource: data?.config?.fonnteTokenSource || 'none',
+      });
+      setTenantFonnteInput('');
+      setTenantTokenFeedback({
+        type: 'ok',
+        text: clearToken
+          ? 'Token khusus studio dihapus. Pengiriman WhatsApp kini otomatis menggunakan gateway default penyedia.'
+          : 'Token Fonnte khusus studio berhasil disimpan aman di server.',
+      });
+      await onFonnteGatewayUpdated?.();
+    } catch {
+      setTenantTokenFeedback({
+        type: 'err',
+        text: 'Gagal menghubungi server saat menyimpan token Fonnte studio.',
+      });
+    } finally {
+      setTenantTokenBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Compact Action & Status Bar */}
@@ -466,7 +579,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="inline-flex items-center p-1 bg-[#F5F5F5] rounded-lg text-xs">
+          <div className="inline-flex flex-wrap items-center p-1 bg-[#F5F5F5] rounded-lg text-xs">
             <button
               type="button"
               onClick={() => setSubView('editor')}
@@ -494,17 +607,31 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                 </span>
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => setSubView('fonnte')}
+              className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+                subView === 'fonnte'
+                  ? 'bg-white text-[#262626] shadow-2xs'
+                  : 'text-slate-600 hover:text-[#1677FF]'
+              }`}
+            >
+              <Plug className="w-3.5 h-3.5" />
+              <span>Koneksi &amp; Otomasi Fonnte</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            disabled={isSaving}
-            onClick={handleSaveAll}
-            className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-60 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-          >
-            <Save className="w-3.5 h-3.5 text-white" />
-            <span>{isSaving ? 'Menyimpan...' : hasUnsavedChanges ? 'Simpan Perubahan *' : 'Simpan Template'}</span>
-          </button>
+          {subView === 'editor' && (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={handleSaveAll}
+              className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-60 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <Save className="w-3.5 h-3.5 text-white" />
+              <span>{isSaving ? 'Menyimpan...' : hasUnsavedChanges ? 'Simpan Perubahan *' : 'Simpan Template'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -753,7 +880,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
             </div>
           </div>
         </div>
-      ) : (
+      ) : subView === 'queue' ? (
         /* SUB-VIEW 2: ANTREAN PENGINGAT & JATUH TEMPO HARI INI */
         <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden">
           <div className="p-4 border-b border-[#F0F0F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -871,6 +998,223 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
               </tbody>
             </table>
           </div>
+        </div>
+      ) : (
+        /* SUB-VIEW 3: KONEKSI & OTOMASI FONNTE */
+        <div className="max-w-4xl bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0F0F0]">
+            <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight">
+              <MessageCircle className="w-4 h-4 text-[#389E0D]" />
+              <span>Gateway WhatsApp Fonnte &amp; Otomasi Pesan</span>
+            </div>
+            <span
+              className={`text-[11px] font-medium px-2.5 py-1 rounded-md border ${
+                hasFonnteToken
+                  ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#389E0D]'
+                  : 'bg-[#FFFBE6] border-[#FFE58F] text-[#D48806]'
+              }`}
+            >
+              {hasFonnteToken ? 'Token Aman di Server Aktif' : 'Manual WhatsApp Langsung'}
+            </span>
+          </div>
+
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Fonnte memungkinkan pengiriman notifikasi pesanan, verifikasi pembayaran ke Owner, tagihan terlambat (3–30 hari), dan pengingat jadwal (H-7, H-3, H-1, Hari-H) langsung melalui server agar token tidak pernah terekspos di browser pengunjung.
+          </p>
+
+          {/* Per-Studio Token + Provider Fallback Panel */}
+          {(() => {
+            const effectiveSource =
+              settings.fonnteTokenSource && settings.fonnteTokenSource !== 'none'
+                ? settings.fonnteTokenSource
+                : hasFonnteToken
+                ? 'provider'
+                : 'none';
+            return (
+              <div className="p-4 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold text-[#262626]">
+                    <KeyRound className="w-4 h-4 text-[#1677FF]" />
+                    <span>Token Fonnte Studio &amp; Fallback Penyedia</span>
+                  </div>
+                  <span
+                    className={`text-[11px] font-medium px-2 py-0.5 rounded border ${
+                      effectiveSource === 'tenant'
+                        ? 'bg-[#E6F4FF] border-[#91CAFF] text-[#1677FF]'
+                        : effectiveSource === 'provider'
+                        ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#389E0D]'
+                        : 'bg-[#FFFBE6] border-[#FFE58F] text-[#D48806]'
+                    }`}
+                  >
+                    {effectiveSource === 'tenant'
+                      ? `Token Studio (${settings.tenantFonnteTokenMasked || '****'})`
+                      : effectiveSource === 'provider'
+                      ? 'Default Penyedia Platform'
+                      : 'Belum Terhubung'}
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  Setiap studio dapat memakai <strong className="text-slate-800">Token API Fonnte</strong> sendiri agar nomor WhatsApp pengirim berasal dari perangkat studio masing-masing. Jika dikosongkan, sistem otomatis memakai token default dari penyedia platform (<code className="font-mono text-slate-800">FONNTE_API_TOKEN</code>).
+                </p>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      type={showTenantFonnteToken ? 'text' : 'password'}
+                      value={tenantFonnteInput}
+                      onChange={(e) => setTenantFonnteInput(e.target.value)}
+                      placeholder={
+                        settings.hasTenantFonnteToken
+                          ? `Token aktif: ${settings.tenantFonnteTokenMasked || '****'} (isi untuk mengganti)`
+                          : 'Tempel Token API Fonnte studio Anda di sini (opsional)...'
+                      }
+                      className="w-full h-9 pl-3 pr-9 border border-[#E6EBF1] rounded-lg bg-white text-xs text-[#262626] font-mono focus:outline-none focus:border-[#1677FF]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowTenantFonnteToken((prev) => !prev)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8C8C8C] hover:text-[#262626]"
+                      aria-label={showTenantFonnteToken ? 'Sembunyikan token' : 'Tampilkan token'}
+                    >
+                      {showTenantFonnteToken ? (
+                        <EyeOff className="w-3.5 h-3.5" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={tenantTokenBusy || !authToken || !tenantFonnteInput.trim()}
+                    onClick={() => handleSaveTenantFonnteToken(false)}
+                    className="h-9 px-3.5 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-50 text-white rounded-lg font-medium whitespace-nowrap transition-colors"
+                  >
+                    {tenantTokenBusy ? 'Menyimpan...' : 'Simpan Token Studio'}
+                  </button>
+
+                  {settings.hasTenantFonnteToken && (
+                    <button
+                      type="button"
+                      disabled={tenantTokenBusy || !authToken}
+                      onClick={() => handleSaveTenantFonnteToken(true)}
+                      className="h-9 px-3 bg-white hover:bg-[#F5F5F5] disabled:opacity-50 text-slate-700 border border-[#D9D9D9] rounded-lg font-medium whitespace-nowrap transition-colors"
+                    >
+                      Gunakan Default Penyedia
+                    </button>
+                  )}
+                </div>
+
+                {tenantTokenFeedback && (
+                  <p
+                    className={`text-[11px] font-medium ${
+                      tenantTokenFeedback.type === 'ok' ? 'text-[#389E0D]' : 'text-[#CF1322]'
+                    }`}
+                  >
+                    {tenantTokenFeedback.text}
+                  </p>
+                )}
+
+                <div className="text-[11px] text-[#8C8C8C] pt-1 border-t border-[#F0F0F0] flex flex-wrap items-center gap-3">
+                  <span>
+                    Gateway Penyedia:{' '}
+                    <strong className={hasFonnteToken || settings.hasProviderFonnteToken ? 'text-[#389E0D]' : 'text-[#D48806]'}>
+                      {settings.hasProviderFonnteToken || hasFonnteToken ? 'Tersedia di Server' : 'Belum diset di Secrets'}
+                    </strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Sumber Aktif Saat Ini:{' '}
+                    <strong className="text-slate-700">
+                      {effectiveSource === 'tenant'
+                        ? 'Token Studio Sendiri'
+                        : effectiveSource === 'provider'
+                        ? 'Default Penyedia'
+                        : 'Mode WA Manual'}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className="space-y-2.5 text-xs pt-1">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#8C8C8C]">
+              Pemicu Otomatisasi Utama
+            </p>
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoSendConfirmation}
+                onChange={(e) => onChangeAutoSendConfirmation(e.target.checked)}
+                className="rounded border-[#D9D9D9] text-[#1677FF] focus:ring-[#1677FF]/25"
+              />
+              <span className="text-[#595959] font-medium">
+                Kirim konfirmasi otomatis saat booking / Sales Order (SO) baru masuk
+              </span>
+            </label>
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoSendReminderH3}
+                onChange={(e) => onChangeAutoSendReminderH3(e.target.checked)}
+                className="rounded border-[#D9D9D9] text-[#1677FF] focus:ring-[#1677FF]/25"
+              />
+              <span className="text-[#595959] font-medium">
+                Aktifkan template pengingat otomatis H-3 (Persiapan Kulit &amp; Jadwal)
+              </span>
+            </label>
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoSendReminderH1}
+                onChange={(e) => onChangeAutoSendReminderH1(e.target.checked)}
+                className="rounded border-[#D9D9D9] text-[#1677FF] focus:ring-[#1677FF]/25"
+              />
+              <span className="text-[#595959] font-medium">
+                Aktifkan template pengingat otomatis H-1 (Konfirmasi Jam Hadir)
+              </span>
+            </label>
+          </div>
+
+          <div className="pt-2 border-t border-[#F0F0F0] flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              disabled={fonnteBusy}
+              onClick={onSaveFonnteAutomation}
+              className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-60 text-white rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{fonnteBusy ? 'Menyimpan...' : 'Simpan Pengaturan Fonnte'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={fonnteBusy}
+              onClick={onTestFonnte}
+              className="px-4 py-2 bg-[#F5F5F5] hover:bg-[#E6EBF1] disabled:opacity-60 text-slate-800 rounded-lg font-medium transition-colors whitespace-nowrap"
+            >
+              Uji Koneksi Device
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView('editor')}
+              className="px-4 py-2 bg-[#E6F4FF] hover:bg-[#BAE0FF] text-[#1677FF] border border-[#91CAFF] rounded-lg font-medium transition-colors whitespace-nowrap"
+            >
+              Kelola 12 Template Pesan &rarr;
+            </button>
+            {fonnteSaveNotice && (
+              <span className="text-xs text-[#389E0D] font-medium">
+                {fonnteSaveNotice}
+              </span>
+            )}
+          </div>
+
+          {fonnteStatus && (
+            <p className="text-[11px] text-[#595959] font-medium p-2.5 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg">
+              Status: {fonnteStatus}
+            </p>
+          )}
         </div>
       )}
     </div>

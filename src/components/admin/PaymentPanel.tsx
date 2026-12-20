@@ -21,6 +21,8 @@ import {
   paginateList,
   PageSizeOption,
 } from './AdminFilterToolbar';
+import { isTxVerified, verifyPaymentTransaction } from '../../lib/store';
+import { getActiveDocumentTenantCode, normalizeTenantCode } from '../../lib/documentCodes';
 import {
   Wallet,
   Landmark,
@@ -34,6 +36,10 @@ import {
   X,
   Receipt,
   ArrowRight,
+  Clock,
+  XCircle,
+  Eye,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface PaymentPanelProps {
@@ -43,6 +49,7 @@ interface PaymentPanelProps {
   paymentTransactions: PaymentTransaction[];
   profile: MUAProfile;
   serviceCategories?: ServiceCategoryItem[];
+  authToken?: string;
   onUpdateBooking: (booking: Booking) => void;
   onAddCashAccount: (account: CashBankAccount) => void;
   onDeleteCashAccount: (id: string) => void;
@@ -66,11 +73,16 @@ function getMonthStartDateString(): string {
 function generateNextReceiptCode(
   prefix: 'BY' | 'KB',
   transactions: PaymentTransaction[],
-  dateStr: string
+  dateStr: string,
+  tenantCode?: string
 ): string {
+  const tCode = normalizeTenantCode(tenantCode || getActiveDocumentTenantCode());
   const parts = dateStr.split('-');
   const ym = parts.length >= 2 ? `${parts[0]}${parts[1]}` : '202612';
-  const regex = new RegExp(`^${prefix}${ym}(\\d{4,})$`);
+  const regex =
+    tCode === '01'
+      ? new RegExp(`^${prefix}(?:${tCode})?${ym}(\\d{4,})$`)
+      : new RegExp(`^${prefix}${tCode}${ym}(\\d{4,})$`);
   let maxSeq = 0;
   for (const tx of transactions) {
     const match = tx.receiptCode.trim().match(regex);
@@ -81,7 +93,7 @@ function generateNextReceiptCode(
       }
     }
   }
-  return `${prefix}${ym}${String(maxSeq + 1).padStart(4, '0')}`;
+  return `${prefix}${tCode}${ym}${String(maxSeq + 1).padStart(4, '0')}`;
 }
 
 export const PaymentPanel: React.FC<PaymentPanelProps> = ({
@@ -91,12 +103,14 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   paymentTransactions,
   profile,
   serviceCategories,
+  authToken,
   onUpdateBooking,
   onAddCashAccount,
   onDeleteCashAccount,
   onAddPaymentTransaction,
   onDeletePaymentTransaction,
   onOpenInvoice,
+  onViewReceipt,
   onSwitchToBills,
 }) => {
   // List Tagihan (Unpaid Bills) State
@@ -110,11 +124,18 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   // Terima Pembayaran (History & Actions) State
   const [historySearch, setHistorySearch] = useState('');
   const [historyCategoryFilter, setHistoryCategoryFilter] = useState<'all' | 'dp' | 'pelunasan'>('all');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<'all' | 'pending' | 'verified' | 'rejected'>('all');
   const [historyAccountFilter, setHistoryAccountFilter] = useState<string>('all');
   const [historyDateFrom, setHistoryDateFrom] = useState('');
   const [historyDateTo, setHistoryDateTo] = useState('');
   const [historyPageSize, setHistoryPageSize] = useState<PageSizeOption>(10);
   const [historyPage, setHistoryPage] = useState(1);
+
+  // Verification Actions State
+  const [verifyingTxId, setVerifyingTxId] = useState<string | null>(null);
+  const [rejectTargetTx, setRejectTargetTx] = useState<PaymentTransaction | null>(null);
+  const [rejectionReasonInput, setRejectionReasonInput] = useState('');
+  const [verifyError, setVerifyError] = useState('');
 
   // Modal Terima Pembayaran State (shared across List Tagihan & Terima Pembayaran)
   const [receiveModalOpen, setReceiveModalOpen] = useState(false);
@@ -159,9 +180,9 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   const activeBookings = bookings.filter((b) => b.status !== 'cancelled');
   const outstandingBookings = activeBookings.filter((b) => Math.max(0, b.totalPrice - b.dpPaid) > 0);
 
-  // Account Balances Calculation
+  // Account Balances Calculation (only verified transactions affect balance)
   const accountStats = cashAccounts.map((acc) => {
-    const txs = paymentTransactions.filter((t) => t.accountId === acc.id);
+    const txs = paymentTransactions.filter((t) => t.accountId === acc.id && isTxVerified(t));
     const totalIn = txs.filter((t) => t.direction === 'in').reduce((s, t) => s + t.amount, 0);
     const totalOut = txs.filter((t) => t.direction === 'out').reduce((s, t) => s + t.amount, 0);
     const currentBalance = acc.openingBalance + totalIn - totalOut;
@@ -716,9 +737,12 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   // =========================================================================
   if (mode === 'receive') {
     const incomingPayments = paymentTransactions.filter((t) => t.direction === 'in');
+    const verifiedIncoming = incomingPayments.filter((t) => isTxVerified(t));
+    const pendingIncoming = incomingPayments.filter((t) => t.verificationStatus === 'pending');
+    const rejectedIncoming = incomingPayments.filter((t) => t.verificationStatus === 'rejected');
     const todayStr = getTodayDateString();
-    const todayPayments = incomingPayments.filter((t) => t.date === todayStr);
-    const totalIncomingAmount = incomingPayments.reduce((s, t) => s + t.amount, 0);
+    const todayPayments = verifiedIncoming.filter((t) => t.date === todayStr);
+    const totalIncomingAmount = verifiedIncoming.reduce((s, t) => s + t.amount, 0);
     const todayIncomingAmount = todayPayments.reduce((s, t) => s + t.amount, 0);
     const totalRemainingAll = outstandingBookings.reduce(
       (s, b) => s + Math.max(0, b.totalPrice - b.dpPaid),
@@ -728,7 +752,47 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     const dpPaymentsCount = incomingPayments.filter((t) => t.category === 'dp').length;
     const settlementPaymentsCount = incomingPayments.filter((t) => t.category === 'pelunasan').length;
 
+    const handleVerifyAction = async (
+      tx: PaymentTransaction,
+      action: 'verify' | 'reject',
+      reason?: string
+    ) => {
+      if (!authToken) {
+        setVerifyError('Sesi login tidak ditemukan. Silakan masuk ulang.');
+        return;
+      }
+      setVerifyError('');
+      setVerifyingTxId(tx.id);
+      try {
+        const res = await verifyPaymentTransaction({
+          authToken,
+          txId: tx.id,
+          action,
+          rejectionReason: reason,
+        });
+        if (res.ok) {
+          if (res.booking) {
+            onUpdateBooking(res.booking);
+          }
+          setReceiveNotice(
+            action === 'verify'
+              ? `Pembayaran ${tx.receiptCode} (${formatRupiah(tx.amount)}) berhasil diverifikasi dan masuk ke kas.`
+              : `Bukti pembayaran ${tx.receiptCode} ditolak.`
+          );
+          setRejectTargetTx(null);
+          setRejectionReasonInput('');
+          setTimeout(() => setReceiveNotice(''), 6000);
+        } else {
+          setVerifyError(res.error || 'Gagal memproses verifikasi pembayaran.');
+        }
+      } finally {
+        setVerifyingTxId(null);
+      }
+    };
+
     const filteredHistory = incomingPayments.filter((tx) => {
+      const txStatus = tx.verificationStatus || 'verified';
+      if (historyStatusFilter !== 'all' && txStatus !== historyStatusFilter) return false;
       if (historyCategoryFilter !== 'all' && tx.category !== historyCategoryFilter) return false;
       if (historyAccountFilter !== 'all' && tx.accountId !== historyAccountFilter) return false;
       if (!matchesDateRange(tx.date, historyDateFrom, historyDateTo)) return false;
@@ -739,6 +803,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
         (tx.clientName || '').toLowerCase().includes(q) ||
         (tx.clientCode || '').toLowerCase().includes(q) ||
         (tx.invoiceCode || '').toLowerCase().includes(q) ||
+        (tx.senderName || '').toLowerCase().includes(q) ||
         (tx.notes || '').toLowerCase().includes(q) ||
         tx.accountName.toLowerCase().includes(q)
       );
@@ -750,7 +815,8 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
         historyDateTo ||
         historySearch.trim() ||
         historyAccountFilter !== 'all' ||
-        historyCategoryFilter !== 'all'
+        historyCategoryFilter !== 'all' ||
+        historyStatusFilter !== 'all'
     );
 
     return (
@@ -794,6 +860,20 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                   ))}
                 </select>
                 <select
+                  value={historyStatusFilter}
+                  onChange={(e) => {
+                    setHistoryStatusFilter(e.target.value as 'all' | 'pending' | 'verified' | 'rejected');
+                    setHistoryPage(1);
+                  }}
+                  className={ADMIN_SELECT_CLS}
+                  aria-label="Filter Status Verifikasi"
+                >
+                  <option value="all">Semua Status ({incomingPayments.length})</option>
+                  <option value="pending">Pending Verifikasi ({pendingIncoming.length})</option>
+                  <option value="verified">Terverifikasi ({verifiedIncoming.length})</option>
+                  <option value="rejected">Ditolak ({rejectedIncoming.length})</option>
+                </select>
+                <select
                   value={historyCategoryFilter}
                   onChange={(e) => {
                     setHistoryCategoryFilter(e.target.value as 'all' | 'dp' | 'pelunasan');
@@ -820,6 +900,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
               setHistorySearch('');
               setHistoryAccountFilter('all');
               setHistoryCategoryFilter('all');
+              setHistoryStatusFilter('all');
               setHistoryPage(1);
             }}
             actions={
@@ -846,6 +927,42 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
               </>
             }
           />
+
+          {pendingIncoming.length > 0 && (
+            <div className="p-3.5 bg-[#FFFBE6] border border-[#FFE58F] rounded-xl text-[#AD6800] text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-[#D48806] shrink-0" />
+                <span>
+                  Terdapat <strong>{pendingIncoming.length} bukti pembayaran baru</strong> menunggu verifikasi sebelum dihitung sebagai kas masuk.
+                </span>
+              </div>
+              {historyStatusFilter !== 'pending' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryStatusFilter('pending');
+                    setHistoryPage(1);
+                  }}
+                  className="px-3 py-1.5 bg-[#FAAD14] hover:bg-[#D48806] text-white rounded-lg text-[11px] font-semibold whitespace-nowrap self-start sm:self-auto transition-colors"
+                >
+                  Tampilkan Pending ({pendingIncoming.length})
+                </button>
+              )}
+            </div>
+          )}
+
+          {verifyError && (
+            <div className="p-3.5 bg-[#FFF1F0] border border-[#FFA39E] rounded-xl text-[#CF1322] text-xs flex items-center justify-between gap-2">
+              <span>{verifyError}</span>
+              <button
+                type="button"
+                onClick={() => setVerifyError('')}
+                className="font-semibold hover:underline"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
 
           {receiveNotice && (
             <div className="p-3.5 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl text-[#389E0D] text-xs flex items-center gap-2">
@@ -898,6 +1015,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                     <th className="p-3.5">Jenis</th>
                     <th className="p-3.5">Akun Kas / Bank</th>
                     <th className="p-3.5">Metode</th>
+                    <th className="p-3.5">Status</th>
                     <th className="p-3.5 text-right">Nominal</th>
                     <th className="p-3.5 text-right">Aksi</th>
                   </tr>
@@ -917,9 +1035,18 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                         : tx.category === 'dp'
                         ? 'DP / Cicilan'
                         : 'Lainnya';
+                    const txStatus = tx.verificationStatus || 'verified';
+                    const isPending = txStatus === 'pending';
+                    const isRejected = txStatus === 'rejected';
+                    const isBusy = verifyingTxId === tx.id;
 
                     return (
-                      <tr key={tx.id} className="hover:bg-[#FAFAFA] transition-colors">
+                      <tr
+                        key={tx.id}
+                        className={`transition-colors ${
+                          isPending ? 'bg-[#FFFBE6]/35 hover:bg-[#FFFBE6]/60' : 'hover:bg-[#FAFAFA]'
+                        }`}
+                      >
                         <td className="p-3.5 tabular-nums text-[#8C8C8C]">{rowNo}</td>
                         <td className="p-3.5 font-mono font-semibold text-[#262626] whitespace-nowrap">
                           {tx.receiptCode}
@@ -934,7 +1061,13 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                           <span className="text-[11px] text-[#8C8C8C] font-mono">
                             {tx.clientCode ? `${tx.clientCode} · ` : ''}
                             {tx.invoiceCode || tx.category.toUpperCase()}
+                            {tx.senderName ? ` · a/n ${tx.senderName}` : ''}
                           </span>
+                          {isRejected && tx.rejectionReason && (
+                            <span className="block text-[11px] text-[#CF1322] mt-0.5">
+                              Alasan: {tx.rejectionReason}
+                            </span>
+                          )}
                         </td>
                         <td className="p-3.5 whitespace-nowrap">
                           <span
@@ -953,12 +1086,82 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                           {tx.accountName}
                         </td>
                         <td className="p-3.5 text-slate-600 whitespace-nowrap">{tx.method}</td>
-                        <td className="p-3.5 text-right font-semibold text-[#389E0D] tabular-nums whitespace-nowrap">
-                          + {formatRupiah(tx.amount)}
+                        <td className="p-3.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                              isPending
+                                ? 'bg-[#FFFBE6] text-[#AD6800] border-[#FFE58F]'
+                                : isRejected
+                                ? 'bg-[#FFF1F0] text-[#CF1322] border-[#FFA39E]'
+                                : 'bg-[#F6FFED] text-[#389E0D] border-[#B7EB8F]'
+                            }`}
+                          >
+                            {isPending ? (
+                              <Clock className="w-3 h-3" />
+                            ) : isRejected ? (
+                              <XCircle className="w-3 h-3" />
+                            ) : (
+                              <CheckCircle2 className="w-3 h-3" />
+                            )}
+                            {isPending
+                              ? 'Pending'
+                              : isRejected
+                              ? 'Ditolak'
+                              : 'Terverifikasi'}
+                          </span>
+                        </td>
+                        <td
+                          className={`p-3.5 text-right font-semibold tabular-nums whitespace-nowrap ${
+                            isRejected
+                              ? 'text-[#8C8C8C] line-through'
+                              : isPending
+                              ? 'text-[#D48806]'
+                              : 'text-[#389E0D]'
+                          }`}
+                        >
+                          {isRejected ? '' : '+ '}
+                          {formatRupiah(tx.amount)}
                         </td>
                         <td className="p-3.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
-                            {linkedBooking && linkedRemaining > 0 && (
+                            {tx.receiptUrl && onViewReceipt && (
+                              <button
+                                type="button"
+                                onClick={() => onViewReceipt(tx.receiptUrl!)}
+                                className="p-1.5 text-[#1677FF] bg-[#E6F4FF] hover:bg-[#BAE0FF] border border-[#91CAFF] rounded-lg transition-colors"
+                                title="Lihat Bukti Transfer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {isPending && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleVerifyAction(tx, 'verify')}
+                                  className="px-2.5 py-1.5 bg-[#52C41A] hover:bg-[#389E0D] disabled:opacity-50 text-white rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                                  title="Verifikasi bukti pembayaran ini"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>{isBusy ? 'Memproses...' : 'Verifikasi'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setRejectTargetTx(tx);
+                                    setRejectionReasonInput('');
+                                  }}
+                                  className="px-2.5 py-1.5 bg-white hover:bg-[#FFF1F0] text-[#CF1322] border border-[#FFA39E] rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                                  title="Tolak bukti pembayaran ini"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  <span>Tolak</span>
+                                </button>
+                              </>
+                            )}
+                            {!isPending && linkedBooking && linkedRemaining > 0 && (
                               <button
                                 type="button"
                                 onClick={() => openReceiveModalForBooking(linkedBooking)}
@@ -979,9 +1182,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                                 <Printer className="w-3.5 h-3.5" />
                               </button>
                             )}
-                            {!linkedBooking && (
-                              <span className="text-[11px] text-[#8C8C8C]">Kas Manual</span>
-                            )}
                           </div>
                         </td>
                       </tr>
@@ -989,7 +1189,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                   })}
                   {filteredHistory.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="p-10 text-center text-[#8C8C8C]">
+                      <td colSpan={10} className="p-10 text-center text-[#8C8C8C]">
                         <p>
                           {incomingPayments.length === 0
                             ? 'Belum ada riwayat penerimaan pembayaran.'
@@ -1022,6 +1222,91 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
           </div>
         </div>
         {renderReceivePaymentModal()}
+        {rejectTargetTx && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+            <div className="bg-white rounded-xl max-w-md w-full border border-[#E6EBF1] shadow-2xl overflow-hidden text-xs">
+              <div className="px-5 py-4 border-b border-[#F0F0F0] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-[#FFF1F0] text-[#CF1322] flex items-center justify-center shrink-0">
+                    <XCircle className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="font-sans text-sm font-semibold text-[#262626]">
+                      Tolak Bukti Pembayaran
+                    </h4>
+                    <p className="text-[11px] text-[#8C8C8C] font-mono">
+                      {rejectTargetTx.receiptCode} · {formatRupiah(rejectTargetTx.amount)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRejectTargetTx(null);
+                    setRejectionReasonInput('');
+                  }}
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5]"
+                  aria-label="Tutup modal tolak bukti"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleVerifyAction(
+                    rejectTargetTx,
+                    'reject',
+                    rejectionReasonInput.trim() || 'Bukti pembayaran tidak valid atau nominal tidak sesuai.'
+                  );
+                }}
+                className="p-5 space-y-4"
+              >
+                <p className="text-[12px] text-[#595959] leading-relaxed">
+                  Bukti transfer dari{' '}
+                  <strong className="text-[#262626]">{rejectTargetTx.clientName || 'Klien'}</strong>{' '}
+                  tidak akan dimasukkan ke saldo Kas/Bank maupun mengurangi sisa tagihan.
+                  Alasan penolakan akan ditampilkan ke klien pada tab <strong>Pembayaran</strong>.
+                </p>
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1.5">
+                    Alasan Penolakan *
+                  </label>
+                  <textarea
+                    required
+                    rows={3}
+                    value={rejectionReasonInput}
+                    onChange={(e) => setRejectionReasonInput(e.target.value)}
+                    placeholder="Contoh: Foto buram / nominal transfer tidak sesuai / dana belum masuk mutasi rekening."
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg bg-[#FAFAFA] text-[#262626] focus:outline-none focus:border-[#CF1322] focus:bg-white transition-colors"
+                  />
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#F0F0F0]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRejectTargetTx(null);
+                      setRejectionReasonInput('');
+                    }}
+                    className="px-3.5 py-2 rounded-lg border border-[#E6EBF1] text-[#595959] hover:bg-[#FAFAFA] font-medium"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={verifyingTxId === rejectTargetTx.id}
+                    className="px-4 py-2 rounded-lg bg-[#CF1322] hover:bg-[#A8071A] disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    <span>
+                      {verifyingTxId === rejectTargetTx.id ? 'Memproses...' : 'Konfirmasi Tolak'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </>
     );
   }
@@ -1031,6 +1316,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   // =========================================================================
   if (mode === 'cashbank') {
     const filteredLedger = paymentTransactions.filter((t) => {
+      if (!isTxVerified(t)) return false;
       if (cashAccountFilter !== 'all' && t.accountId !== cashAccountFilter) return false;
       if (cashDirectionFilter !== 'all' && t.direction !== cashDirectionFilter) return false;
       if (!matchesDateRange(t.date, cashDateFrom, cashDateTo)) return false;
@@ -1517,13 +1803,14 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   // MODE 3: LAPORAN PEMBAYARAN & KEUANGAN
   // =========================================================================
   const filteredTxForReport = paymentTransactions.filter((t) => {
+    if (!isTxVerified(t)) return false;
     if (reportDateFrom && t.date < reportDateFrom) return false;
     if (reportDateTo && t.date > reportDateTo) return false;
     return true;
   });
 
   const periodCashIn = filteredTxForReport
-    .filter((t) => t.direction === 'in')
+    .filter((t) => t.direction === 'in' && isTxVerified(t))
     .reduce((s, t) => s + t.amount, 0);
   const periodCashOut = filteredTxForReport
     .filter((t) => t.direction === 'out')

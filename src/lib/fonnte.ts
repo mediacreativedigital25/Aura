@@ -8,6 +8,7 @@ import {
   getEffectiveTemplateForBooking,
   renderMessageTemplate,
 } from './messageTemplates';
+import { buildAuthHeaders } from './authSession';
 
 /**
  * Standardize Indonesian phone numbers to 628xxx format
@@ -189,11 +190,7 @@ export async function sendFonnteMessage(
     const res = await fetch('/api/fonnte/send', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-        Authorization: `Bearer ${authToken}`,
-      },
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
       body: JSON.stringify({
         targetPhone: normalizeIndonesianPhone(targetPhone),
         message,
@@ -233,11 +230,7 @@ export async function testFonnteConnection(
     const res = await fetch('/api/fonnte/test', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-        Authorization: `Bearer ${authToken}`,
-      },
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
     });
     const data = await res.json();
     return {

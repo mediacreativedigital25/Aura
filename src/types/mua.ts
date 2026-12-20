@@ -154,7 +154,11 @@ export interface Booking {
   eventTime: string; // HH:mm
   eventLocation: string;
   eventLocationMapsUrl?: string;
+  eventLocationLatitude?: string;
+  eventLocationLongitude?: string;
+  estimatedDistanceKm?: number;
   guestCount: number;
+  estimatedGuests?: number;
   notes?: string;
   subtotalPrice?: number;
   discount?: number;
@@ -261,6 +265,10 @@ export interface IntegrationSettings {
   reminderH1Template: string;
   reminderH0Template: string;
   messageTemplates?: Partial<MessageTemplatesMap>;
+  hasTenantFonnteToken?: boolean;
+  tenantFonnteTokenMasked?: string;
+  hasProviderFonnteToken?: boolean;
+  fonnteTokenSource?: 'tenant' | 'provider' | 'none';
   supabaseUrl: string;
   supabaseAnonKey: string;
   supabaseSyncEnabled: boolean;
@@ -449,8 +457,106 @@ export interface HomepageConfig {
 
 export type UserRole = 'Super Admin' | 'Owner' | 'Admin' | 'Client';
 
+export type TenantStatus = 'active' | 'suspended';
+
+export interface TenantRecord {
+  id: string;
+  tenantCode?: string;
+  slug: string;
+  name: string;
+  domains: string[];
+  primaryDomain?: string;
+  status: TenantStatus;
+  plan: string;
+  ownerEmail?: string;
+  notes?: string;
+  subscriptionExpiresAt?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PlatformSubscription {
+  tenantId: string;
+  tenantName: string;
+  slug: string;
+  plan: string;
+  status: TenantStatus;
+  expiresAt: string;
+  ownerEmail?: string;
+  monthlyFee: number;
+}
+
+export type BillingCycle = 'monthly' | 'yearly';
+
+export interface GlobalServiceItem {
+  id: string;
+  code?: string;
+  name: string;
+  category: string;
+  division: string;
+  billingCycle: BillingCycle;
+  defaultPrice: number;
+  description: string;
+  features?: string[];
+  isPopular?: boolean;
+  isActive: boolean;
+}
+
+export type SubscriptionOrderStatus =
+  | 'pending_payment'
+  | 'waiting_confirmation'
+  | 'confirmed'
+  | 'rejected';
+
+export interface TenantSubscriptionOrder {
+  id: string;
+  invoiceCode: string;
+  tenantId: string;
+  tenantName: string;
+  tenantSlug: string;
+  serviceId: string;
+  serviceCode: string;
+  serviceName: string;
+  billingCycle: BillingCycle;
+  amount: number;
+  paymentMethod: 'transfer_bank' | 'qris' | 'virtual_account';
+  paymentBankName?: string;
+  paymentSenderName?: string;
+  paymentReceiptUrl?: string;
+  paymentNotes?: string;
+  submittedByEmail?: string;
+  submittedByName?: string;
+  status: SubscriptionOrderStatus;
+  createdAt: string;
+  paidSubmittedAt?: string;
+  confirmedAt?: string;
+  confirmedBy?: string;
+  rejectionReason?: string;
+  activatedExpiresAt?: string;
+}
+
+export interface PlatformBillingConfig {
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  qrisImageUrl?: string;
+  qrisNote?: string;
+  whatsappContact?: string;
+}
+
+export interface TenantSummary {
+  id: string;
+  tenantCode?: string;
+  slug: string;
+  name: string;
+  primaryDomain?: string;
+  status: TenantStatus;
+  plan?: string;
+}
+
 export interface AuthUser {
   id: string;
+  tenantId?: string;
   username: string;
   email: string;
   name: string;
@@ -470,6 +576,8 @@ export interface CashBankAccount {
   isActive: boolean;
 }
 
+export type PaymentVerificationStatus = 'pending' | 'verified' | 'rejected';
+
 export interface PaymentTransaction {
   id: string;
   receiptCode: string;
@@ -486,6 +594,13 @@ export interface PaymentTransaction {
   method: 'Transfer Bank' | 'Tunai' | 'QRIS';
   notes?: string;
   createdAt: string;
+  verificationStatus?: PaymentVerificationStatus;
+  receiptUrl?: string;
+  senderName?: string;
+  submittedBy?: 'client' | 'admin';
+  verifiedBy?: string;
+  verifiedAt?: string;
+  rejectionReason?: string;
 }
 
 export type PromotionType = 'coupon' | 'category' | 'product';

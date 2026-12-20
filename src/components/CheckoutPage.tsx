@@ -31,6 +31,7 @@ import { uploadPublicMediaAsset } from '../lib/imageUpload';
 import { generateNextDocumentCode, resolveClientCode } from '../lib/documentCodes';
 import { store, BookedSlotSummary, calculatePromoDiscount } from '../lib/store';
 import { WilayahSelector } from './common/WilayahSelector';
+import { calculateDistanceKm, formatDistanceKm } from '../lib/wilayah';
 import {
   ArrowLeft,
   ArrowRight,
@@ -213,7 +214,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [decorCustomEventType, setDecorCustomEventType] = useState<string>('');
   const [eventLocation, setEventLocation] = useState<string>('');
   const [eventLocationMapsUrl, setEventLocationMapsUrl] = useState<string>('');
-  const [showWilayahSelector, setShowWilayahSelector] = useState<boolean>(false);
+  const [lastAutoRegionText, setLastAutoRegionText] = useState<string>('');
   const [selectedRegion, setSelectedRegion] = useState<{
     province?: string;
     city?: string;
@@ -223,6 +224,17 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     longitude?: string;
     mapsUrl?: string;
   }>({});
+
+  const estimatedDistanceKm = useMemo(
+    () =>
+      calculateDistanceKm(
+        profile.latitude,
+        profile.longitude,
+        selectedRegion.latitude,
+        selectedRegion.longitude
+      ),
+    [profile.latitude, profile.longitude, selectedRegion.latitude, selectedRegion.longitude]
+  );
 
   useEffect(() => {
     if (initialEventDate && !eventDate) {
@@ -246,6 +258,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [decorMoodboardUrl, setDecorMoodboardUrl] = useState<string>('');
   const [isUploadingMoodboard, setIsUploadingMoodboard] = useState<boolean>(false);
 
+  const [estimatedGuests, setEstimatedGuests] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
 
   const isDateBlocked = useMemo(() => {
@@ -640,11 +653,18 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         eventTime,
         eventLocation: eventLocation.trim(),
         eventLocationMapsUrl: eventLocationMapsUrl.trim() || selectedRegion.mapsUrl || undefined,
+        eventLocationLatitude: selectedRegion.latitude || undefined,
+        eventLocationLongitude: selectedRegion.longitude || undefined,
+        estimatedDistanceKm,
         guestCount:
           resolvedItems
             .filter((i) => i.division !== 'decor')
             .reduce((s, i) => s + i.quantity, 0) +
             additionalMakeupCount || 1,
+        estimatedGuests: (() => {
+          const n = Math.round(Number(estimatedGuests));
+          return Number.isFinite(n) && n > 0 ? Math.min(50000, n) : undefined;
+        })(),
         notes: notes.trim() || undefined,
         subtotalPrice: grossSubtotal,
         discount: discountAmount,
@@ -741,6 +761,12 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           <p className="text-stone-500">
             Acara: {decorEventPreset === 'Lainnya' ? decorCustomEventType || 'Khusus' : decorEventPreset}
             {hasDecorItems && decorWidthMeters ? ` · Area ${decorWidthMeters}m` : ''}
+            {Number(estimatedGuests) > 0
+              ? ` · Estimasi ${Number(estimatedGuests).toLocaleString('id-ID')} tamu`
+              : ''}
+            {estimatedDistanceKm !== undefined
+              ? ` · Jarak ± ${formatDistanceKm(estimatedDistanceKm)}`
+              : ''}
           </p>
         </div>
       )}
@@ -1208,7 +1234,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                       <div>
                         <label className="block text-[11px] font-semibold text-stone-700 mb-1">
                           Tanggal Acara *
@@ -1239,6 +1265,22 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                           ))}
                           <option value="Lainnya">Acara Lainnya...</option>
                         </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                          Estimasi Tamu (Orang)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={50000}
+                          inputMode="numeric"
+                          placeholder="Contoh: 300"
+                          value={estimatedGuests}
+                          onChange={(e) => setEstimatedGuests(e.target.value)}
+                          className="w-full h-9 px-3 text-xs font-sans tabular-nums border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                        />
                       </div>
                     </div>
 
@@ -1272,43 +1314,55 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                         <span className="text-xs font-semibold text-stone-700">
                           Alamat Venue &amp; Link Google Maps
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => setShowWilayahSelector(!showWilayahSelector)}
-                          className="text-xs text-amber-800 hover:text-amber-950 underline font-medium"
-                        >
-                          {showWilayahSelector ? 'Tutup Bantu Wilayah' : 'Bantu Pilih Wilayah'}
-                        </button>
+                        {estimatedDistanceKm !== undefined && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 tabular-nums">
+                            ± {formatDistanceKm(estimatedDistanceKm)}
+                          </span>
+                        )}
                       </div>
 
-                      {showWilayahSelector && (
-                        <WilayahSelector
-                          province={selectedRegion.province}
-                          city={selectedRegion.city}
-                          district={selectedRegion.district}
-                          village={selectedRegion.village}
-                          onSelect={(result) => {
-                            setSelectedRegion(result);
-                            const parts = [
-                              result.village ? `Kel. ${result.village}` : null,
-                              result.district ? `Kec. ${result.district}` : null,
-                              result.city,
-                              result.province,
-                            ].filter(Boolean);
-                            const locText = parts.join(', ');
-                            if (locText) {
-                              setEventLocation((prev) => {
-                                if (!prev) return locText;
-                                if (prev.includes(result.city || '')) return prev;
-                                return `${prev}, ${locText}`;
-                              });
-                            }
-                            if (result.mapsUrl && !eventLocationMapsUrl) {
-                              setEventLocationMapsUrl(result.mapsUrl);
-                            }
-                          }}
-                        />
-                      )}
+                      <WilayahSelector
+                        variant="public"
+                        province={selectedRegion.province}
+                        city={selectedRegion.city}
+                        district={selectedRegion.district}
+                        village={selectedRegion.village}
+                        originLat={profile.latitude}
+                        originLng={profile.longitude}
+                        originLabel={profile.city || profile.atelierName}
+                        onSelect={(result) => {
+                          setSelectedRegion({
+                            province: result.province,
+                            city: result.city,
+                            district: result.district,
+                            village: result.village,
+                            latitude: result.latitude,
+                            longitude: result.longitude,
+                            mapsUrl: result.mapsUrl,
+                          });
+                          const parts = [
+                            result.village ? `Kel. ${result.village}` : null,
+                            result.district ? `Kec. ${result.district}` : null,
+                            result.city,
+                            result.province,
+                          ].filter(Boolean);
+                          const locText = parts.join(', ');
+                          if (locText) {
+                            setEventLocation((prev) => {
+                              if (!prev.trim()) return locText;
+                              if (lastAutoRegionText && prev.includes(lastAutoRegionText)) {
+                                return prev.replace(lastAutoRegionText, locText);
+                              }
+                              if (prev.includes(locText)) return prev;
+                              return `${prev.trim().replace(/,\s*$/, '')}, ${locText}`;
+                            });
+                            setLastAutoRegionText(locText);
+                          }
+                          if (result.mapsUrl) {
+                            setEventLocationMapsUrl(result.mapsUrl);
+                          }
+                        }}
+                      />
 
                       <div>
                         <label className="block text-[11px] font-semibold text-stone-700 mb-1">
@@ -1699,7 +1753,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                         03. Pembayaran &amp; Konfirmasi Jadwal
                       </h2>
                       <p className="text-xs text-stone-500 mt-0.5">
-                        Pilih skema DP atau Lunas, ikuti instruksi pembayaran, dan unggah bukti transfer Anda.
+                        Pilih skema DP atau Lunas dan metode pembayaran. Bukti transfer diunggah di tab Pembayaran setelah SO terbentuk.
                       </p>
                     </div>
 
@@ -1889,7 +1943,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                             <strong className="financial-amount font-semibold text-stone-900">
                               {formatRupiah(amountDueNow)}
                             </strong>{' '}
-                            ke rekening resmi studio berikut, lalu unggah bukti transfer di bawah ini.
+                            ke rekening resmi studio berikut. Setelah SO terbentuk, unggah bukti transfer pada tab Pembayaran.
                           </p>
                           <div className="space-y-2">
                             {bankAccounts.map((b) => {
@@ -2036,82 +2090,16 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                               .
                             </p>
                             <p className="text-[11px] text-stone-500">
-                              Setelah transaksi berhasil, simpan screenshot dan unggah pada kolom bukti transfer di bawah.
+                              Setelah SO terbentuk, simpan screenshot dan kirimkan melalui tombol Upload Bukti Bayar pada tab Pembayaran.
                             </p>
                           </div>
                         </div>
                       )}
                     </div>
 
-                    {/* Upload Bukti Transfer */}
-                    <div className="pt-3 border-t border-stone-100 space-y-3">
-                      <span className="text-xs font-semibold text-stone-800 block">
-                        Upload Bukti Transfer / Pembayaran
-                      </span>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-medium text-stone-600 mb-1">
-                            Nama Pengirim / Pemilik Rekening (Opsional)
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="Contoh: a/n Nadia Salsabila"
-                            value={paymentSenderName}
-                            onChange={(e) => setPaymentSenderName(e.target.value)}
-                            className="w-full h-9 px-3 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-medium text-stone-600 mb-1">
-                            File Bukti Pembayaran (JPG / PNG)
-                          </label>
-                          <label className="w-full h-9 px-3.5 bg-stone-100 hover:bg-stone-200 text-stone-900 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
-                            <Upload className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              {isUploadingReceipt
-                                ? 'Mengompresi...'
-                                : paymentReceiptUrl
-                                ? 'Ganti Bukti Transfer'
-                                : 'Pilih Foto Bukti Transfer'}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              disabled={isUploadingReceipt}
-                              onChange={(e) => handleImageUpload(e, 'receipt')}
-                              className="hidden"
-                            />
-                          </label>
-                        </div>
-                      </div>
-
-                      {paymentReceiptUrl && (
-                        <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl flex items-center gap-3">
-                          <img
-                            src={paymentReceiptUrl}
-                            alt="Preview Bukti Transfer"
-                            className="w-16 h-16 rounded-lg object-cover bg-white border border-emerald-200 shrink-0"
-                          />
-                          <div className="flex-1 min-w-0">
-                            <p className="text-xs font-semibold text-emerald-900">
-                              Bukti transfer siap dikirim
-                            </p>
-                            <p className="text-[11px] text-emerald-700 truncate">
-                              Akan langsung tercatat untuk verifikasi tim studio.
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setPaymentReceiptUrl('')}
-                            className="p-1.5 text-stone-500 hover:text-rose-600 rounded-lg hover:bg-white transition-colors"
-                            aria-label="Hapus bukti transfer"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-                      )}
+                    {/* Info Upload Bukti Pembayaran Setelah SO Terbentuk */}
+                    <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/80 text-xs text-amber-900 leading-relaxed">
+                      Setelah menekan <strong>Konfirmasi &amp; Kunci Jadwal</strong>, kode <strong>Sales Order (SO)</strong> Anda akan langsung terbentuk dan Anda diarahkan ke tab <strong>Pembayaran</strong> untuk mengunggah serta mengirim bukti transfer agar segera diverifikasi oleh admin &amp; owner.
                     </div>
 
                     {/* Checkbox Syarat & Ketentuan */}

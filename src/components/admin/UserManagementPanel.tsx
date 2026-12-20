@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { AuthUser, UserRole } from '../../types/mua';
 import { uploadMediaAsset } from '../../lib/imageUpload';
-import { updateAuthUser } from '../../lib/authSession';
+import { buildAuthHeaders, updateAuthUser } from '../../lib/authSession';
 import {
   AdminFilterToolbar,
   AdminPaginationFooter,
@@ -24,13 +24,16 @@ import {
   Lock,
   Phone,
   X,
+  ArrowRight,
 } from 'lucide-react';
 
 interface UserManagementPanelProps {
   authToken: string;
   currentUser: AuthUser;
   showUserDirectory: boolean;
+  activeTenantId?: string;
   onProfileUpdated?: (updatedUser: AuthUser) => void;
+  onOpenAccountSecurity?: () => void;
 }
 
 const ROLE_BADGE_STYLES: Record<UserRole, string> = {
@@ -44,9 +47,13 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   authToken,
   currentUser,
   showUserDirectory,
+  activeTenantId,
   onProfileUpdated,
+  onOpenAccountSecurity,
 }) => {
   const [users, setUsers] = useState<AuthUser[]>([]);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [createModalError, setCreateModalError] = useState('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'error';
@@ -103,9 +110,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     try {
       const res = await fetch('/api/users', {
         credentials: 'same-origin',
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-        },
+        headers: buildAuthHeaders({}, authToken),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -124,7 +129,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [authToken, showUserDirectory]);
+  }, [authToken, showUserDirectory, activeTenantId]);
 
   useEffect(() => {
     fetchUsers();
@@ -169,11 +174,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       const res = await fetch('/api/auth/profile', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-          Authorization: `Bearer ${authToken}`,
-        },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({
           name: profileName,
           whatsapp: profileWhatsapp,
@@ -208,19 +209,26 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     }
   };
 
+  const openCreateModal = () => {
+    setCreateModalError('');
+    setNewName('');
+    setNewUsername('');
+    setNewEmail('');
+    setNewPassword('');
+    setNewRole('Admin');
+    setIsCreateModalOpen(true);
+  };
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatusBanner(null);
+    setCreateModalError('');
     setIsCreating(true);
     try {
       const res = await fetch('/api/users', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-          Authorization: `Bearer ${authToken}`,
-        },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({
           name: newName,
           username: newUsername,
@@ -231,10 +239,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        setStatusBanner({
-          type: 'error',
-          message: data.error || 'Gagal menambahkan akun.',
-        });
+        setCreateModalError(data.error || 'Gagal menambahkan akun.');
         return;
       }
       setUsers((prev) => [...prev, data.user]);
@@ -242,15 +247,13 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       setNewUsername('');
       setNewEmail('');
       setNewPassword('');
+      setIsCreateModalOpen(false);
       setStatusBanner({
         type: 'success',
         message: `Akun ${data.user.name} (${data.user.role}) berhasil ditambahkan.`,
       });
     } catch {
-      setStatusBanner({
-        type: 'error',
-        message: 'Terjadi kesalahan jaringan saat membuat akun.',
-      });
+      setCreateModalError('Terjadi kesalahan jaringan saat membuat akun.');
     } finally {
       setIsCreating(false);
     }
@@ -262,11 +265,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       const res = await fetch(`/api/users/${target.id}`, {
         method: 'PATCH',
         credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-          Authorization: `Bearer ${authToken}`,
-        },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({ role: nextRole }),
       });
       const data = await res.json();
@@ -298,11 +297,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       const res = await fetch(`/api/users/${resetTarget.id}`, {
         method: 'PATCH',
         credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-          Authorization: `Bearer ${authToken}`,
-        },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({ password: resetPasswordInput }),
       });
       const data = await res.json();
@@ -333,10 +328,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       const res = await fetch(`/api/users/${target.id}`, {
         method: 'DELETE',
         credentials: 'same-origin',
-        headers: {
-          'X-Requested-With': 'XMLHttpRequest',
-          Authorization: `Bearer ${authToken}`,
-        },
+        headers: buildAuthHeaders({}, authToken),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -375,11 +367,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       const res = await fetch('/api/auth/change-password', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-          Authorization: `Bearer ${authToken}`,
-        },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({
           currentPassword,
           newPassword: myNewPassword,
@@ -467,8 +455,11 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
         </div>
       )}
 
-      {/* SECTION 1: PROFIL PENGGUNA & FOTO PROFIL */}
-      <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4">
+      {/* VIEW A: PROFIL & KEAMANAN AKUN PRIBADI (menu Profil Akun / Keamanan Akun) */}
+      {!showUserDirectory && (
+        <>
+          {/* SECTION 1: PROFIL PENGGUNA & FOTO PROFIL */}
+          <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4">
         <div className="flex items-center justify-between border-b border-[#F0F0F0] pb-3">
           <div className="text-xs text-[#595959] font-medium">
             Akun aktif: <strong className="text-[#262626]">{currentUser.username}</strong>
@@ -742,149 +733,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
           ))}
         </div>
       </div>
+        </>
+      )}
 
-      {/* SECTION 4: MANAJEMEN AKUN TIM & ROLE (Super Admin & Owner only) */}
+      {/* VIEW B: MANAJEMEN AKUN TIM & ROLE (Super Admin & Owner only, tanpa tab) */}
       {showUserDirectory && (
         <div className="space-y-4">
-          {/* Role Matrix Guide */}
-          <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-            <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight mb-3">
-              <Shield className="w-4 h-4 text-[#D48806]" />
-              <span>Pembagian Hak Akses Tim (Role)</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
-                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF] mb-1.5">
-                  Super Admin
-                </span>
-                <p className="text-slate-600 leading-relaxed text-[11px]">
-                  Akses penuh seluruh sistem, pengaturan beranda, integrasi, serta kelola semua akun &amp; role.
-                </p>
-              </div>
-              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
-                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#FFFBE6] text-[#AD6800] mb-1.5">
-                  Owner
-                </span>
-                <p className="text-slate-600 leading-relaxed text-[11px]">
-                  Kelola operasional, tampilan beranda, integrasi, serta akun Admin &amp; Client.
-                </p>
-              </div>
-              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
-                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#F6FFED] text-[#389E0D] mb-1.5">
-                  Admin
-                </span>
-                <p className="text-slate-600 leading-relaxed text-[11px]">
-                  Kelola pesanan &amp; WhatsApp, jadwal, paket harga, portofolio, dan moderasi ulasan.
-                </p>
-              </div>
-              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
-                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#E6EBF1] text-slate-800 mb-1.5">
-                  Client
-                </span>
-                <p className="text-slate-600 leading-relaxed text-[11px]">
-                  Portal khusus pelanggan untuk memantau status pesanan pribadi dan mengirim ulasan.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Add New User Card */}
-          <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
-            <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight">
-              <UserPlus className="w-4 h-4 text-[#595959]" />
-              <span>Tambah Akun Tim Baru</span>
-            </div>
-
-            <form
-              onSubmit={handleCreateUser}
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs"
-            >
-              <div>
-                <label className="block font-semibold text-[#595959] mb-1">
-                  Nama Lengkap *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Nama pengguna"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  className="w-full px-3 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#595959] mb-1">
-                  Username *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="username"
-                  value={newUsername}
-                  onChange={(e) => setNewUsername(e.target.value)}
-                  className="w-full px-3 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] font-sans focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#595959] mb-1">
-                  Email *
-                </label>
-                <input
-                  type="email"
-                  required
-                  placeholder="nama@email.com"
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  className="w-full px-3 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#595959] mb-1">
-                  Password *
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  placeholder="Min. 6 karakter"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-3 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#595959] mb-1">
-                  Role *
-                </label>
-                <div className="flex gap-2">
-                  <select
-                    value={newRole}
-                    onChange={(e) => setNewRole(e.target.value as UserRole)}
-                    className="flex-1 px-2.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] bg-white focus:outline-none"
-                  >
-                    {assignableRoles.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={isCreating}
-                    className="px-3.5 py-2.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-xl font-medium whitespace-nowrap transition-colors disabled:opacity-60"
-                  >
-                    {isCreating ? 'Menyimpan...' : 'Tambah'}
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-
-          {/* Registered Users Filter Toolbar & Table */}
           {(() => {
             const q = userSearch.trim().toLowerCase();
             const filteredUsers = users.filter((u) => {
@@ -938,15 +792,36 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                     setUserPage(1);
                   }}
                   actionsRight={
-                    <button
-                      type="button"
-                      onClick={fetchUsers}
-                      disabled={isLoading}
-                      className="h-8 px-3 text-xs text-[#595959] hover:text-[#1677FF] bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg inline-flex items-center gap-1.5 transition-colors"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                      <span>Muat Ulang</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {onOpenAccountSecurity && (
+                        <button
+                          type="button"
+                          onClick={onOpenAccountSecurity}
+                          className="h-8 px-3 text-xs font-medium text-[#1677FF] bg-[#E6F4FF] hover:bg-[#BAE0FF] border border-[#91CAFF] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          <span>Profil &amp; Password Saya</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={fetchUsers}
+                        disabled={isLoading}
+                        className="h-8 px-3 text-xs text-[#595959] hover:text-[#1677FF] bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                        <span>Muat Ulang</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openCreateModal}
+                        className="h-8 px-3 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Tambah Akun</span>
+                      </button>
+                    </div>
                   }
                 />
 
@@ -1057,6 +932,176 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
               </div>
             );
           })()}
+
+          {/* Role Matrix Guide */}
+          <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+            <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight mb-3">
+              <Shield className="w-4 h-4 text-[#D48806]" />
+              <span>Pembagian Hak Akses Tim (Role)</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
+                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF] mb-1.5">
+                  Super Admin
+                </span>
+                <p className="text-slate-600 leading-relaxed text-[11px]">
+                  Akses penuh seluruh sistem, pengaturan beranda, integrasi, serta kelola semua akun &amp; role.
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
+                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#FFFBE6] text-[#AD6800] mb-1.5">
+                  Owner
+                </span>
+                <p className="text-slate-600 leading-relaxed text-[11px]">
+                  Kelola operasional, tampilan beranda, integrasi, serta akun Admin &amp; Client.
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
+                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#F6FFED] text-[#389E0D] mb-1.5">
+                  Admin
+                </span>
+                <p className="text-slate-600 leading-relaxed text-[11px]">
+                  Kelola pesanan &amp; WhatsApp, jadwal, paket harga, portofolio, dan moderasi ulasan.
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
+                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#E6EBF1] text-slate-800 mb-1.5">
+                  Client
+                </span>
+                <p className="text-slate-600 leading-relaxed text-[11px]">
+                  Portal khusus pelanggan untuk memantau status pesanan pribadi dan mengirim ulasan.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create New User Modal */}
+      {isCreateModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl max-w-lg w-full shadow-2xl border border-[#E6EBF1] overflow-hidden text-xs my-auto">
+            <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-[#1677FF]" />
+                <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
+                  Tambah Akun Tim Baru
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCreateModalOpen(false)}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
+                aria-label="Tutup modal tambah akun"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateUser} className="p-6 space-y-4">
+              {createModalError && (
+                <div className="p-3 rounded-lg bg-[#FFF1F0] border border-[#FFA39E] text-[#CF1322] flex items-center gap-2 text-xs">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{createModalError}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1">
+                    Nama Lengkap *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    placeholder="Nama pengguna"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1">
+                    Username *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="username"
+                    value={newUsername}
+                    onChange={(e) => setNewUsername(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1">
+                    Email *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="nama@email.com"
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1">
+                    Role Akses *
+                  </label>
+                  <select
+                    value={newRole}
+                    onChange={(e) => setNewRole(e.target.value as UserRole)}
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] bg-white focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15"
+                  >
+                    {assignableRoles.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#595959] mb-1">
+                  Password Awal *
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="Minimal 6 karakter"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-[#F0F0F0] flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateModalOpen(false)}
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreating}
+                  className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors disabled:opacity-60 inline-flex items-center gap-1.5"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>{isCreating ? 'Menyimpan...' : 'Simpan Akun Baru'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

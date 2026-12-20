@@ -70,8 +70,9 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
   const [pageSize, setPageSize] = useState<PageSizeOption>(10);
   const [page, setPage] = useState(1);
 
-  // Copy status
+  // Copy & Delete Confirm status
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -265,12 +266,18 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
     onSavePromotions(next);
   };
 
-  // Delete Promo
-  const handleDeletePromo = (id: string, name: string) => {
-    if (window.confirm(`Apakah Anda yakin ingin menghapus promosi "${name}"?`)) {
-      const next = promotions.filter((p) => p.id !== id);
-      onSavePromotions(next);
+  // Delete Promo (inline two-click confirmation, zero browser popup)
+  const handleDeletePromo = (id: string) => {
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      setTimeout(() => {
+        setConfirmDeleteId((prev) => (prev === id ? null : prev));
+      }, 4000);
+      return;
     }
+    setConfirmDeleteId(null);
+    const next = promotions.filter((p) => p.id !== id);
+    onSavePromotions(next);
   };
 
   // Copy Code
@@ -937,11 +944,20 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDeletePromo(promo.id, promo.name)}
-                              className="p-1.5 rounded-lg text-[#FF4D4F] hover:text-rose-700 hover:bg-[#FFF1F0] transition-colors"
-                              title="Hapus Promosi"
+                              onClick={() => handleDeletePromo(promo.id)}
+                              className={`rounded-lg transition-colors flex items-center gap-1 ${
+                                confirmDeleteId === promo.id
+                                  ? 'px-2 py-1 text-[11px] font-semibold bg-[#FF4D4F] text-white hover:bg-rose-600'
+                                  : 'p-1.5 text-[#FF4D4F] hover:text-rose-700 hover:bg-[#FFF1F0]'
+                              }`}
+                              title={
+                                confirmDeleteId === promo.id
+                                  ? 'Klik lagi untuk menghapus permanen'
+                                  : 'Hapus Promosi'
+                              }
                             >
                               <Trash2 className="w-3.5 h-3.5" />
+                              {confirmDeleteId === promo.id && <span>Hapus?</span>}
                             </button>
                           </div>
                         </td>

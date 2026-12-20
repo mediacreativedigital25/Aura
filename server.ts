@@ -27,10 +27,36 @@ import {
   mapRowToBooking,
   mapReviewToRow,
   mapRowToCashAccount,
+  mapTxToRow,
+  mapRowToTx,
   testFonnteServerDevice,
   sendFonnteServerMessage,
   normalizeServerPhone,
   sanitizeSafeDisplayUrl,
+  sanitizeTenantId,
+  normalizeTenantCode,
+  getNextAvailableTenantCode,
+  writeTenantCode,
+  normalizeDomainHost,
+  normalizeDomainsList,
+  listTenantsFromDb,
+  resolveTenantByRequest,
+  mapTenantRecordToRow,
+  resolveEffectiveFonnteToken,
+  readPlatformServices,
+  writePlatformServices,
+  readAllTenantSubscriptionMeta,
+  subscribeTenantToService,
+  readPlatformBillingConfig,
+  writePlatformBillingConfig,
+  readSubscriptionOrders,
+  createSubscriptionCheckoutOrder,
+  submitSubscriptionOrderPayment,
+  approveSubscriptionOrder,
+  rejectSubscriptionOrder,
+  DEFAULT_TENANT_RECORD,
+  clearTenantRuntimeOverlay,
+  type TenantServerRecord,
   type AtelierDbPayload,
 } from './serverIntegrations.ts';
 import {
@@ -43,6 +69,7 @@ type UserRole = 'Super Admin' | 'Owner' | 'Admin' | 'Client';
 
 interface StoredUser {
   id: string;
+  tenantId: string;
   username: string;
   email: string;
   name: string;
@@ -55,6 +82,7 @@ interface StoredUser {
 
 interface PublicUser {
   id: string;
+  tenantId: string;
   username: string;
   email: string;
   name: string;
@@ -66,6 +94,7 @@ interface PublicUser {
 
 interface TokenPayload {
   sub: string;
+  tenantId: string;
   role: UserRole;
   iat: number;
   exp: number;
@@ -74,6 +103,8 @@ interface TokenPayload {
 interface AuthenticatedRequest extends Request {
   authUser?: StoredUser;
   authToken?: string;
+  resolvedTenant?: TenantServerRecord;
+  effectiveTenantId?: string;
 }
 
 const VALID_ROLES: UserRole[] = ['Super Admin', 'Owner', 'Admin', 'Client'];
@@ -179,6 +210,7 @@ function verifyPassword(password: string, storedHash: string): boolean {
 function sanitizeUser(user: StoredUser): PublicUser {
   return {
     id: user.id,
+    tenantId: sanitizeTenantId(user.tenantId),
     username: user.username,
     email: user.email,
     name: user.name,
@@ -192,6 +224,7 @@ function sanitizeUser(user: StoredUser): PublicUser {
 function mapUserRowToStoredUser(row: Record<string, unknown>): StoredUser {
   return {
     id: String(row.id || ''),
+    tenantId: sanitizeTenantId(row.tenant_id),
     username: String(row.username || ''),
     email: String(row.email || ''),
     name: String(row.name || ''),
@@ -206,6 +239,7 @@ function mapUserRowToStoredUser(row: Record<string, unknown>): StoredUser {
 function mapStoredUserToRow(user: StoredUser): Record<string, unknown> {
   return {
     id: user.id,
+    tenant_id: sanitizeTenantId(user.tenantId),
     username: user.username,
     email: user.email,
     name: user.name,
@@ -217,14 +251,16 @@ function mapStoredUserToRow(user: StoredUser): Record<string, unknown> {
   };
 }
 
-// Runtime in-memory Super Admin fallback ONLY when Supabase credentials are not configured yet
-function getFallbackSuperAdmin(): StoredUser {
+// Runtime in-memory Super Admin fallback ONLY when Supabase credentials are not configured AND SUPER_ADMIN_PASSWORD is explicitly set
+function getFallbackSuperAdmin(): StoredUser | null {
+  const superPassword = (process.env.SUPER_ADMIN_PASSWORD || '').trim();
+  if (!superPassword) return null;
   const superEmail = (process.env.SUPER_ADMIN_EMAIL || '64.iklas@gmail.com')
     .trim()
     .toLowerCase();
-  const superPassword = process.env.SUPER_ADMIN_PASSWORD || '123456';
   return {
     id: 'user-super-admin-1',
+    tenantId: 'default',
     username: 'iklas',
     email: superEmail,
     name: 'Iklas (Super Admin)',
@@ -233,7 +269,7 @@ function getFallbackSuperAdmin(): StoredUser {
     createdAt: new Date().toISOString(),
   };
 }
-const fallbackAdminCache: StoredUser = getFallbackSuperAdmin();
+const fallbackAdminCache: StoredUser | null = getFallbackSuperAdmin();
 
 async function ensureInitialSuperAdminInSupabase(
   safeUrl: string,
@@ -244,14 +280,15 @@ async function ensureInitialSuperAdminInSupabase(
   const superEmail = (process.env.SUPER_ADMIN_EMAIL || '64.iklas@gmail.com')
     .trim()
     .toLowerCase();
-  const superPassword = process.env.SUPER_ADMIN_PASSWORD || '123456';
+  const superPassword = (process.env.SUPER_ADMIN_PASSWORD || '').trim();
 
   const existingByEmail = users.find((u) => u.email.toLowerCase() === superEmail);
   if (!existingByEmail) {
     const hasAnySuperAdmin = users.some((u) => u.role === 'Super Admin');
-    if (!hasAnySuperAdmin || process.env.SUPER_ADMIN_EMAIL) {
+    if ((!hasAnySuperAdmin || process.env.SUPER_ADMIN_EMAIL) && superPassword) {
       const initialAdmin: StoredUser = {
         id: 'user-super-admin-1',
+        tenantId: 'default',
         username: 'iklas',
         email: superEmail,
         name: 'Iklas (Super Admin)',
@@ -273,18 +310,22 @@ async function ensureInitialSuperAdminInSupabase(
   return users;
 }
 
-async function readUsersFromDb(): Promise<StoredUser[]> {
+async function readUsersFromDb(tenantId?: string): Promise<StoredUser[]> {
   const creds = getSupabaseCreds();
   if (!creds) {
-    return [fallbackAdminCache];
+    if (tenantId && sanitizeTenantId(tenantId) !== 'default') return [];
+    return fallbackAdminCache ? [fallbackAdminCache] : [];
   }
-  return ensureInitialSuperAdminInSupabase(creds.url, creds.serviceKey);
+  const allUsers = await ensureInitialSuperAdminInSupabase(creds.url, creds.serviceKey);
+  if (!tenantId) return allUsers;
+  const tid = sanitizeTenantId(tenantId);
+  return allUsers.filter((u) => sanitizeTenantId(u.tenantId) === tid);
 }
 
 async function findUserByIdFromDb(id: string): Promise<StoredUser | null> {
   const creds = getSupabaseCreds();
   if (!creds) {
-    return id === fallbackAdminCache.id ? fallbackAdminCache : null;
+    return fallbackAdminCache && id === fallbackAdminCache.id ? fallbackAdminCache : null;
   }
   const rows = await selectSupabaseTable(
     creds.url,
@@ -314,6 +355,7 @@ function createAuthToken(user: StoredUser): string {
   const now = Date.now();
   const payload: TokenPayload = {
     sub: user.id,
+    tenantId: sanitizeTenantId(user.tenantId),
     role: user.role,
     iat: now,
     exp: now + TOKEN_TTL_MS,
@@ -455,6 +497,100 @@ function isValidUsername(username: string): boolean {
   return /^[a-z0-9._-]{3,32}$/.test(username);
 }
 
+function getHeaderFirst(req: Request, name: string): string {
+  const raw = req.headers[name.toLowerCase()];
+  return Array.isArray(raw) ? String(raw[0] || '') : String(raw || '');
+}
+
+async function resolveDomainTenant(req: Request): Promise<TenantServerRecord> {
+  const host = getHeaderFirst(req, 'x-forwarded-host') || String(req.headers.host || '');
+  const slugOverride =
+    (req.query?.tenant ? String(req.query.tenant) : '') || getHeaderFirst(req, 'x-tenant-slug');
+  return resolveTenantByRequest({
+    host,
+    slugOverride: slugOverride || undefined,
+  });
+}
+
+function toPublicTenantSummary(t: TenantServerRecord) {
+  return {
+    id: t.id,
+    tenantCode: normalizeTenantCode(t.tenantCode) || '01',
+    slug: t.slug,
+    name: t.name,
+    primaryDomain: t.primaryDomain,
+    domains: t.domains,
+    status: t.status,
+    plan: t.plan,
+  };
+}
+
+async function resolveEffectiveTenant(
+  req: Request,
+  authUser?: StoredUser | null
+): Promise<{
+  domainTenant: TenantServerRecord;
+  effectiveTenant: TenantServerRecord;
+  effectiveTenantId: string;
+  userMatchesDomain: boolean;
+}> {
+  const domainTenant = await resolveDomainTenant(req);
+  const tenants = await listTenantsFromDb();
+  const requestedTenantIdHeader = getHeaderFirst(req, 'x-tenant-id').trim();
+  const explicitSlug =
+    (req.query?.tenant ? String(req.query.tenant).trim() : '') ||
+    getHeaderFirst(req, 'x-tenant-slug').trim();
+
+  if (authUser?.role === 'Super Admin') {
+    if (requestedTenantIdHeader) {
+      const tid = sanitizeTenantId(requestedTenantIdHeader);
+      const target = tenants.find((t) => t.id === tid);
+      if (target) {
+        return {
+          domainTenant,
+          effectiveTenant: target,
+          effectiveTenantId: target.id,
+          userMatchesDomain: true,
+        };
+      }
+    }
+    return {
+      domainTenant,
+      effectiveTenant: domainTenant,
+      effectiveTenantId: domainTenant.id,
+      userMatchesDomain: true,
+    };
+  }
+
+  if (authUser) {
+    const userTid = sanitizeTenantId(authUser.tenantId);
+    const userTenant =
+      tenants.find((t) => t.id === userTid) ||
+      ({
+        ...DEFAULT_TENANT_RECORD,
+        id: userTid,
+        slug: userTid,
+      } as TenantServerRecord);
+
+    // If explicitly browsing another tenant's domain or ?tenant= slug, keep public site scoped to domainTenant
+    const hasExplicitNonDefaultDomain = domainTenant.id !== 'default' || Boolean(explicitSlug);
+    const matchesDomain = !hasExplicitNonDefaultDomain || domainTenant.id === userTid;
+    return {
+      domainTenant,
+      effectiveTenant: matchesDomain ? userTenant : domainTenant,
+      effectiveTenantId: matchesDomain ? userTid : domainTenant.id,
+      userMatchesDomain: matchesDomain,
+    };
+  }
+
+  return {
+    domainTenant,
+    effectiveTenant: domainTenant,
+    effectiveTenantId: domainTenant.id,
+    userMatchesDomain: false,
+  };
+}
+
 async function requireAuth(
   req: AuthenticatedRequest,
   res: Response,
@@ -484,8 +620,18 @@ async function requireAuth(
       return;
     }
 
+    const { effectiveTenant, effectiveTenantId } = await resolveEffectiveTenant(req, user);
+    if (user.role !== 'Super Admin' && effectiveTenant.status === 'suspended') {
+      res.status(403).json({
+        error: 'Studio ini sedang dinonaktifkan sementara oleh pengelola platform.',
+      });
+      return;
+    }
+
     req.authUser = user;
     req.authToken = token;
+    req.resolvedTenant = effectiveTenant;
+    req.effectiveTenantId = effectiveTenantId;
     next();
   } catch (err: unknown) {
     res.status(502).json({
@@ -557,12 +703,22 @@ async function startServer() {
     }
 
     try {
-      const users = await readUsersFromDb();
-      const user = users.find(
-        (u) =>
-          u.email.toLowerCase() === identifier ||
-          u.username.toLowerCase() === identifier
-      );
+      const domainTenant = await resolveDomainTenant(req);
+      const allUsers = await readUsersFromDb();
+      // Super Admin may authenticate across any studio domain; other roles are bound to domainTenant
+      const user =
+        allUsers.find(
+          (u) =>
+            u.role === 'Super Admin' &&
+            (u.email.toLowerCase() === identifier ||
+              u.username.toLowerCase() === identifier)
+        ) ||
+        allUsers.find(
+          (u) =>
+            sanitizeTenantId(u.tenantId) === domainTenant.id &&
+            (u.email.toLowerCase() === identifier ||
+              u.username.toLowerCase() === identifier)
+        );
 
       if (!user || !verifyPassword(password, user.passwordHash)) {
         recordFailedAuthAttempt(clientIp);
@@ -570,6 +726,17 @@ async function startServer() {
           error: 'Username/Email atau password salah.',
         });
         return;
+      }
+
+      if (user.role !== 'Super Admin') {
+        const tenants = await listTenantsFromDb();
+        const userTenant = tenants.find((t) => t.id === sanitizeTenantId(user.tenantId));
+        if (userTenant && userTenant.status === 'suspended') {
+          res.status(403).json({
+            error: 'Studio ini sedang dinonaktifkan sementara oleh pengelola platform.',
+          });
+          return;
+        }
       }
 
       clearAuthAttempts(clientIp);
@@ -630,18 +797,27 @@ async function startServer() {
     }
 
     try {
-      const users = await readUsersFromDb();
-      if (users.some((u) => u.email.toLowerCase() === email)) {
+      const domainTenant = await resolveDomainTenant(req);
+      if (domainTenant.status === 'suspended') {
+        res.status(403).json({
+          error: 'Pendaftaran pada studio ini sedang dinonaktifkan sementara.',
+        });
+        return;
+      }
+
+      const tenantUsers = await readUsersFromDb(domainTenant.id);
+      if (tenantUsers.some((u) => u.email.toLowerCase() === email)) {
         res.status(409).json({ error: 'Email tersebut sudah terdaftar.' });
         return;
       }
-      if (users.some((u) => u.username.toLowerCase() === username)) {
+      if (tenantUsers.some((u) => u.username.toLowerCase() === username)) {
         res.status(409).json({ error: 'Username tersebut sudah digunakan.' });
         return;
       }
 
       const newUser: StoredUser = {
         id: `user-${crypto.randomUUID()}`,
+        tenantId: domainTenant.id,
         username,
         email,
         name,
@@ -819,14 +995,15 @@ async function startServer() {
     }
   );
 
-  // --- USER & ROLE MANAGEMENT ROUTES (Super Admin & Owner only) ---
+  // --- USER & ROLE MANAGEMENT ROUTES (Super Admin & Owner only, scoped by effectiveTenantId) ---
   app.get(
     '/api/users',
     requireAuth,
     requireRole(['Super Admin', 'Owner']),
-    async (_req: AuthenticatedRequest, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       try {
-        const users = await readUsersFromDb();
+        const tid = req.effectiveTenantId || 'default';
+        const users = await readUsersFromDb(tid);
         res.json({ users: users.map(sanitizeUser) });
       } catch (err: unknown) {
         res.status(502).json({
@@ -850,6 +1027,7 @@ async function startServer() {
       }
 
       const caller = req.authUser!;
+      const tid = req.effectiveTenantId || sanitizeTenantId(caller.tenantId);
       const name = String(req.body?.name || '').trim();
       const username = normalizeUsername(String(req.body?.username || ''));
       const email = String(req.body?.email || '').trim().toLowerCase();
@@ -889,18 +1067,19 @@ async function startServer() {
       }
 
       try {
-        const users = await readUsersFromDb();
-        if (users.some((u) => u.email.toLowerCase() === email)) {
-          res.status(409).json({ error: 'Email tersebut sudah terdaftar.' });
+        const tenantUsers = await readUsersFromDb(tid);
+        if (tenantUsers.some((u) => u.email.toLowerCase() === email)) {
+          res.status(409).json({ error: 'Email tersebut sudah terdaftar di studio ini.' });
           return;
         }
-        if (users.some((u) => u.username.toLowerCase() === username)) {
-          res.status(409).json({ error: 'Username tersebut sudah digunakan.' });
+        if (tenantUsers.some((u) => u.username.toLowerCase() === username)) {
+          res.status(409).json({ error: 'Username tersebut sudah digunakan di studio ini.' });
           return;
         }
 
         const newUser: StoredUser = {
           id: `user-${crypto.randomUUID()}`,
+          tenantId: role === 'Super Admin' ? 'default' : tid,
           username,
           email,
           name,
@@ -933,16 +1112,22 @@ async function startServer() {
       }
 
       const caller = req.authUser!;
+      const tid = req.effectiveTenantId || sanitizeTenantId(caller.tenantId);
       const targetId = String(req.params.id);
 
       try {
-        const users = await readUsersFromDb();
-        const target = users.find((u) => u.id === targetId);
+        const allUsers = await readUsersFromDb();
+        const target = allUsers.find(
+          (u) => u.id === targetId && (caller.role === 'Super Admin' || sanitizeTenantId(u.tenantId) === tid)
+        );
 
         if (!target) {
           res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
           return;
         }
+
+        const targetTid = sanitizeTenantId(target.tenantId);
+        const tenantUsers = allUsers.filter((u) => sanitizeTenantId(u.tenantId) === targetTid);
 
         if (
           caller.role === 'Owner' &&
@@ -976,7 +1161,7 @@ async function startServer() {
             return;
           }
           if (target.role === 'Super Admin' && nextRole !== 'Super Admin') {
-            const superAdminCount = users.filter((u) => u.role === 'Super Admin').length;
+            const superAdminCount = allUsers.filter((u) => u.role === 'Super Admin').length;
             if (superAdminCount <= 1) {
               res.status(400).json({
                 error: 'Harus selalu ada minimal satu akun Super Admin.',
@@ -1003,7 +1188,7 @@ async function startServer() {
             return;
           }
           if (
-            users.some(
+            tenantUsers.some(
               (u) => u.id !== target.id && u.username.toLowerCase() === username
             )
           ) {
@@ -1020,7 +1205,7 @@ async function startServer() {
             return;
           }
           if (
-            users.some(
+            tenantUsers.some(
               (u) => u.id !== target.id && u.email.toLowerCase() === email
             )
           ) {
@@ -1079,11 +1264,14 @@ async function startServer() {
       }
 
       const caller = req.authUser!;
+      const tid = req.effectiveTenantId || sanitizeTenantId(caller.tenantId);
       const targetId = String(req.params.id);
 
       try {
-        const users = await readUsersFromDb();
-        const target = users.find((u) => u.id === targetId);
+        const allUsers = await readUsersFromDb();
+        const target = allUsers.find(
+          (u) => u.id === targetId && (caller.role === 'Super Admin' || sanitizeTenantId(u.tenantId) === tid)
+        );
 
         if (!target) {
           res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
@@ -1108,7 +1296,7 @@ async function startServer() {
         }
 
         if (target.role === 'Super Admin') {
-          const superAdminCount = users.filter((u) => u.role === 'Super Admin').length;
+          const superAdminCount = allUsers.filter((u) => u.role === 'Super Admin').length;
           if (superAdminCount <= 1) {
             res.status(400).json({
               error: 'Tidak dapat menghapus Super Admin terakhir.',
@@ -1127,33 +1315,749 @@ async function startServer() {
     }
   );
 
+  // --- TENANT & MULTI-DOMAIN MANAGEMENT ROUTES ---
+  app.get('/api/tenant/resolve', async (req: Request, res: Response) => {
+    try {
+      const tenant = await resolveDomainTenant(req);
+      res.json({ tenant: toPublicTenantSummary(tenant) });
+    } catch {
+      res.json({ tenant: toPublicTenantSummary(DEFAULT_TENANT_RECORD) });
+    }
+  });
+
+  app.get(
+    '/api/tenants',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        const [tenants, subMeta] = await Promise.all([
+          listTenantsFromDb(),
+          readAllTenantSubscriptionMeta(),
+        ]);
+        const enriched = tenants.map((t) => {
+          const m = subMeta[t.id];
+          return m
+            ? {
+                ...t,
+                plan: m.plan || t.plan,
+                subscriptionExpiresAt: m.expiresAt,
+              }
+            : t;
+        });
+        res.json({ tenants: enriched });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal membaca daftar tenant.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/tenants',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const creds = getSupabaseCreds();
+      if (!creds) {
+        res.status(503).json({
+          error: 'Database Supabase belum terhubung di server.',
+        });
+        return;
+      }
+
+      const name = String(req.body?.name || '').trim().slice(0, 120);
+      const rawSlug = String(req.body?.slug || name)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48);
+
+      if (name.length < 2) {
+        res.status(400).json({ error: 'Nama studio tenant minimal 2 karakter.' });
+        return;
+      }
+      if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(rawSlug) || rawSlug === 'default') {
+        res.status(400).json({
+          error: 'Slug tenant harus 2-48 karakter huruf kecil/angka/tanda hubung dan bukan "default".',
+        });
+        return;
+      }
+
+      const domains = normalizeDomainsList(req.body?.domains);
+      const primaryDomainInput = req.body?.primaryDomain
+        ? normalizeDomainHost(String(req.body.primaryDomain))
+        : '';
+      if (req.body?.primaryDomain && !primaryDomainInput) {
+        res.status(400).json({ error: 'Format primary domain tidak valid (contoh: studioanda.com).' });
+        return;
+      }
+      if (primaryDomainInput && !domains.includes(primaryDomainInput)) {
+        domains.unshift(primaryDomainInput);
+      }
+
+      const requestedTenantCode =
+        req.body?.tenantCode !== undefined ? normalizeTenantCode(req.body.tenantCode) : '';
+      if (
+        req.body?.tenantCode !== undefined &&
+        String(req.body.tenantCode).trim() !== '' &&
+        !/^[A-Z0-9]{2,6}$/.test(requestedTenantCode)
+      ) {
+        res.status(400).json({
+          error: 'Kode tenant harus 2-6 karakter angka atau huruf (contoh: 02).',
+        });
+        return;
+      }
+
+      const plan = String(req.body?.plan || 'pro').trim().slice(0, 40) || 'pro';
+      const status: 'active' | 'suspended' =
+        req.body?.status === 'suspended' ? 'suspended' : 'active';
+      const ownerEmail = req.body?.ownerEmail
+        ? String(req.body.ownerEmail).trim().toLowerCase().slice(0, 120)
+        : undefined;
+      const notes = req.body?.notes ? String(req.body.notes).trim().slice(0, 500) : undefined;
+
+      // Optional initial Owner account creation payload
+      const ownerUsernameRaw = String(req.body?.ownerUsername || '').trim();
+      const ownerPasswordRaw = String(req.body?.ownerPassword || '');
+      const ownerNameRaw = String(req.body?.ownerName || '').trim();
+      const shouldSeedOwner = Boolean(ownerUsernameRaw || ownerPasswordRaw);
+
+      if (shouldSeedOwner) {
+        const normOwnerUser = normalizeUsername(ownerUsernameRaw);
+        if (!isValidUsername(normOwnerUser)) {
+          res.status(400).json({ error: 'Username akun Owner tidak valid (min 3 karakter).' });
+          return;
+        }
+        if (!ownerEmail || !isValidEmail(ownerEmail)) {
+          res.status(400).json({ error: 'Email Owner valid wajib diisi saat membuat akun Owner.' });
+          return;
+        }
+        if (ownerPasswordRaw.length < 6) {
+          res.status(400).json({ error: 'Password akun Owner minimal 6 karakter.' });
+          return;
+        }
+      }
+
+      try {
+        const existing = await listTenantsFromDb();
+        if (existing.some((t) => t.id === rawSlug || t.slug === rawSlug)) {
+          res.status(409).json({ error: `Slug studio "${rawSlug}" sudah digunakan.` });
+          return;
+        }
+        if (requestedTenantCode) {
+          const codeConflict = existing.find(
+            (t) => normalizeTenantCode(t.tenantCode) === requestedTenantCode
+          );
+          if (codeConflict) {
+            res.status(409).json({
+              error: `Kode tenant "${requestedTenantCode}" sudah dipakai oleh studio "${codeConflict.name}".`,
+            });
+            return;
+          }
+        }
+        for (const d of domains) {
+          const conflictTenant = existing.find((t) => t.domains.includes(d) || t.primaryDomain === d);
+          if (conflictTenant) {
+            res.status(409).json({
+              error: `Domain "${d}" sudah terhubung ke studio "${conflictTenant.name}".`,
+            });
+            return;
+          }
+        }
+
+        const resolvedTenantCode =
+          requestedTenantCode ||
+          getNextAvailableTenantCode(existing.map((t) => t.tenantCode || ''));
+
+        const nowIso = new Date().toISOString();
+        const newTenant: TenantServerRecord = {
+          id: rawSlug,
+          tenantCode: resolvedTenantCode,
+          slug: rawSlug,
+          name,
+          domains,
+          primaryDomain: primaryDomainInput || domains[0] || undefined,
+          status,
+          plan,
+          ownerEmail,
+          notes,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+
+        await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_tenants', [
+          mapTenantRecordToRow(newTenant),
+        ]);
+        await writeTenantCode(newTenant.id, resolvedTenantCode);
+
+        // Seed studio default atelier config row
+        await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_atelier_config', [
+          {
+            id: newTenant.id,
+            tenant_id: newTenant.id,
+            profile: {
+              atelierName: newTenant.name,
+              tagline: 'Studio Rias & Dekorasi',
+              email: ownerEmail || '',
+            },
+            homepage_config: {},
+            integration_config: {
+              supabaseSyncEnabled: true,
+            },
+            updated_at: nowIso,
+          },
+        ]).catch(() => {});
+
+        let createdOwner: PublicUser | undefined;
+        if (shouldSeedOwner && ownerEmail) {
+          const normOwnerUser = normalizeUsername(ownerUsernameRaw);
+          const ownerUser: StoredUser = {
+            id: `user-${crypto.randomUUID()}`,
+            tenantId: newTenant.id,
+            username: normOwnerUser,
+            email: ownerEmail,
+            name: ownerNameRaw.length >= 2 ? ownerNameRaw : `Owner ${newTenant.name}`,
+            role: 'Owner',
+            passwordHash: hashPassword(ownerPasswordRaw),
+            createdAt: nowIso,
+          };
+          await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_users', [
+            mapStoredUserToRow(ownerUser),
+          ]);
+          createdOwner = sanitizeUser(ownerUser);
+        }
+
+        res.status(201).json({
+          tenant: newTenant,
+          ownerUser: createdOwner,
+        });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal membuat tenant baru.',
+        });
+      }
+    }
+  );
+
+  app.patch(
+    '/api/tenants/:id',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const creds = getSupabaseCreds();
+      if (!creds) {
+        res.status(503).json({ error: 'Database Supabase belum terhubung di server.' });
+        return;
+      }
+
+      const targetId = sanitizeTenantId(req.params.id);
+      try {
+        const existing = await listTenantsFromDb();
+        const target = existing.find((t) => t.id === targetId);
+        if (!target) {
+          res.status(404).json({ error: 'Tenant tidak ditemukan.' });
+          return;
+        }
+
+        const nextName =
+          req.body?.name !== undefined
+            ? String(req.body.name).trim().slice(0, 120)
+            : target.name;
+        if (nextName.length < 2) {
+          res.status(400).json({ error: 'Nama studio minimal 2 karakter.' });
+          return;
+        }
+
+        const nextDomains =
+          req.body?.domains !== undefined ? normalizeDomainsList(req.body.domains) : [...target.domains];
+        let nextPrimary =
+          req.body?.primaryDomain !== undefined
+            ? normalizeDomainHost(String(req.body.primaryDomain)) || undefined
+            : target.primaryDomain;
+        if (req.body?.primaryDomain && !nextPrimary) {
+          res.status(400).json({ error: 'Format primary domain tidak valid.' });
+          return;
+        }
+        if (nextPrimary && !nextDomains.includes(nextPrimary)) {
+          nextDomains.unshift(nextPrimary);
+        }
+
+        for (const d of nextDomains) {
+          const conflictTenant = existing.find(
+            (t) => t.id !== targetId && (t.domains.includes(d) || t.primaryDomain === d)
+          );
+          if (conflictTenant) {
+            res.status(409).json({
+              error: `Domain "${d}" sudah dipakai oleh studio "${conflictTenant.name}".`,
+            });
+            return;
+          }
+        }
+
+        let nextTenantCode = normalizeTenantCode(target.tenantCode) || (targetId === 'default' ? '01' : '02');
+        if (req.body?.tenantCode !== undefined) {
+          const requestedCode = normalizeTenantCode(req.body.tenantCode);
+          if (!requestedCode || !/^[A-Z0-9]{2,6}$/.test(requestedCode)) {
+            res.status(400).json({
+              error: 'Kode tenant harus 2-6 karakter angka atau huruf (contoh: 01, 02).',
+            });
+            return;
+          }
+          const codeConflict = existing.find(
+            (t) => t.id !== targetId && normalizeTenantCode(t.tenantCode) === requestedCode
+          );
+          if (codeConflict) {
+            res.status(409).json({
+              error: `Kode tenant "${requestedCode}" sudah dipakai oleh studio "${codeConflict.name}".`,
+            });
+            return;
+          }
+          nextTenantCode = requestedCode;
+        }
+
+        const nextStatus: 'active' | 'suspended' =
+          targetId === 'default'
+            ? 'active'
+            : req.body?.status === 'suspended'
+            ? 'suspended'
+            : req.body?.status === 'active'
+            ? 'active'
+            : target.status;
+
+        const updated: TenantServerRecord = {
+          ...target,
+          tenantCode: nextTenantCode,
+          name: nextName,
+          domains: nextDomains,
+          primaryDomain: nextPrimary || nextDomains[0] || undefined,
+          status: nextStatus,
+          plan: req.body?.plan !== undefined ? String(req.body.plan).trim().slice(0, 40) || 'pro' : target.plan,
+          ownerEmail:
+            req.body?.ownerEmail !== undefined
+              ? String(req.body.ownerEmail).trim().toLowerCase().slice(0, 120) || undefined
+              : target.ownerEmail,
+          notes:
+            req.body?.notes !== undefined
+              ? String(req.body.notes).trim().slice(0, 500) || undefined
+              : target.notes,
+          updatedAt: new Date().toISOString(),
+        };
+
+        await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_tenants', [
+          mapTenantRecordToRow(updated),
+        ]);
+        await writeTenantCode(targetId, nextTenantCode);
+        res.json({ tenant: updated });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal memperbarui tenant.',
+        });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/tenants/:id',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const creds = getSupabaseCreds();
+      if (!creds) {
+        res.status(503).json({ error: 'Database Supabase belum terhubung di server.' });
+        return;
+      }
+
+      const targetId = sanitizeTenantId(req.params.id);
+      if (targetId === 'default') {
+        res.status(400).json({ error: 'Tenant utama (default) tidak dapat dihapus.' });
+        return;
+      }
+
+      try {
+        const tenantChildTables = [
+          'mua_payment_transactions',
+          'mua_bookings',
+          'mua_cash_accounts',
+          'mua_packages',
+          'mua_portfolio',
+          'mua_reviews',
+          'mua_schedule_blocks',
+        ];
+        for (const table of tenantChildTables) {
+          await deleteSupabaseByCol(creds.url, creds.serviceKey, table, 'tenant_id', targetId);
+        }
+
+        // Delete non-Super Admin users belonging strictly to the deleted tenant
+        const delUsersRes = await fetch(
+          `${creds.url}/rest/v1/mua_users?tenant_id=eq.${encodeURIComponent(targetId)}&role=neq.${encodeURIComponent('Super Admin')}`,
+          {
+            method: 'DELETE',
+            headers: {
+              apikey: creds.serviceKey,
+              Authorization: `Bearer ${creds.serviceKey}`,
+            },
+          }
+        );
+        if (!delUsersRes.ok) {
+          const errText = await delUsersRes.text();
+          throw new Error(`Gagal menghapus user tenant (HTTP ${delUsersRes.status}): ${errText.slice(0, 160)}`);
+        }
+
+        await deleteSupabaseByCol(creds.url, creds.serviceKey, 'mua_atelier_config', 'id', targetId);
+        await deleteSupabaseByCol(creds.url, creds.serviceKey, 'mua_atelier_config', 'tenant_id', targetId);
+        await deleteSupabaseByCol(creds.url, creds.serviceKey, 'mua_tenants', 'id', targetId);
+        clearTenantRuntimeOverlay(targetId);
+
+        res.json({ ok: true });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal menghapus tenant.',
+        });
+      }
+    }
+  );
+
+  // --- PLATFORM SUBSCRIPTION SERVICES & TENANT SUBSCRIBE ROUTES ---
+
+  app.get(
+    '/api/platform/services',
+    requireAuth,
+    requireRole(['Super Admin', 'Owner', 'Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const tid = req.effectiveTenantId || 'default';
+        const [services, tenants, subMeta, allOrders, platformBilling] = await Promise.all([
+          readPlatformServices(),
+          listTenantsFromDb(),
+          readAllTenantSubscriptionMeta(),
+          readSubscriptionOrders(),
+          readPlatformBillingConfig(),
+        ]);
+        const baseTenant =
+          tenants.find((t) => t.id === tid) || {
+            ...DEFAULT_TENANT_RECORD,
+            id: tid,
+            slug: tid,
+          };
+        const m = subMeta[tid];
+        res.json({
+          services,
+          currentTenant: {
+            ...baseTenant,
+            plan: m?.plan || baseTenant.plan,
+            subscriptionExpiresAt: m?.expiresAt,
+          },
+          subscriptionMeta: m || null,
+          tenantOrders: allOrders.filter((o) => o.tenantId === tid),
+          platformBilling,
+        });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal memuat layanan langganan platform.',
+        });
+      }
+    }
+  );
+
+  app.put(
+    '/api/platform/services',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      if (!Array.isArray(req.body?.services)) {
+        res.status(400).json({ error: 'Format daftar layanan (services) tidak valid.' });
+        return;
+      }
+      try {
+        const services = await writePlatformServices(req.body.services);
+        res.json({ services });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal menyimpan layanan langganan platform.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/tenant/subscribe',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const serviceId = String(req.body?.serviceId || '').trim();
+      if (!serviceId) {
+        res.status(400).json({ error: 'ID layanan langganan wajib dipilih.' });
+        return;
+      }
+      const targetTenantId =
+        typeof req.body?.tenantId === 'string' && req.body.tenantId.trim()
+          ? sanitizeTenantId(req.body.tenantId)
+          : req.effectiveTenantId || 'default';
+      try {
+        const result = await subscribeTenantToService(targetTenantId, serviceId);
+        res.json({
+          ok: true,
+          tenant: {
+            ...result.tenant,
+            subscriptionExpiresAt: result.subscription.expiresAt,
+          },
+          subscriptionMeta: result.subscription,
+        });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal mengaktifkan langganan tenant.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/tenant/subscription-checkout',
+    requireAuth,
+    requireRole(['Super Admin', 'Owner']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const serviceId = String(req.body?.serviceId || '').trim();
+      if (!serviceId) {
+        res.status(400).json({ error: 'Pilih paket layanan yang ingin dibeli.' });
+        return;
+      }
+      const rawMethod = String(req.body?.paymentMethod || 'transfer_bank');
+      const paymentMethod =
+        rawMethod === 'qris'
+          ? 'qris'
+          : rawMethod === 'virtual_account'
+          ? 'virtual_account'
+          : 'transfer_bank';
+      const targetTenantId =
+        req.authUser?.role === 'Super Admin' &&
+        typeof req.body?.tenantId === 'string' &&
+        req.body.tenantId.trim()
+          ? sanitizeTenantId(req.body.tenantId)
+          : req.effectiveTenantId || 'default';
+
+      try {
+        const order = await createSubscriptionCheckoutOrder({
+          tenantId: targetTenantId,
+          serviceId,
+          paymentMethod,
+          paymentBankName:
+            typeof req.body?.paymentBankName === 'string' ? req.body.paymentBankName : undefined,
+          paymentSenderName:
+            typeof req.body?.paymentSenderName === 'string' ? req.body.paymentSenderName : undefined,
+          paymentReceiptUrl:
+            typeof req.body?.paymentReceiptUrl === 'string' ? req.body.paymentReceiptUrl : undefined,
+          paymentNotes:
+            typeof req.body?.paymentNotes === 'string' ? req.body.paymentNotes : undefined,
+          submittedByEmail: req.authUser?.email,
+          submittedByName: req.authUser?.name,
+        });
+        res.status(201).json({ ok: true, order });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal membuat checkout langganan.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/tenant/subscription-orders/:id/confirm-payment',
+    requireAuth,
+    requireRole(['Super Admin', 'Owner']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const orderId = String(req.params.id || '').trim();
+      const rawMethod = String(req.body?.paymentMethod || '');
+      const paymentMethod =
+        rawMethod === 'qris'
+          ? 'qris'
+          : rawMethod === 'virtual_account'
+          ? 'virtual_account'
+          : rawMethod === 'transfer_bank'
+          ? 'transfer_bank'
+          : undefined;
+
+      try {
+        const order = await submitSubscriptionOrderPayment({
+          orderId,
+          tenantId: req.effectiveTenantId || 'default',
+          isSuperAdmin: req.authUser?.role === 'Super Admin',
+          paymentMethod,
+          paymentBankName:
+            typeof req.body?.paymentBankName === 'string' ? req.body.paymentBankName : undefined,
+          paymentSenderName:
+            typeof req.body?.paymentSenderName === 'string' ? req.body.paymentSenderName : undefined,
+          paymentReceiptUrl:
+            typeof req.body?.paymentReceiptUrl === 'string' ? req.body.paymentReceiptUrl : undefined,
+          paymentNotes:
+            typeof req.body?.paymentNotes === 'string' ? req.body.paymentNotes : undefined,
+        });
+        res.json({ ok: true, order });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal mengirim bukti pembayaran.',
+        });
+      }
+    }
+  );
+
+  app.get(
+    '/api/super-admin/subscription-orders',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        const [orders, platformBilling] = await Promise.all([
+          readSubscriptionOrders(),
+          readPlatformBillingConfig(),
+        ]);
+        res.json({ orders, platformBilling });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal memuat daftar tagihan langganan.',
+        });
+      }
+    }
+  );
+
+  app.put(
+    '/api/super-admin/platform-billing',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const platformBilling = await writePlatformBillingConfig({
+          bankName: typeof req.body?.bankName === 'string' ? req.body.bankName : undefined,
+          accountNumber:
+            typeof req.body?.accountNumber === 'string' ? req.body.accountNumber : undefined,
+          accountHolder:
+            typeof req.body?.accountHolder === 'string' ? req.body.accountHolder : undefined,
+          qrisImageUrl:
+            typeof req.body?.qrisImageUrl === 'string' ? req.body.qrisImageUrl : undefined,
+          qrisNote: typeof req.body?.qrisNote === 'string' ? req.body.qrisNote : undefined,
+          whatsappContact:
+            typeof req.body?.whatsappContact === 'string' ? req.body.whatsappContact : undefined,
+        });
+        res.json({ ok: true, platformBilling });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan rekening platform.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/super-admin/subscription-orders/:id/approve',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const orderId = String(req.params.id || '').trim();
+      try {
+        const result = await approveSubscriptionOrder({
+          orderId,
+          confirmedByName: req.authUser?.name || 'Super Admin',
+        });
+        res.json({
+          ok: true,
+          order: result.order,
+          tenant: {
+            ...result.tenant,
+            subscriptionExpiresAt: result.subscription.expiresAt,
+          },
+          subscriptionMeta: result.subscription,
+        });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal mengonfirmasi pembayaran langganan.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/super-admin/subscription-orders/:id/reject',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const orderId = String(req.params.id || '').trim();
+      try {
+        const order = await rejectSubscriptionOrder({
+          orderId,
+          reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+        });
+        res.json({ ok: true, order });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal menolak konfirmasi pembayaran.',
+        });
+      }
+    }
+  );
+
   // --- PERSISTENT DATABASE STORE ROUTES (DIRECT SUPABASE ONLY) ---
 
   app.get('/api/store/bootstrap', async (req: Request, res: Response) => {
     const authUser = await tryResolveAuthUser(req);
-    const isStaff = Boolean(
-      authUser && ['Super Admin', 'Owner', 'Admin'].includes(authUser.role)
+    const { effectiveTenant, effectiveTenantId, userMatchesDomain } = await resolveEffectiveTenant(
+      req,
+      authUser
     );
-    const isClient = Boolean(authUser && authUser.role === 'Client');
+    const isStaff = Boolean(
+      authUser &&
+        ['Super Admin', 'Owner', 'Admin'].includes(authUser.role) &&
+        userMatchesDomain
+    );
+    const isClient = Boolean(authUser && authUser.role === 'Client' && userMatchesDomain);
+    const tenantSummary = toPublicTenantSummary(effectiveTenant);
 
+    if (effectiveTenant.status === 'suspended' && authUser?.role !== 'Super Admin') {
+      res.json({
+        roleScope: 'public',
+        databaseConnected: false,
+        tenantSuspended: true,
+        tenant: tenantSummary,
+        databaseError: 'Studio ini sedang dinonaktifkan sementara oleh pengelola platform.',
+        appVersion: 'V1.0.9',
+        data: {},
+      });
+      return;
+    }
+
+    const isSuperAdminCaller = authUser?.role === 'Super Admin';
     const creds = getSupabaseCreds();
     if (!creds) {
+      const rawCfg = isStaff ? await readIntegrationConfig(effectiveTenantId) : null;
       res.json({
         roleScope: isStaff ? 'staff' : isClient ? 'client' : 'public',
         databaseConnected: false,
+        tenant: tenantSummary,
         databaseError:
           'Database Supabase belum terhubung di server (SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY belum diatur).',
-        appVersion: 'V1.0.7',
+        appVersion: 'V1.0.9',
         data: {},
-        ...(isStaff ? { integrations: await readIntegrationConfig() } : {}),
+        ...(isStaff && rawCfg
+          ? {
+              integrations: {
+                ...rawCfg,
+                supabaseUrl: isSuperAdminCaller ? rawCfg.supabaseUrl : '',
+                supabaseAnonKey: isSuperAdminCaller ? rawCfg.supabaseAnonKey : '',
+                r2AccountId: isSuperAdminCaller ? rawCfg.r2AccountId : '',
+                r2BucketName: isSuperAdminCaller ? rawCfg.r2BucketName : '',
+                r2PublicDomain: isSuperAdminCaller ? rawCfg.r2PublicDomain : '',
+              },
+            }
+          : {}),
       });
       return;
     }
 
     try {
       const [db, integrations] = await Promise.all([
-        pullStoreFromSupabase(creds.url, creds.serviceKey),
-        readIntegrationConfig(),
+        pullStoreFromSupabase(creds.url, creds.serviceKey, effectiveTenantId),
+        readIntegrationConfig(effectiveTenantId),
       ]);
 
       const allBookings = Array.isArray(db.bookings)
@@ -1175,26 +2079,31 @@ async function startServer() {
       const appVersion =
         Array.isArray(integrations.changelogs) && integrations.changelogs[0]?.version
           ? String(integrations.changelogs[0].version).trim()
-          : 'V1.0.7';
+          : 'V1.0.9';
 
       if (isStaff) {
         res.json({
           roleScope: 'staff',
           databaseConnected: true,
+          tenant: tenantSummary,
           appVersion,
           data: db,
           integrations: {
-            supabaseUrl: integrations.supabaseUrl,
-            supabaseAnonKey: integrations.supabaseAnonKey,
+            supabaseUrl: isSuperAdminCaller ? integrations.supabaseUrl : '',
+            supabaseAnonKey: isSuperAdminCaller ? integrations.supabaseAnonKey : '',
             supabaseSyncEnabled: integrations.supabaseSyncEnabled,
-            r2AccountId: integrations.r2AccountId,
-            r2BucketName: integrations.r2BucketName,
-            r2PublicDomain: integrations.r2PublicDomain,
+            r2AccountId: isSuperAdminCaller ? integrations.r2AccountId : '',
+            r2BucketName: isSuperAdminCaller ? integrations.r2BucketName : '',
+            r2PublicDomain: isSuperAdminCaller ? integrations.r2PublicDomain : '',
             autoSendConfirmation: integrations.autoSendConfirmation,
             autoSendReminderH3: integrations.autoSendReminderH3,
             autoSendReminderH1: integrations.autoSendReminderH1,
             messageTemplates: integrations.messageTemplates,
             changelogs: integrations.changelogs,
+            hasTenantFonnteToken: integrations.hasTenantFonnteToken,
+            tenantFonnteTokenMasked: integrations.tenantFonnteTokenMasked,
+            hasProviderFonnteToken: integrations.hasProviderFonnteToken,
+            fonnteTokenSource: integrations.fonnteTokenSource,
           },
         });
         return;
@@ -1234,6 +2143,7 @@ async function startServer() {
       res.json({
         roleScope: isClient ? 'client' : 'public',
         databaseConnected: true,
+        tenant: tenantSummary,
         appVersion,
         data: {
           packages: db.packages || [],
@@ -1255,6 +2165,7 @@ async function startServer() {
       res.status(502).json({
         roleScope: isStaff ? 'staff' : isClient ? 'client' : 'public',
         databaseConnected: false,
+        tenant: tenantSummary,
         databaseError:
           err instanceof Error ? err.message : 'Gagal membaca data dari database Supabase.',
         data: {},
@@ -1304,6 +2215,7 @@ async function startServer() {
         patch.eventTypes = body.eventTypes;
       }
 
+      const tid = req.effectiveTenantId || 'default';
       try {
         if (Array.isArray(body.expenses)) {
           const isApprover =
@@ -1313,7 +2225,7 @@ async function startServer() {
             creds.url,
             creds.serviceKey,
             'mua_atelier_config',
-            'id=eq.default&select=integration_config'
+            `id=eq.${encodeURIComponent(tid)}&select=integration_config`
           ).catch(() => []);
           const existingCfg =
             existingRows[0]?.integration_config &&
@@ -1471,7 +2383,7 @@ async function startServer() {
           patch.expenses = nextExpenses;
         }
 
-        const { counts } = await pushStoreToSupabase(creds.url, creds.serviceKey, patch);
+        const { counts } = await pushStoreToSupabase(creds.url, creds.serviceKey, patch, tid);
         res.json({ ok: true, updatedAt: new Date().toISOString(), counts });
       } catch (err: unknown) {
         res.status(502).json({
@@ -1488,7 +2400,7 @@ async function startServer() {
     '/api/store/reset-db',
     requireAuth,
     requireRole(['Super Admin', 'Owner']),
-    async (_req: AuthenticatedRequest, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       const creds = getSupabaseCreds();
       if (!creds) {
         res.status(503).json({
@@ -1497,6 +2409,7 @@ async function startServer() {
         return;
       }
 
+      const tid = req.effectiveTenantId || 'default';
       try {
         const emptyDb: AtelierDbPayload = {
           packages: [],
@@ -1511,8 +2424,8 @@ async function startServer() {
           eventTypes: [],
           expenses: [],
         };
-        await pushStoreToSupabase(creds.url, creds.serviceKey, emptyDb);
-        res.json({ ok: true, message: 'Seluruh data tabel Supabase berhasil dikosongkan.' });
+        await pushStoreToSupabase(creds.url, creds.serviceKey, emptyDb, tid);
+        res.json({ ok: true, message: 'Seluruh data tabel Supabase untuk studio ini berhasil dikosongkan.' });
       } catch (err: unknown) {
         res.status(502).json({
           error:
@@ -1588,8 +2501,9 @@ async function startServer() {
         ? booking.paymentMethod
         : undefined;
 
+    const serverBookingId = `booking-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
     const sanitizedBooking: Record<string, unknown> = {
-      id: String(booking.id || `booking-${Date.now()}`).slice(0, 80),
+      id: serverBookingId,
       bookingCode: String(booking.bookingCode || booking.soCode || `BK-${Date.now()}`)
         .trim()
         .slice(0, 60),
@@ -1638,6 +2552,14 @@ async function startServer() {
       eventDate: String(booking.eventDate).trim().slice(0, 20),
       eventTime: String(booking.eventTime || '').trim().slice(0, 20),
       guestCount: Math.max(1, Math.min(500, Number(booking.guestCount) || 1)),
+      estimatedGuests:
+        booking.estimatedGuests !== undefined &&
+        booking.estimatedGuests !== null &&
+        String(booking.estimatedGuests).trim() !== '' &&
+        Number.isFinite(Number(booking.estimatedGuests)) &&
+        Number(booking.estimatedGuests) > 0
+          ? Math.max(1, Math.min(50000, Math.round(Number(booking.estimatedGuests))))
+          : undefined,
       cartItems: rawCartItems,
       paymentPlan: validPaymentPlan,
       paymentMethod: validPaymentMethod,
@@ -1651,6 +2573,20 @@ async function startServer() {
         ? String(booking.paymentSenderName).trim().slice(0, 120)
         : undefined,
       eventLocationMapsUrl: sanitizeSafeDisplayUrl(booking.eventLocationMapsUrl),
+      eventLocationLatitude: booking.eventLocationLatitude
+        ? String(booking.eventLocationLatitude).trim().slice(0, 32)
+        : undefined,
+      eventLocationLongitude: booking.eventLocationLongitude
+        ? String(booking.eventLocationLongitude).trim().slice(0, 32)
+        : undefined,
+      estimatedDistanceKm:
+        booking.estimatedDistanceKm !== undefined &&
+        booking.estimatedDistanceKm !== null &&
+        String(booking.estimatedDistanceKm).trim() !== '' &&
+        Number.isFinite(Number(booking.estimatedDistanceKm)) &&
+        Number(booking.estimatedDistanceKm) >= 0
+          ? Math.round(Math.min(20000, Number(booking.estimatedDistanceKm)) * 10) / 10
+          : undefined,
       decorColorTheme: booking.decorColorTheme
         ? String(booking.decorColorTheme).trim().slice(0, 160)
         : undefined,
@@ -1693,19 +2629,27 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     };
 
+    const domainTenant = await resolveDomainTenant(req);
+    if (domainTenant.status === 'suspended') {
+      res.status(403).json({ error: 'Pemesanan pada studio ini sedang dinonaktifkan sementara.' });
+      return;
+    }
+    const tid = domainTenant.id;
+
     try {
       await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_bookings', [
-        mapBookingToRow(sanitizedBooking),
+        mapBookingToRow(sanitizedBooking, tid),
       ]);
 
-      const [integrations, configRows] = await Promise.all([
-        readIntegrationConfig(),
+      const [integrations, configRows, resolvedFonnte] = await Promise.all([
+        readIntegrationConfig(tid),
         selectSupabaseTable(
           creds.url,
           creds.serviceKey,
           'mua_atelier_config',
-          'id=eq.default&select=*'
+          `id=eq.${encodeURIComponent(tid)}&select=*`
         ).catch(() => []),
+        resolveEffectiveFonnteToken(tid),
       ]);
 
       const configRow = configRows[0] || {};
@@ -1725,12 +2669,15 @@ async function startServer() {
               ? { ...p, usageCount: (Number(p.usageCount) || 0) + 1 }
               : p
         );
-        await pushStoreToSupabase(creds.url, creds.serviceKey, {
-          promotions: nextPromotions,
-        }).catch(() => {});
+        await pushStoreToSupabase(
+          creds.url,
+          creds.serviceKey,
+          { promotions: nextPromotions },
+          tid
+        ).catch(() => {});
       }
 
-      const hasFonnteSecret = Boolean(process.env.FONNTE_API_TOKEN?.trim());
+      const hasFonnteSecret = Boolean(resolvedFonnte.token);
       const orderCreatedTpl =
         integrations.messageTemplates?.order_created || DEFAULT_MESSAGE_TEMPLATES.order_created;
       const shouldSendOrderCreated =
@@ -1748,7 +2695,7 @@ async function startServer() {
           { appUrl: process.env.APP_URL?.trim() || '' }
         );
 
-        sendFonnteServerMessage(String(sanitizedBooking.clientPhone), waMsg)
+        sendFonnteServerMessage(String(sanitizedBooking.clientPhone), waMsg, tid)
           .then(async (result) => {
             if (!result.status) return;
             const prevStatus =
@@ -1780,7 +2727,7 @@ async function startServer() {
               ],
             };
             await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_bookings', [
-              mapBookingToRow(updatedBooking),
+              mapBookingToRow(updatedBooking, tid),
             ]).catch(() => {});
           })
           .catch(() => {});
@@ -1823,9 +2770,16 @@ async function startServer() {
     }
 
     try {
-      const [bookingRows, cashRows] = await Promise.all([
-        selectSupabaseTable(creds.url, creds.serviceKey, 'mua_bookings'),
-        selectSupabaseTable(creds.url, creds.serviceKey, 'mua_cash_accounts'),
+      const domainTenant = await resolveDomainTenant(req);
+      if (domainTenant.status === 'suspended') {
+        res.status(403).json({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' });
+        return;
+      }
+      const tenantFilter = `tenant_id=eq.${encodeURIComponent(domainTenant.id)}&select=*`;
+      const [bookingRows, cashRows, txRows] = await Promise.all([
+        selectSupabaseTable(creds.url, creds.serviceKey, 'mua_bookings', tenantFilter),
+        selectSupabaseTable(creds.url, creds.serviceKey, 'mua_cash_accounts', tenantFilter),
+        selectSupabaseTable(creds.url, creds.serviceKey, 'mua_payment_transactions', tenantFilter),
       ]);
 
       const bookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
@@ -1858,7 +2812,27 @@ async function startServer() {
           isActive: true,
         }));
 
-      res.json({ ok: true, booking: matched, bankAccounts });
+      const paymentHistory = txRows
+        .map(mapRowToTx)
+        .filter((tx) => tx.direction === 'in' && tx.bookingId === matched.id)
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+        .map((tx) => ({
+          id: tx.id,
+          receiptCode: tx.receiptCode,
+          date: tx.date,
+          amount: tx.amount,
+          method: tx.method,
+          category: tx.category,
+          accountName: tx.accountName,
+          verificationStatus: tx.verificationStatus || 'verified',
+          receiptUrl: tx.receiptUrl,
+          senderName: tx.senderName,
+          rejectionReason: tx.rejectionReason,
+          verifiedAt: tx.verifiedAt,
+          createdAt: tx.createdAt,
+        }));
+
+      res.json({ ok: true, booking: matched, bankAccounts, paymentHistory });
     } catch (err: unknown) {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Gagal membaca pesanan dari database.',
@@ -1919,7 +2893,18 @@ async function startServer() {
     }
 
     try {
-      const bookingRows = await selectSupabaseTable(creds.url, creds.serviceKey, 'mua_bookings');
+      const domainTenant = await resolveDomainTenant(req);
+      if (domainTenant.status === 'suspended') {
+        res.status(403).json({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' });
+        return;
+      }
+      const tid = domainTenant.id;
+      const bookingRows = await selectSupabaseTable(
+        creds.url,
+        creds.serviceKey,
+        'mua_bookings',
+        `tenant_id=eq.${encodeURIComponent(tid)}&select=*`
+      );
       const bookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
       const matched = bookings.find((b) => {
         const candidates = [b.soCode, b.bookingCode, b.inCode, b.blCode]
@@ -1937,9 +2922,9 @@ async function startServer() {
 
       const folder = 'receipts';
       const fileName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
-      const objectKey = `${folder}/${fileName}`;
+      const objectKey = tid === 'default' ? `${folder}/${fileName}` : `tenants/${tid}/${folder}/${fileName}`;
 
-      const cfg = await readIntegrationConfig();
+      const cfg = await readIntegrationConfig(tid);
       const accountId = validateR2AccountId(cfg.r2AccountId);
       const bucketName = validateR2BucketName(cfg.r2BucketName);
       const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim() || '';
@@ -1988,7 +2973,7 @@ async function startServer() {
       };
 
       await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_bookings', [
-        mapBookingToRow(updatedRecord),
+        mapBookingToRow(updatedRecord, tid),
       ]);
 
       res.status(201).json({
@@ -2002,6 +2987,214 @@ async function startServer() {
     } catch (err: unknown) {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Gagal menyimpan bukti transfer ke R2 / database.',
+      });
+    }
+  });
+
+  app.post('/api/public/orders/submit-payment-proof', async (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkPublicRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Terlalu banyak pengiriman bukti pembayaran. Silakan coba beberapa saat lagi.',
+      });
+      return;
+    }
+
+    const creds = getSupabaseCreds();
+    if (!creds) {
+      res.status(503).json({ error: 'Database pesanan belum terhubung di server.' });
+      return;
+    }
+
+    const orderCode = String(req.body?.orderCode || '').trim().toUpperCase();
+    const normPhone = normalizeServerPhone(String(req.body?.phone || ''));
+    const safeReceiptUrl = sanitizeSafeDisplayUrl(req.body?.receiptUrl);
+
+    if (!orderCode || !normPhone) {
+      res.status(400).json({ error: 'Kode pesanan dan nomor WhatsApp wajib diisi.' });
+      return;
+    }
+    if (!safeReceiptUrl) {
+      res.status(400).json({ error: 'Bukti pembayaran wajib diunggah terlebih dahulu.' });
+      return;
+    }
+
+    try {
+      const domainTenant = await resolveDomainTenant(req);
+      if (domainTenant.status === 'suspended') {
+        res.status(403).json({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' });
+        return;
+      }
+      const tid = domainTenant.id;
+      const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
+
+      const [bookingRows, cashRows, txRows, configRows] = await Promise.all([
+        selectSupabaseTable(creds.url, creds.serviceKey, 'mua_bookings', tenantFilter),
+        selectSupabaseTable(creds.url, creds.serviceKey, 'mua_cash_accounts', tenantFilter),
+        selectSupabaseTable(creds.url, creds.serviceKey, 'mua_payment_transactions', tenantFilter),
+        selectSupabaseTable(
+          creds.url,
+          creds.serviceKey,
+          'mua_atelier_config',
+          `id=eq.${encodeURIComponent(tid)}&select=profile`
+        ).catch(() => []),
+      ]);
+
+      const bookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
+      const matched = bookings.find((b) => {
+        const candidates = [b.soCode, b.bookingCode, b.inCode, b.blCode]
+          .filter(Boolean)
+          .map((c) => String(c).trim().toUpperCase());
+        const codeMatch = candidates.includes(orderCode);
+        const bPhone = normalizeServerPhone(String(b.clientPhone || ''));
+        return codeMatch && bPhone === normPhone;
+      });
+
+      if (!matched) {
+        res.status(404).json({ error: 'Pesanan tidak ditemukan atau nomor WhatsApp tidak cocok.' });
+        return;
+      }
+
+      const accounts = cashRows.map(mapRowToCashAccount);
+      const requestedAccId = String(req.body?.accountId || '').trim();
+      const matchedAccount =
+        accounts.find((a) => a.id === requestedAccId) ||
+        accounts.find((a) => a.type === 'bank' && a.isActive !== false) ||
+        accounts[0];
+
+      const totalPrice = Math.max(0, Number(matched.totalPrice) || 0);
+      const dpPaid = Math.max(0, Number(matched.dpPaid) || 0);
+      const remaining = Math.max(0, totalPrice - dpPaid);
+      const rawAmount = Number(req.body?.amount) || 0;
+      const amount = Math.max(1, Math.min(Math.max(remaining, totalPrice, 500000000), Math.round(rawAmount > 0 ? rawAmount : remaining || totalPrice)));
+
+      const methodRaw = String(req.body?.method || 'Transfer Bank').trim();
+      const method: 'Transfer Bank' | 'Tunai' | 'QRIS' =
+        methodRaw === 'QRIS' ? 'QRIS' : methodRaw === 'Tunai' ? 'Tunai' : 'Transfer Bank';
+
+      const categoryRaw = String(req.body?.category || '').trim();
+      const category: 'dp' | 'pelunasan' =
+        categoryRaw === 'pelunasan' || (dpPaid > 0 && amount >= remaining)
+          ? 'pelunasan'
+          : 'dp';
+
+      const senderName = String(req.body?.senderName || '').trim().slice(0, 120) || undefined;
+      const extraNotes = String(req.body?.notes || '').trim().slice(0, 260);
+      const nowIso = new Date().toISOString();
+      const todayStr = nowIso.split('T')[0];
+      const ym = todayStr.slice(0, 7).replace('-', '');
+      const tCode = normalizeTenantCode(domainTenant.tenantCode) || '01';
+      const existingTxs = txRows.map(mapRowToTx);
+      const seqRegex =
+        tCode === '01'
+          ? new RegExp(`^BY(?:01)?${ym}(\\d{4,})$`)
+          : new RegExp(`^BY${tCode}${ym}(\\d{4,})$`);
+      let maxSeq = 0;
+      for (const tx of existingTxs) {
+        const m = String(tx.receiptCode || '').trim().match(seqRegex);
+        if (m) {
+          const seq = parseInt(m[1], 10);
+          if (!Number.isNaN(seq) && seq > maxSeq) maxSeq = seq;
+        }
+      }
+      const receiptCode = `BY${tCode}${ym}${String(maxSeq + 1).padStart(4, '0')}`;
+      const docCode = String(matched.inCode || matched.blCode || matched.soCode || matched.bookingCode || '');
+
+      const newTx: Record<string, unknown> = {
+        id: `pay-client-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+        receiptCode,
+        date: todayStr,
+        bookingId: matched.id,
+        clientCode: matched.clientCode || undefined,
+        clientName: matched.clientName || undefined,
+        invoiceCode: docCode || undefined,
+        accountId: matchedAccount?.id || 'acc-bank-default',
+        accountName: matchedAccount?.name || String(req.body?.selectedBankName || 'Transfer Bank').slice(0, 120),
+        direction: 'in',
+        category,
+        amount,
+        method,
+        notes: extraNotes || `Bukti pembayaran dikirim oleh client (${docCode})`,
+        createdAt: nowIso,
+        verificationStatus: 'pending',
+        receiptUrl: safeReceiptUrl,
+        senderName,
+        submittedBy: 'client',
+      };
+
+      const updatedBooking: Record<string, unknown> = {
+        ...matched,
+        paymentReceiptUrl: safeReceiptUrl,
+        paymentReceiptDate: nowIso,
+        paymentSenderName: senderName || matched.paymentSenderName,
+        selectedBankName: newTx.accountName,
+      };
+
+      await Promise.all([
+        upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_payment_transactions', [
+          mapTxToRow(newTx, tid),
+        ]),
+        upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_bookings', [
+          mapBookingToRow(updatedBooking, tid),
+        ]),
+      ]);
+
+      // Best-effort WhatsApp notification to Owner
+      let ownerNotified = false;
+      try {
+        const profileVal =
+          configRows[0]?.profile && typeof configRows[0].profile === 'object'
+            ? (configRows[0].profile as Record<string, unknown>)
+            : {};
+        const ownerPhone = normalizeServerPhone(
+          String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || '')
+        );
+        if (ownerPhone) {
+          const atelierName = String(profileVal.atelierName || domainTenant.name || 'Studio');
+          const formattedAmount = `Rp ${amount.toLocaleString('id-ID')}`;
+          const waMsg = [
+            `*Notifikasi Bukti Pembayaran Baru* — ${atelierName}`,
+            '',
+            `Kode SO / Ref: ${docCode}`,
+            `Kode Bukti: ${receiptCode}`,
+            `Client: ${String(matched.clientName || '-')}`,
+            `Nominal: ${formattedAmount} (${category === 'pelunasan' ? 'Pelunasan' : 'DP'})`,
+            senderName ? `Pengirim: ${senderName}` : null,
+            `Metode: ${method} (${String(newTx.accountName)})`,
+            `Status: *Pending Verifikasi*`,
+            '',
+            'Mohon buka Dashboard > Pembayaran & Kas > Terima Pembayaran untuk memverifikasi bukti transfer ini.',
+          ]
+            .filter((line) => line !== null)
+            .join('\n');
+          const fonnteRes = await sendFonnteServerMessage(ownerPhone, waMsg, tid);
+          ownerNotified = Boolean(fonnteRes.status);
+        }
+      } catch {
+        ownerNotified = false;
+      }
+
+      res.status(201).json({
+        ok: true,
+        transaction: {
+          id: newTx.id,
+          receiptCode: newTx.receiptCode,
+          date: newTx.date,
+          amount: newTx.amount,
+          method: newTx.method,
+          category: newTx.category,
+          accountName: newTx.accountName,
+          verificationStatus: 'pending',
+          receiptUrl: safeReceiptUrl,
+          senderName,
+          createdAt: nowIso,
+        },
+        booking: updatedBooking,
+        ownerNotified,
+      });
+    } catch (err: unknown) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Gagal mengirim bukti pembayaran ke server.',
       });
     }
   });
@@ -2048,7 +3241,13 @@ async function startServer() {
       return;
     }
 
-    const cfg = await readIntegrationConfig();
+    const domainTenant = await resolveDomainTenant(req);
+    if (domainTenant.status === 'suspended') {
+      res.status(403).json({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' });
+      return;
+    }
+    const tid = domainTenant.id;
+    const cfg = await readIntegrationConfig(tid);
     const accountId = validateR2AccountId(cfg.r2AccountId);
     const bucketName = validateR2BucketName(cfg.r2BucketName);
     const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim() || '';
@@ -2063,7 +3262,7 @@ async function startServer() {
     }
 
     const fileName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
-    const objectKey = `${folder}/${fileName}`;
+    const objectKey = tid === 'default' ? `${folder}/${fileName}` : `tenants/${tid}/${folder}/${fileName}`;
 
     try {
       const uploadRes = await executeR2Request({
@@ -2129,8 +3328,9 @@ async function startServer() {
       return;
     }
 
+    const serverReviewId = `review-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
     const sanitizedReview: Record<string, unknown> = {
-      id: String(review.id || `review-${Date.now()}`).slice(0, 80),
+      id: serverReviewId,
       clientName: String(review.clientName).trim().slice(0, 100),
       eventType: String(review.eventType || 'Layanan Rias').trim().slice(0, 80),
       rating: Math.min(5, Math.max(1, Number(review.rating || 5))),
@@ -2142,8 +3342,13 @@ async function startServer() {
     };
 
     try {
+      const domainTenant = await resolveDomainTenant(req);
+      if (domainTenant.status === 'suspended') {
+        res.status(403).json({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' });
+        return;
+      }
       await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_reviews', [
-        mapReviewToRow(sanitizedReview),
+        mapReviewToRow(sanitizedReview, domainTenant.id),
       ]);
       res.status(201).json({ ok: true });
     } catch (err: unknown) {
@@ -2158,10 +3363,22 @@ async function startServer() {
     '/api/integrations/status',
     requireAuth,
     requireRole(['Super Admin', 'Owner']),
-    async (_req: AuthenticatedRequest, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
+      const tid = req.effectiveTenantId || 'default';
+      const isSuperAdmin = req.authUser?.role === 'Super Admin';
+      const cfg = await readIntegrationConfig(tid);
       res.json({
-        env: getEnvDiagnostics(),
-        config: await readIntegrationConfig(),
+        env: isSuperAdmin ? await getEnvDiagnostics(tid) : undefined,
+        config: isSuperAdmin
+          ? cfg
+          : {
+              ...cfg,
+              supabaseUrl: '',
+              supabaseAnonKey: '',
+              r2AccountId: '',
+              r2BucketName: '',
+              r2PublicDomain: '',
+            },
       });
     }
   );
@@ -2171,8 +3388,13 @@ async function startServer() {
     requireAuth,
     requireRole(['Super Admin', 'Owner']),
     async (req: AuthenticatedRequest, res: Response) => {
+      const tid = req.effectiveTenantId || 'default';
+      const isSuperAdmin = req.authUser?.role === 'Super Admin';
+
       const rawSupabaseUrl =
-        req.body?.supabaseUrl !== undefined ? String(req.body.supabaseUrl).trim() : undefined;
+        isSuperAdmin && req.body?.supabaseUrl !== undefined
+          ? String(req.body.supabaseUrl).trim()
+          : undefined;
       if (rawSupabaseUrl) {
         const safeUrl = validateSafeHttpsUrl(rawSupabaseUrl);
         if (!safeUrl) {
@@ -2184,7 +3406,9 @@ async function startServer() {
       }
 
       const rawR2AccountId =
-        req.body?.r2AccountId !== undefined ? String(req.body.r2AccountId).trim() : undefined;
+        isSuperAdmin && req.body?.r2AccountId !== undefined
+          ? String(req.body.r2AccountId).trim()
+          : undefined;
       if (rawR2AccountId && !validateR2AccountId(rawR2AccountId)) {
         res.status(400).json({
           error:
@@ -2194,7 +3418,7 @@ async function startServer() {
       }
 
       const rawR2Bucket =
-        req.body?.r2BucketName !== undefined
+        isSuperAdmin && req.body?.r2BucketName !== undefined
           ? String(req.body.r2BucketName).trim().toLowerCase()
           : undefined;
       if (rawR2Bucket && !validateR2BucketName(rawR2Bucket)) {
@@ -2205,7 +3429,9 @@ async function startServer() {
       }
 
       const rawR2Domain =
-        req.body?.r2PublicDomain !== undefined ? String(req.body.r2PublicDomain).trim() : undefined;
+        isSuperAdmin && req.body?.r2PublicDomain !== undefined
+          ? String(req.body.r2PublicDomain).trim()
+          : undefined;
       if (rawR2Domain && !validateSafeHttpsUrl(rawR2Domain)) {
         res.status(400).json({
           error:
@@ -2214,46 +3440,65 @@ async function startServer() {
         return;
       }
 
+      const rawFonnteToken =
+        typeof req.body?.fonnteToken === 'string' ? req.body.fonnteToken.trim() : undefined;
+      const clearFonnteToken = req.body?.clearFonnteToken === true;
+
       try {
-        const updated = await writeIntegrationConfig({
-          supabaseUrl: rawSupabaseUrl,
-          supabaseAnonKey:
-            req.body?.supabaseAnonKey !== undefined
-              ? String(req.body.supabaseAnonKey).trim()
-              : undefined,
-          supabaseSyncEnabled:
-            req.body?.supabaseSyncEnabled !== undefined
-              ? Boolean(req.body.supabaseSyncEnabled)
-              : undefined,
-          r2AccountId: rawR2AccountId,
-          r2BucketName: rawR2Bucket,
-          r2PublicDomain: rawR2Domain,
-          autoSendConfirmation:
-            req.body?.autoSendConfirmation !== undefined
-              ? Boolean(req.body.autoSendConfirmation)
-              : undefined,
-          autoSendReminderH3:
-            req.body?.autoSendReminderH3 !== undefined
-              ? Boolean(req.body.autoSendReminderH3)
-              : undefined,
-          autoSendReminderH1:
-            req.body?.autoSendReminderH1 !== undefined
-              ? Boolean(req.body.autoSendReminderH1)
-              : undefined,
-          messageTemplates:
-            req.body?.messageTemplates && typeof req.body.messageTemplates === 'object'
-              ? (req.body.messageTemplates as Partial<MessageTemplatesMap>)
-              : undefined,
-          changelogs:
-            Array.isArray(req.body?.changelogs) && req.authUser?.role === 'Super Admin'
-              ? (req.body.changelogs as ChangelogEntry[])
-              : undefined,
-        });
+        const updated = await writeIntegrationConfig(
+          {
+            supabaseUrl: rawSupabaseUrl,
+            supabaseAnonKey:
+              isSuperAdmin && req.body?.supabaseAnonKey !== undefined
+                ? String(req.body.supabaseAnonKey).trim()
+                : undefined,
+            supabaseSyncEnabled:
+              isSuperAdmin && req.body?.supabaseSyncEnabled !== undefined
+                ? Boolean(req.body.supabaseSyncEnabled)
+                : undefined,
+            r2AccountId: rawR2AccountId,
+            r2BucketName: rawR2Bucket,
+            r2PublicDomain: rawR2Domain,
+            autoSendConfirmation:
+              req.body?.autoSendConfirmation !== undefined
+                ? Boolean(req.body.autoSendConfirmation)
+                : undefined,
+            autoSendReminderH3:
+              req.body?.autoSendReminderH3 !== undefined
+                ? Boolean(req.body.autoSendReminderH3)
+                : undefined,
+            autoSendReminderH1:
+              req.body?.autoSendReminderH1 !== undefined
+                ? Boolean(req.body.autoSendReminderH1)
+                : undefined,
+            messageTemplates:
+              req.body?.messageTemplates && typeof req.body.messageTemplates === 'object'
+                ? (req.body.messageTemplates as Partial<MessageTemplatesMap>)
+                : undefined,
+            changelogs:
+              Array.isArray(req.body?.changelogs) && isSuperAdmin
+                ? (req.body.changelogs as ChangelogEntry[])
+                : undefined,
+            fonnteToken:
+              rawFonnteToken && rawFonnteToken.length > 0 ? rawFonnteToken : undefined,
+            clearFonnteToken,
+          },
+          tid
+        );
 
         res.json({
           ok: true,
-          config: updated,
-          env: getEnvDiagnostics(),
+          config: isSuperAdmin
+            ? updated
+            : {
+                ...updated,
+                supabaseUrl: '',
+                supabaseAnonKey: '',
+                r2AccountId: '',
+                r2BucketName: '',
+                r2PublicDomain: '',
+              },
+          env: isSuperAdmin ? await getEnvDiagnostics(tid) : undefined,
         });
       } catch (err: unknown) {
         res.status(502).json({
@@ -2271,8 +3516,9 @@ async function startServer() {
     '/api/fonnte/test',
     requireAuth,
     requireRole(['Super Admin', 'Owner']),
-    async (_req: AuthenticatedRequest, res: Response) => {
-      const result = await testFonnteServerDevice();
+    async (req: AuthenticatedRequest, res: Response) => {
+      const tid = req.effectiveTenantId || 'default';
+      const result = await testFonnteServerDevice(tid);
       res.status(result.status ? 200 : 400).json(result);
     }
   );
@@ -2292,8 +3538,115 @@ async function startServer() {
         return;
       }
 
-      const result = await sendFonnteServerMessage(targetPhone, message);
+      const tid = req.effectiveTenantId || 'default';
+      const result = await sendFonnteServerMessage(targetPhone, message, tid);
       res.status(result.status ? 200 : 400).json(result);
+    }
+  );
+
+  // --- PAYMENT PROOF VERIFICATION ROUTE (ADMIN / OWNER / SUPER ADMIN) ---
+  app.post(
+    '/api/payments/:id/verify',
+    requireAuth,
+    requireRole(['Super Admin', 'Owner', 'Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const creds = getSupabaseCreds();
+      if (!creds) {
+        res.status(503).json({ error: 'Database belum terhubung di server.' });
+        return;
+      }
+
+      const tid = req.effectiveTenantId || 'default';
+      const txId = String(req.params.id || '').trim();
+      const action = String(req.body?.action || '').trim().toLowerCase();
+      if (!txId || (action !== 'verify' && action !== 'reject')) {
+        res.status(400).json({ error: 'ID transaksi dan aksi (verify/reject) wajib valid.' });
+        return;
+      }
+      const rejectionReason =
+        action === 'reject'
+          ? String(req.body?.rejectionReason || '').trim().slice(0, 300) ||
+            'Bukti transfer tidak sesuai atau belum terbaca.'
+          : undefined;
+
+      try {
+        const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
+        const [txRows, bookingRows] = await Promise.all([
+          selectSupabaseTable(creds.url, creds.serviceKey, 'mua_payment_transactions', tenantFilter),
+          selectSupabaseTable(creds.url, creds.serviceKey, 'mua_bookings', tenantFilter),
+        ]);
+
+        const allTxs = txRows.map(mapRowToTx) as Array<Record<string, unknown>>;
+        const targetIdx = allTxs.findIndex((t) => String(t.id) === txId);
+        if (targetIdx === -1) {
+          res.status(404).json({ error: 'Transaksi pembayaran tidak ditemukan.' });
+          return;
+        }
+
+        const nowIso = new Date().toISOString();
+        const updatedTx: Record<string, unknown> = {
+          ...allTxs[targetIdx],
+          verificationStatus: action === 'verify' ? 'verified' : 'rejected',
+          verifiedBy: req.authUser?.name || req.authUser?.username || 'Admin',
+          verifiedAt: nowIso,
+          rejectionReason,
+        };
+
+        allTxs[targetIdx] = updatedTx;
+
+        await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_payment_transactions', [
+          mapTxToRow(updatedTx, tid),
+        ]);
+
+        let updatedBooking: Record<string, unknown> | undefined;
+        if (updatedTx.bookingId) {
+          const bookings = bookingRows.map(mapRowToBooking) as Array<Record<string, unknown>>;
+          const matchedBooking = bookings.find(
+            (b) => String(b.id) === String(updatedTx.bookingId)
+          );
+          if (matchedBooking) {
+            const verifiedIncomingTotal = allTxs
+              .filter(
+                (t) =>
+                  t.direction === 'in' &&
+                  String(t.bookingId || '') === String(matchedBooking.id) &&
+                  (!t.verificationStatus || t.verificationStatus === 'verified')
+              )
+              .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+            const totalPrice = Math.max(0, Number(matchedBooking.totalPrice) || 0);
+            const nextPaymentStatus =
+              verifiedIncomingTotal >= totalPrice && totalPrice > 0
+                ? 'paid_in_full'
+                : verifiedIncomingTotal > 0
+                ? 'dp_paid'
+                : 'unpaid';
+
+            updatedBooking = {
+              ...matchedBooking,
+              dpPaid: verifiedIncomingTotal,
+              paymentStatus: nextPaymentStatus,
+            };
+
+            await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_bookings', [
+              mapBookingToRow(updatedBooking, tid),
+            ]);
+          }
+        }
+
+        res.json({
+          ok: true,
+          transaction: updatedTx,
+          booking: updatedBooking,
+        });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Gagal memverifikasi transaksi pembayaran.',
+        });
+      }
     }
   );
 
@@ -2301,9 +3654,10 @@ async function startServer() {
   app.post(
     '/api/r2/test',
     requireAuth,
-    requireRole(['Super Admin', 'Owner']),
+    requireRole(['Super Admin']),
     async (req: AuthenticatedRequest, res: Response) => {
-      const currentCfg = await readIntegrationConfig();
+      const tid = req.effectiveTenantId || 'default';
+      const currentCfg = await readIntegrationConfig(tid);
       const rawAccountId = String(req.body?.r2AccountId || currentCfg.r2AccountId || '').trim();
       const rawBucket = String(req.body?.r2BucketName || currentCfg.r2BucketName || '')
         .trim()
@@ -2409,10 +3763,11 @@ async function startServer() {
         return;
       }
 
+      const tid = req.effectiveTenantId || 'default';
       const fileName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
-      const objectKey = `${folder}/${fileName}`;
+      const objectKey = tid === 'default' ? `${folder}/${fileName}` : `tenants/${tid}/${folder}/${fileName}`;
 
-      const cfg = await readIntegrationConfig();
+      const cfg = await readIntegrationConfig(tid);
       const accountId = validateR2AccountId(cfg.r2AccountId);
       const bucketName = validateR2BucketName(cfg.r2BucketName);
       const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim() || '';
@@ -2465,7 +3820,7 @@ async function startServer() {
     }
   );
 
-  app.get('/api/media/r2/:folder/:filename', async (req: Request, res: Response) => {
+  async function handleServeR2Media(req: Request, res: Response, tenantPrefix?: string) {
     const folder = sanitizeFolder(req.params.folder);
     const filename = String(req.params.filename || '');
     if (!/^[a-zA-Z0-9._-]{4,120}$/.test(filename) || filename.includes('..')) {
@@ -2473,7 +3828,13 @@ async function startServer() {
       return;
     }
 
-    const cfg = await readIntegrationConfig();
+    const tid = tenantPrefix ? sanitizeTenantId(tenantPrefix) : 'default';
+    const objectKey =
+      tenantPrefix && tid !== 'default'
+        ? `tenants/${tid}/${folder}/${filename}`
+        : `${folder}/${filename}`;
+
+    const cfg = await readIntegrationConfig(tid);
     const accountId = validateR2AccountId(cfg.r2AccountId);
     const bucketName = validateR2BucketName(cfg.r2BucketName);
     const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim() || '';
@@ -2489,7 +3850,7 @@ async function startServer() {
         method: 'GET',
         accountId,
         bucketName,
-        objectKey: `${folder}/${filename}`,
+        objectKey,
         accessKeyId,
         secretAccessKey,
       });
@@ -2509,80 +3870,123 @@ async function startServer() {
     } catch {
       res.status(502).json({ error: 'Gagal mengambil media dari R2.' });
     }
+  }
+
+  app.get('/api/media/r2/tenants/:tenantId/:folder/:filename', async (req: Request, res: Response) => {
+    await handleServeR2Media(req, res, String(req.params.tenantId || 'default'));
   });
+
+  app.get('/api/media/r2/:folder/:filename', async (req: Request, res: Response) => {
+    await handleServeR2Media(req, res);
+  });
+
+  async function handleDeleteR2Media(
+    req: AuthenticatedRequest,
+    res: Response,
+    tenantPrefix?: string
+  ) {
+    const folder = sanitizeFolder(req.params.folder);
+    const filename = String(req.params.filename || '');
+    if (!/^[a-zA-Z0-9._-]{4,120}$/.test(filename) || filename.includes('..')) {
+      res.status(400).json({ error: 'Nama file tidak valid.' });
+      return;
+    }
+
+    const caller = req.authUser!;
+    const effectiveTid = req.effectiveTenantId || 'default';
+    const targetTid = tenantPrefix ? sanitizeTenantId(tenantPrefix) : 'default';
+
+    if (caller.role !== 'Super Admin' && targetTid !== effectiveTid) {
+      res.status(403).json({ error: 'Anda tidak memiliki akses ke media studio lain.' });
+      return;
+    }
+
+    const cfg = await readIntegrationConfig(targetTid);
+    const accountId = validateR2AccountId(cfg.r2AccountId);
+    const bucketName = validateR2BucketName(cfg.r2BucketName);
+    const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim() || '';
+    const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY?.trim() || '';
+
+    if (!accountId || !bucketName || !accessKeyId || !secretAccessKey) {
+      res.status(503).json({ error: 'Storage Cloudflare R2 belum dikonfigurasi.' });
+      return;
+    }
+
+    const objectKey =
+      tenantPrefix && targetTid !== 'default'
+        ? `tenants/${targetTid}/${folder}/${filename}`
+        : `${folder}/${filename}`;
+    try {
+      const result = await executeR2Request({
+        method: 'DELETE',
+        accountId,
+        bucketName,
+        objectKey,
+        accessKeyId,
+        secretAccessKey,
+      });
+      if (!result.ok && result.status !== 204 && result.status !== 404) {
+        res.status(502).json({ error: `Gagal menghapus objek R2 (HTTP ${result.status}).` });
+        return;
+      }
+      res.json({ ok: true, key: objectKey });
+    } catch (err: unknown) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Gagal menghapus objek di Cloudflare R2.',
+      });
+    }
+  }
+
+  app.delete(
+    '/api/media/r2/tenants/:tenantId/:folder/:filename',
+    requireAuth,
+    requireRole(['Super Admin', 'Owner', 'Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      await handleDeleteR2Media(req, res, String(req.params.tenantId || 'default'));
+    }
+  );
 
   app.delete(
     '/api/media/r2/:folder/:filename',
     requireAuth,
     requireRole(['Super Admin', 'Owner', 'Admin']),
     async (req: AuthenticatedRequest, res: Response) => {
-      const folder = sanitizeFolder(req.params.folder);
-      const filename = String(req.params.filename || '');
-      if (!/^[a-zA-Z0-9._-]{4,120}$/.test(filename) || filename.includes('..')) {
-        res.status(400).json({ error: 'Nama file tidak valid.' });
-        return;
-      }
-
-      const cfg = await readIntegrationConfig();
-      const accountId = validateR2AccountId(cfg.r2AccountId);
-      const bucketName = validateR2BucketName(cfg.r2BucketName);
-      const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim() || '';
-      const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY?.trim() || '';
-
-      if (!accountId || !bucketName || !accessKeyId || !secretAccessKey) {
-        res.status(503).json({ error: 'Storage Cloudflare R2 belum dikonfigurasi.' });
-        return;
-      }
-
-      const objectKey = `${folder}/${filename}`;
-      try {
-        const result = await executeR2Request({
-          method: 'DELETE',
-          accountId,
-          bucketName,
-          objectKey,
-          accessKeyId,
-          secretAccessKey,
-        });
-        if (!result.ok && result.status !== 204 && result.status !== 404) {
-          res.status(502).json({ error: `Gagal menghapus objek R2 (HTTP ${result.status}).` });
-          return;
-        }
-        res.json({ ok: true, key: objectKey });
-      } catch (err: unknown) {
-        res.status(502).json({
-          error: err instanceof Error ? err.message : 'Gagal menghapus objek di Cloudflare R2.',
-        });
-      }
+      await handleDeleteR2Media(req, res);
     }
   );
 
-  // --- SUPABASE DATABASE PROXY ROUTES ---
+  // --- SUPABASE DATABASE PROXY ROUTES (Super Admin only; service role key strictly pinned to env SUPABASE_URL) ---
   app.post(
     '/api/supabase/test',
     requireAuth,
-    requireRole(['Super Admin', 'Owner']),
+    requireRole(['Super Admin']),
     async (req: AuthenticatedRequest, res: Response) => {
-      const cfg = await readIntegrationConfig();
-      const rawUrl = String(req.body?.supabaseUrl || cfg.supabaseUrl || '').trim();
-      const safeUrl = validateSafeHttpsUrl(rawUrl);
-      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
-      const anonKey = String(req.body?.supabaseAnonKey || cfg.supabaseAnonKey || '').trim();
-      const apiKey = serviceKey || anonKey;
+      const serverCreds = getSupabaseCreds();
+      const requestedRawUrl = String(req.body?.supabaseUrl || '').trim();
+      const requestedSafeUrl = requestedRawUrl ? validateSafeHttpsUrl(requestedRawUrl) : null;
+      const isMatchingEnvUrl =
+        Boolean(serverCreds) && (!requestedSafeUrl || requestedSafeUrl === serverCreds!.url);
 
-      if (!safeUrl || !apiKey) {
+      const targetUrl = isMatchingEnvUrl ? serverCreds!.url : requestedSafeUrl;
+      const anonKey = String(req.body?.supabaseAnonKey || '').trim();
+      const usingServiceRole = Boolean(isMatchingEnvUrl && serverCreds?.serviceKey);
+      const apiKey = usingServiceRole ? serverCreds!.serviceKey : anonKey;
+
+      if (!targetUrl || !apiKey) {
         res.status(400).json({
           success: false,
-          message: 'Supabase Project URL (HTTPS) dan Anon Key wajib diisi terlebih dahulu.',
+          message: usingServiceRole
+            ? 'SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY belum lengkap.'
+            : 'Untuk menguji URL Supabase berbeda dari environment server, wajib sertakan Anon Key (Service Role Key tidak pernah dikirim ke URL eksternal).',
         });
         return;
       }
 
       try {
-        const result = await testSupabaseTables(safeUrl, apiKey);
+        const result = await testSupabaseTables(targetUrl, apiKey);
         res.json({
           ...result,
-          usingServiceRole: Boolean(serviceKey),
+          usingServiceRole,
         });
       } catch (err: unknown) {
         res.status(502).json({
@@ -2596,32 +4000,27 @@ async function startServer() {
   app.post(
     '/api/supabase/push',
     requireAuth,
-    requireRole(['Super Admin', 'Owner']),
+    requireRole(['Super Admin']),
     async (req: AuthenticatedRequest, res: Response) => {
-      const cfg = await readIntegrationConfig();
-      const rawUrl = String(req.body?.supabaseUrl || cfg.supabaseUrl || '').trim();
-      const safeUrl = validateSafeHttpsUrl(rawUrl);
-      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
-
-      if (!safeUrl) {
-        res.status(400).json({
-          success: false,
-          message: 'Supabase Project URL (HTTPS) belum dikonfigurasi dengan valid.',
-        });
-        return;
-      }
-      if (!serviceKey) {
+      const tid = req.effectiveTenantId || 'default';
+      const serverCreds = getSupabaseCreds();
+      if (!serverCreds) {
         res.status(400).json({
           success: false,
           message:
-            'SUPABASE_SERVICE_ROLE_KEY belum diatur di Environment / Secrets server. Karena RLS ketat aktif di database, sinkronisasi Push wajib menggunakan Service Role Key di sisi server.',
+            'SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY belum diatur di Environment / Secrets server. Karena RLS ketat aktif di database, sinkronisasi Push wajib menggunakan kredensial server.',
         });
         return;
       }
 
       const snapshot = (req.body?.data || {}) as AtelierDbPayload;
       try {
-        const { counts } = await pushStoreToSupabase(safeUrl, serviceKey, snapshot);
+        const { counts } = await pushStoreToSupabase(
+          serverCreds.url,
+          serverCreds.serviceKey,
+          snapshot,
+          tid
+        );
         res.json({
           success: true,
           message: 'Seluruh data berhasil disinkronkan ke database Supabase.',
@@ -2639,31 +4038,21 @@ async function startServer() {
   app.post(
     '/api/supabase/pull',
     requireAuth,
-    requireRole(['Super Admin', 'Owner']),
+    requireRole(['Super Admin']),
     async (req: AuthenticatedRequest, res: Response) => {
-      const cfg = await readIntegrationConfig();
-      const rawUrl = String(req.body?.supabaseUrl || cfg.supabaseUrl || '').trim();
-      const safeUrl = validateSafeHttpsUrl(rawUrl);
-      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
-
-      if (!safeUrl) {
-        res.status(400).json({
-          success: false,
-          message: 'Supabase Project URL (HTTPS) belum dikonfigurasi dengan valid.',
-        });
-        return;
-      }
-      if (!serviceKey) {
+      const tid = req.effectiveTenantId || 'default';
+      const serverCreds = getSupabaseCreds();
+      if (!serverCreds) {
         res.status(400).json({
           success: false,
           message:
-            'SUPABASE_SERVICE_ROLE_KEY belum diatur di Environment / Secrets server. Karena RLS ketat aktif di database, penarikan data sensitif wajib menggunakan Service Role Key di sisi server.',
+            'SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY belum diatur di Environment / Secrets server. Karena RLS ketat aktif di database, penarikan data sensitif wajib menggunakan kredensial server.',
         });
         return;
       }
 
       try {
-        const pulled = await pullStoreFromSupabase(safeUrl, serviceKey);
+        const pulled = await pullStoreFromSupabase(serverCreds.url, serverCreds.serviceKey, tid);
         res.json({
           success: true,
           message: 'Data berhasil ditarik langsung dari database Supabase.',

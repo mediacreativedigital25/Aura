@@ -5,18 +5,24 @@ import {
   getDistricts,
   getVillages,
   generateGoogleMapsUrl,
+  calculateDistanceKm,
+  formatDistanceKm,
   WilayahProvince,
   WilayahRegency,
   WilayahDistrict,
   WilayahVillage,
 } from '../../lib/wilayah';
-import { MapPin, Check, Loader2, Navigation } from 'lucide-react';
+import { MapPin, Check, Loader2, Navigation, Route } from 'lucide-react';
 
 interface WilayahSelectorProps {
   province?: string;
   city?: string;
   district?: string;
   village?: string;
+  variant?: 'public' | 'admin';
+  originLat?: number | string;
+  originLng?: number | string;
+  originLabel?: string;
   onSelect: (result: {
     province: string;
     city: string;
@@ -26,6 +32,7 @@ interface WilayahSelectorProps {
     longitude?: string;
     mapsUrl?: string;
     postalCode?: string;
+    distanceKm?: number;
   }) => void;
 }
 
@@ -34,6 +41,10 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
   city = '',
   district = '',
   village = '',
+  variant = 'public',
+  originLat,
+  originLng,
+  originLabel,
   onSelect,
 }) => {
   const [provinces, setProvinces] = useState<WilayahProvince[]>([]);
@@ -206,6 +217,7 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
         latitude: lat,
         longitude: lng,
         mapsUrl: generateGoogleMapsUrl(lat, lng, provObj.name),
+        distanceKm: calculateDistanceKm(originLat, originLng, lat, lng),
       });
     }
   };
@@ -230,6 +242,7 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
         latitude: lat,
         longitude: lng,
         mapsUrl: generateGoogleMapsUrl(lat, lng, `${regObj.name}, ${provObj?.name || ''}`),
+        distanceKm: calculateDistanceKm(originLat, originLng, lat, lng),
       });
     }
   };
@@ -254,6 +267,7 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
         latitude: lat,
         longitude: lng,
         mapsUrl: generateGoogleMapsUrl(lat, lng, `Kecamatan ${distObj.name}, ${regObj?.name || ''}`),
+        distanceKm: calculateDistanceKm(originLat, originLng, lat, lng),
       });
     }
   };
@@ -279,30 +293,53 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
         latitude: lat,
         longitude: lng,
         mapsUrl: generateGoogleMapsUrl(lat, lng, `${vilObj.name}, ${distObj?.name || ''}, ${regObj?.name || ''}`),
+        distanceKm: calculateDistanceKm(originLat, originLng, lat, lng),
       });
     }
   };
 
-  const selectClass =
-    'w-full h-9 px-3 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400 disabled:bg-stone-50 disabled:text-stone-400';
-  const labelClass = 'block text-[11px] font-semibold text-stone-600 mb-1';
+  const isAdmin = variant === 'admin';
+  const selectClass = isAdmin
+    ? 'w-full h-9 px-3 text-xs border border-[#E6EBF1] rounded-lg bg-white text-[#262626] focus:outline-none focus:ring-1 focus:ring-[#1677FF]/25 focus:border-[#1677FF] disabled:bg-[#F5F5F5] disabled:text-[#8C8C8C]'
+    : 'w-full h-9 px-3 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400 disabled:bg-stone-50 disabled:text-stone-400';
+  const labelClass = isAdmin
+    ? 'block text-[11px] font-semibold text-[#595959] mb-1'
+    : 'block text-[11px] font-semibold text-stone-600 mb-1';
+  const spinnerColor = isAdmin ? 'text-[#1677FF]' : 'text-amber-700';
 
   const currentProv = provinces.find((p) => p.id === selectedProvinceId);
   const currentReg = regencies.find((r) => r.id === selectedRegencyId);
   const currentDist = districts.find((d) => d.id === selectedDistrictId);
   const currentVil = villages.find((v) => v.id === selectedVillageId);
 
+  const activeLat = currentVil?.lat || currentDist?.lat || currentReg?.lat || currentProv?.lat;
+  const activeLng = currentVil?.lng || currentDist?.lng || currentReg?.lng || currentProv?.lng;
+  const activeDistanceKm = calculateDistanceKm(originLat, originLng, activeLat, activeLng);
+  const hasOriginCoords =
+    originLat !== undefined &&
+    originLat !== '' &&
+    originLng !== undefined &&
+    originLng !== '' &&
+    Number.isFinite(Number(originLat)) &&
+    Number.isFinite(Number(originLng));
+
   return (
-    <div className="bg-stone-50/70 border border-stone-200/80 rounded-xl p-4 space-y-3">
+    <div
+      className={
+        isAdmin
+          ? 'bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl p-4 space-y-3'
+          : 'bg-stone-50/70 border border-stone-200/80 rounded-xl p-4 space-y-3'
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Navigation className="w-4 h-4 text-amber-700" />
-          <span className="text-xs font-semibold text-stone-900">
+          <Navigation className={`w-4 h-4 ${isAdmin ? 'text-[#1677FF]' : 'text-amber-700'}`} />
+          <span className={`text-xs font-semibold ${isAdmin ? 'text-[#262626]' : 'text-stone-900'}`}>
             Pencarian Otomatis Wilayah Indonesia (API Kemendagri / Emsifa)
           </span>
         </div>
-        <span className="text-[11px] text-stone-500 font-mono">
-          Hierarchy: Provinsi → Kota → Kecamatan → Kelurahan
+        <span className={`text-[11px] ${isAdmin ? 'text-[#8C8C8C]' : 'text-stone-500'}`}>
+          Provinsi → Kota → Kecamatan → Kelurahan
         </span>
       </div>
 
@@ -310,7 +347,7 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
         {/* 1. PROVINSI */}
         <div>
           <label className={labelClass}>
-            1. Provinsi {loadingProvinces && <Loader2 className="w-3 h-3 animate-spin inline ml-1 text-amber-700" />}
+            1. Provinsi {loadingProvinces && <Loader2 className={`w-3 h-3 animate-spin inline ml-1 ${spinnerColor}`} />}
           </label>
           <select
             value={selectedProvinceId}
@@ -330,7 +367,7 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
         {/* 2. KABUPATEN / KOTA */}
         <div>
           <label className={labelClass}>
-            2. Kabupaten / Kota {loadingRegencies && <Loader2 className="w-3 h-3 animate-spin inline ml-1 text-amber-700" />}
+            2. Kabupaten / Kota {loadingRegencies && <Loader2 className={`w-3 h-3 animate-spin inline ml-1 ${spinnerColor}`} />}
           </label>
           <select
             value={selectedRegencyId}
@@ -352,7 +389,7 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
         {/* 3. KECAMATAN */}
         <div>
           <label className={labelClass}>
-            3. Kecamatan {loadingDistricts && <Loader2 className="w-3 h-3 animate-spin inline ml-1 text-amber-700" />}
+            3. Kecamatan {loadingDistricts && <Loader2 className={`w-3 h-3 animate-spin inline ml-1 ${spinnerColor}`} />}
           </label>
           <select
             value={selectedDistrictId}
@@ -374,7 +411,7 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
         {/* 4. KELURAHAN / DESA */}
         <div>
           <label className={labelClass}>
-            4. Kelurahan / Desa {loadingVillages && <Loader2 className="w-3 h-3 animate-spin inline ml-1 text-amber-700" />}
+            4. Kelurahan / Desa {loadingVillages && <Loader2 className={`w-3 h-3 animate-spin inline ml-1 ${spinnerColor}`} />}
           </label>
           <select
             value={selectedVillageId}
@@ -394,27 +431,52 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
         </div>
       </div>
 
-      {/* Selected Result Badge */}
+      {/* Selected Result & Distance Badge */}
       {(currentProv || currentReg || currentDist || currentVil) && (
-        <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-stone-200/60 text-xs">
-          <div className="flex items-center gap-1.5 text-stone-700">
-            <Check className="w-3.5 h-3.5 text-emerald-600" />
+        <div
+          className={`pt-2.5 flex flex-wrap items-center justify-between gap-2 border-t text-xs ${
+            isAdmin ? 'border-[#E6EBF1]' : 'border-stone-200/60'
+          }`}
+        >
+          <div className={`flex items-center gap-1.5 ${isAdmin ? 'text-[#262626]' : 'text-stone-700'}`}>
+            <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span className="font-medium">
               {[currentProv?.name, currentReg?.name, currentDist?.name, currentVil?.name].filter(Boolean).join(' → ')}
             </span>
           </div>
 
-          {(currentVil?.lat || currentDist?.lat || currentReg?.lat || currentProv?.lat) && (
-            <div className="flex items-center gap-2 text-[11px] font-mono text-stone-500">
-              <MapPin className="w-3.5 h-3.5 text-amber-700" />
-              <span>
-                Koordinat Terpilih:{' '}
-                {currentVil?.lat || currentDist?.lat || currentReg?.lat || currentProv?.lat},{' '}
-                {currentVil?.lng || currentDist?.lng || currentReg?.lng || currentProv?.lng}
+          <div className="flex flex-wrap items-center gap-3 text-[11px]">
+            {activeDistanceKm !== undefined && (
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold tabular-nums border ${
+                  isAdmin
+                    ? 'bg-[#E6F4FF] text-[#0958D9] border-[#91CAFF]'
+                    : 'bg-amber-50 text-amber-900 border-amber-200'
+                }`}
+              >
+                <Route className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Estimasi Jarak: ± {formatDistanceKm(activeDistanceKm)}
+                  {originLabel ? ` dari ${originLabel}` : ' dari studio'}
+                </span>
               </span>
-            </div>
-          )}
+            )}
+            {activeLat && activeLng && (
+              <span className={`inline-flex items-center gap-1 font-mono ${isAdmin ? 'text-[#8C8C8C]' : 'text-stone-500'}`}>
+                <MapPin className={`w-3.5 h-3.5 shrink-0 ${isAdmin ? 'text-[#1677FF]' : 'text-amber-700'}`} />
+                <span>
+                  {activeLat}, {activeLng}
+                </span>
+              </span>
+            )}
+          </div>
         </div>
+      )}
+
+      {!hasOriginCoords && isAdmin && (
+        <p className="text-[11px] text-[#AD6800] bg-[#FFFBE6] border border-[#FFE58F] rounded-lg px-3 py-1.5">
+          Titik koordinat studio belum diatur. Lengkapi di menu <strong>Profil &amp; Alamat → Alamat &amp; Lokasi</strong> agar estimasi jarak otomatis terhitung.
+        </p>
       )}
     </div>
   );

@@ -20,6 +20,7 @@ import {
   RecentOrderSummary,
   SectionStyleConfig,
   ExpenseItem,
+  TenantSummary,
 } from '../types/mua';
 import {
   INITIAL_PROFILE,
@@ -31,10 +32,12 @@ import {
   generateNextDocumentCode,
   resolveClientCode,
   isShortClientCode,
+  normalizeTenantCode,
+  setActiveDocumentTenantCode,
 } from './documentCodes';
 import { mergeMessageTemplates } from './messageTemplates';
 import { sanitizeChangelogEntries } from '../data/changelogData';
-import { buildAuthHeaders, getAuthToken } from './authSession';
+import { buildAuthHeaders, buildTenantHeaders, getAuthToken } from './authSession';
 
 function notifyStoreUpdated(key: string): void {
   if (typeof window === 'undefined') return;
@@ -173,6 +176,14 @@ function sanitizeSettings(raw: unknown): IntegrationSettings {
       typeof obj.r2PublicDomain === 'string'
         ? obj.r2PublicDomain
         : INITIAL_SETTINGS.r2PublicDomain,
+    hasTenantFonnteToken: Boolean(obj.hasTenantFonnteToken),
+    tenantFonnteTokenMasked:
+      typeof obj.tenantFonnteTokenMasked === 'string' ? obj.tenantFonnteTokenMasked : '',
+    hasProviderFonnteToken: Boolean(obj.hasProviderFonnteToken),
+    fonnteTokenSource:
+      obj.fonnteTokenSource === 'tenant' || obj.fonnteTokenSource === 'provider'
+        ? obj.fonnteTokenSource
+        : 'none',
     messageTemplates: mergeMessageTemplates({
       autoSendConfirmation:
         obj.autoSendConfirmation !== undefined
@@ -224,7 +235,17 @@ let currentEventTypes: EventTypeItem[] = [];
 let currentCart: CartItem[] = [];
 let currentRecentOrders: RecentOrderSummary[] = [];
 let currentExpenses: ExpenseItem[] = [];
-let currentAppVersion: string = sanitizeChangelogEntries(INITIAL_SETTINGS.changelogs)[0]?.version || 'V1.0.7';
+let currentAppVersion: string = sanitizeChangelogEntries(INITIAL_SETTINGS.changelogs)[0]?.version || 'V1.0.9';
+let currentTenant: TenantSummary = {
+  id: 'default',
+  tenantCode: '01',
+  slug: 'default',
+  name: INITIAL_PROFILE.atelierName || 'Aura Atelier Makeup',
+  status: 'active',
+  plan: 'enterprise',
+  primaryDomain: '',
+};
+let currentTenantSuspended = false;
 
 let currentDatabaseConnected: boolean | null = null;
 let currentDbSyncError: string | null = null;
@@ -282,6 +303,7 @@ async function postPublicBookingToServer(booking: Booking): Promise<boolean> {
       headers: {
         'Content-Type': 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
+        ...buildTenantHeaders(),
       },
       body: JSON.stringify({ booking }),
     });
@@ -318,6 +340,7 @@ async function postPublicReviewToServer(review: ClientReview): Promise<boolean> 
       headers: {
         'Content-Type': 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
+        ...buildTenantHeaders(),
       },
       body: JSON.stringify({ review }),
     });
@@ -398,6 +421,9 @@ export const store = {
     dbSyncError: currentDbSyncError,
   }),
 
+  getTenant: () => currentTenant,
+  isTenantSuspended: () => currentTenantSuspended,
+
   clearDbSyncError: () => {
     currentDbSyncError = null;
     notifyStoreUpdated('db_sync_status');
@@ -417,7 +443,7 @@ export const store = {
       notifyStoreUpdated('reviews');
     }
     if (Array.isArray(data.bookings)) {
-      currentBookings = normalizeBookingsWithDocumentCodes(data.bookings);
+      currentBookings = normalizeBookingsWithDocumentCodes(data.bookings, currentTenant.tenantCode);
       notifyStoreUpdated('bookings');
     }
     if (Array.isArray(data.bookedSlots)) {
@@ -513,6 +539,97 @@ export const store = {
           notifyStoreUpdated('db_sync_status');
         }
 
+        const prevTenantId = currentTenant.id;
+        if (json?.tenant && typeof json.tenant === 'object') {
+          const t = json.tenant as Partial<TenantSummary>;
+          const resolvedCode = normalizeTenantCode(t.tenantCode);
+          currentTenant = {
+            id: typeof t.id === 'string' && t.id ? t.id : 'default',
+            tenantCode: resolvedCode,
+            slug: typeof t.slug === 'string' && t.slug ? t.slug : 'default',
+            name: typeof t.name === 'string' && t.name ? t.name : 'Aura Atelier Makeup',
+            status: t.status === 'suspended' ? 'suspended' : 'active',
+            plan: t.plan === 'starter' || t.plan === 'enterprise' ? t.plan : 'pro',
+            primaryDomain: typeof t.primaryDomain === 'string' ? t.primaryDomain : '',
+          };
+          setActiveDocumentTenantCode(resolvedCode);
+          notifyStoreUpdated('tenant');
+        }
+        currentTenantSuspended = Boolean(json?.tenantSuspended);
+        notifyStoreUpdated('tenant');
+
+        if (prevTenantId !== currentTenant.id || currentTenantSuspended) {
+          currentPackages = [];
+          currentPortfolio = [];
+          currentReviews = [];
+          currentBookings = [];
+          currentBookedSlots = null;
+          currentSchedule = [];
+          currentCashAccounts = [];
+          currentPaymentTransactions = [];
+          currentPromotions = [];
+          currentServiceCategories = [];
+          currentEventTypes = [];
+          currentExpenses = [];
+          currentCart = [];
+          currentRecentOrders = [];
+
+          if (currentTenant.id === 'default' && !currentTenantSuspended) {
+            currentProfile = INITIAL_PROFILE;
+            currentHomepageConfig = INITIAL_HOMEPAGE_CONFIG;
+          } else {
+            currentProfile = {
+              atelierName: currentTenant.name || '',
+              artistName: '',
+              tagline: '',
+              bio: '',
+              whatsappNumber: '',
+              ownerNotificationPhone: '',
+              instagramHandle: '',
+              province: '',
+              city: '',
+              district: '',
+              village: '',
+              studioAddress: '',
+              latitude: '',
+              longitude: '',
+              mapsUrl: '',
+              operationalHours: '',
+              dpPercentage: 30,
+              portraitImage: '',
+              heroImage: '',
+              termsAndConditions: [],
+              skinPrepTips: [],
+            };
+            currentHomepageConfig = {
+              ...INITIAL_HOMEPAGE_CONFIG,
+              footer: {
+                ...INITIAL_HOMEPAGE_CONFIG.footer,
+                copyrightText: `${currentTenant.name || 'Studio'}. Seluruh Hak Cipta Dilindungi.`,
+              },
+            };
+          }
+
+          if (prevTenantId !== currentTenant.id) {
+            currentSettings = sanitizeSettings(INITIAL_SETTINGS);
+            notifyStoreUpdated('settings');
+          }
+
+          notifyStoreUpdated('packages');
+          notifyStoreUpdated('portfolio');
+          notifyStoreUpdated('reviews');
+          notifyStoreUpdated('bookings');
+          notifyStoreUpdated('schedule');
+          notifyStoreUpdated('cashAccounts');
+          notifyStoreUpdated('paymentTransactions');
+          notifyStoreUpdated('promotions');
+          notifyStoreUpdated('serviceCategories');
+          notifyStoreUpdated('eventTypes');
+          notifyStoreUpdated('expenses');
+          notifyStoreUpdated('profile');
+          notifyStoreUpdated('homepage');
+        }
+
         const serverData = (json?.data || {}) as StoreSnapshot;
         if (json?.roleScope === 'staff') {
           currentBookedSlots = null;
@@ -526,29 +643,48 @@ export const store = {
 
         if (json?.roleScope === 'staff' && json?.integrations) {
           const serverTemplates = json.integrations.messageTemplates;
+          const baseSettings = sanitizeSettings(INITIAL_SETTINGS);
           const mergedSettings: IntegrationSettings = sanitizeSettings({
-            ...currentSettings,
-            supabaseUrl: json.integrations.supabaseUrl || currentSettings.supabaseUrl,
-            supabaseAnonKey: json.integrations.supabaseAnonKey || currentSettings.supabaseAnonKey,
-            supabaseSyncEnabled:
-              json.integrations.supabaseSyncEnabled ?? currentSettings.supabaseSyncEnabled,
-            r2AccountId: json.integrations.r2AccountId || currentSettings.r2AccountId,
-            r2BucketName: json.integrations.r2BucketName || currentSettings.r2BucketName,
-            r2PublicDomain: json.integrations.r2PublicDomain || currentSettings.r2PublicDomain,
+            ...baseSettings,
+            supabaseUrl:
+              typeof json.integrations.supabaseUrl === 'string'
+                ? json.integrations.supabaseUrl
+                : '',
+            supabaseAnonKey:
+              typeof json.integrations.supabaseAnonKey === 'string'
+                ? json.integrations.supabaseAnonKey
+                : '',
+            supabaseSyncEnabled: Boolean(json.integrations.supabaseSyncEnabled),
+            r2AccountId:
+              typeof json.integrations.r2AccountId === 'string'
+                ? json.integrations.r2AccountId
+                : '',
+            r2BucketName:
+              typeof json.integrations.r2BucketName === 'string'
+                ? json.integrations.r2BucketName
+                : '',
+            r2PublicDomain:
+              typeof json.integrations.r2PublicDomain === 'string'
+                ? json.integrations.r2PublicDomain
+                : '',
+            hasTenantFonnteToken: Boolean(json.integrations.hasTenantFonnteToken),
+            tenantFonnteTokenMasked: json.integrations.tenantFonnteTokenMasked || '',
+            hasProviderFonnteToken: Boolean(json.integrations.hasProviderFonnteToken),
+            fonnteTokenSource: json.integrations.fonnteTokenSource || 'none',
             autoSendConfirmation:
-              json.integrations.autoSendConfirmation ?? currentSettings.autoSendConfirmation,
+              json.integrations.autoSendConfirmation ?? baseSettings.autoSendConfirmation,
             autoSendReminderH3:
-              json.integrations.autoSendReminderH3 ?? currentSettings.autoSendReminderH3,
+              json.integrations.autoSendReminderH3 ?? baseSettings.autoSendReminderH3,
             autoSendReminderH1:
-              json.integrations.autoSendReminderH1 ?? currentSettings.autoSendReminderH1,
+              json.integrations.autoSendReminderH1 ?? baseSettings.autoSendReminderH1,
             reminderH3Template:
-              serverTemplates?.reminder_h3?.content || currentSettings.reminderH3Template,
+              serverTemplates?.reminder_h3?.content || baseSettings.reminderH3Template,
             reminderH1Template:
-              serverTemplates?.reminder_h1?.content || currentSettings.reminderH1Template,
+              serverTemplates?.reminder_h1?.content || baseSettings.reminderH1Template,
             reminderH0Template:
-              serverTemplates?.reminder_h0?.content || currentSettings.reminderH0Template,
-            messageTemplates: serverTemplates || currentSettings.messageTemplates,
-            changelogs: json.integrations.changelogs || currentSettings.changelogs,
+              serverTemplates?.reminder_h0?.content || baseSettings.reminderH0Template,
+            messageTemplates: serverTemplates || baseSettings.messageTemplates,
+            changelogs: json.integrations.changelogs || baseSettings.changelogs,
           });
           currentSettings = mergedSettings;
           if (mergedSettings.changelogs?.[0]?.version) {
@@ -665,7 +801,9 @@ export const store = {
             nowIso,
             booking.clientName
           ),
-      soCode: booking.soCode || generateNextDocumentCode('SO', currentBookings, nowIso),
+      soCode:
+        booking.soCode ||
+        generateNextDocumentCode('SO', currentBookings, nowIso, undefined, currentTenant.tenantCode),
     };
     const next = [enriched, ...currentBookings];
     currentBookings = next;
@@ -690,7 +828,9 @@ export const store = {
       return {
         ...b,
         status,
-        blCode: shouldAssignBL ? generateNextDocumentCode('BL', currentBookings, nowIso) : b.blCode,
+        blCode: shouldAssignBL
+          ? generateNextDocumentCode('BL', currentBookings, nowIso, undefined, currentTenant.tenantCode)
+          : b.blCode,
         soConfirmedAt: shouldAssignBL ? b.soConfirmedAt || nowIso : b.soConfirmedAt,
       };
     });
@@ -1026,6 +1166,8 @@ export function useMUAStore() {
     store.getBookedSlots()
   );
   const [syncStatus, setSyncStatus] = useState(store.getSyncStatus());
+  const [tenant, setTenant] = useState<TenantSummary>(store.getTenant());
+  const [tenantSuspended, setTenantSuspended] = useState<boolean>(store.isTenantSuspended());
 
   useEffect(() => {
     store.hydrateFromServer();
@@ -1051,6 +1193,8 @@ export function useMUAStore() {
       const nextSlots = store.getBookedSlots();
       setBookedSlots(nextSlots ? [...nextSlots] : null);
       setSyncStatus({ ...store.getSyncStatus() });
+      setTenant({ ...store.getTenant() });
+      setTenantSuspended(store.isTenantSuspended());
     };
 
     const handleVisibility = () => {
@@ -1088,6 +1232,8 @@ export function useMUAStore() {
     recentOrders,
     expenses,
     appVersion,
+    tenant,
+    tenantSuspended,
     databaseConnected: syncStatus.databaseConnected,
     dbSyncError: syncStatus.dbSyncError,
     store,
@@ -1102,10 +1248,36 @@ function normalizePhoneCompare(phone: string): string {
   return digits;
 }
 
+export interface PublicPaymentHistoryItem {
+  id: string;
+  receiptCode: string;
+  date: string;
+  amount: number;
+  method: 'Transfer Bank' | 'Tunai' | 'QRIS';
+  category: 'dp' | 'pelunasan' | string;
+  accountName: string;
+  verificationStatus: 'pending' | 'verified' | 'rejected';
+  receiptUrl?: string;
+  senderName?: string;
+  rejectionReason?: string;
+  verifiedAt?: string;
+  createdAt: string;
+}
+
+export function isTxVerified(tx: Pick<PaymentTransaction, 'verificationStatus'>): boolean {
+  return !tx.verificationStatus || tx.verificationStatus === 'verified';
+}
+
 export async function lookupPublicOrder(
   orderCode: string,
   phone: string
-): Promise<{ ok: boolean; booking?: Booking; bankAccounts?: CashBankAccount[]; error?: string }> {
+): Promise<{
+  ok: boolean;
+  booking?: Booking;
+  bankAccounts?: CashBankAccount[];
+  paymentHistory?: PublicPaymentHistoryItem[];
+  error?: string;
+}> {
   const cleanCode = orderCode.trim().toUpperCase();
   const normPhone = normalizePhoneCompare(phone);
   if (!cleanCode || !normPhone) {
@@ -1119,6 +1291,7 @@ export async function lookupPublicOrder(
       headers: {
         'Content-Type': 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
+        ...buildTenantHeaders(),
       },
       body: JSON.stringify({ orderCode: cleanCode, phone: normPhone }),
     });
@@ -1130,6 +1303,9 @@ export async function lookupPublicOrder(
         bankAccounts: Array.isArray(json.bankAccounts)
           ? (json.bankAccounts as CashBankAccount[])
           : undefined,
+        paymentHistory: Array.isArray(json.paymentHistory)
+          ? (json.paymentHistory as PublicPaymentHistoryItem[])
+          : [],
       };
     }
     return {
@@ -1165,6 +1341,7 @@ export async function uploadPublicOrderReceipt(params: {
       headers: {
         'Content-Type': 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
+        ...buildTenantHeaders(),
       },
       body: JSON.stringify({
         orderCode: cleanCode,
@@ -1192,6 +1369,103 @@ export async function uploadPublicOrderReceipt(params: {
     return {
       ok: false,
       error: 'Gagal menghubungi server saat mengunggah bukti transfer.',
+    };
+  }
+}
+
+export async function submitPublicOrderPaymentProof(params: {
+  orderCode: string;
+  phone: string;
+  receiptUrl: string;
+  amount: number;
+  method: 'Transfer Bank' | 'Tunai' | 'QRIS';
+  category: 'dp' | 'pelunasan';
+  accountId?: string;
+  selectedBankName?: string;
+  senderName?: string;
+  notes?: string;
+}): Promise<{
+  ok: boolean;
+  transaction?: PublicPaymentHistoryItem;
+  booking?: Booking;
+  ownerNotified?: boolean;
+  error?: string;
+}> {
+  try {
+    const res = await fetch('/api/public/orders/submit-payment-proof', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        ...buildTenantHeaders(),
+      },
+      body: JSON.stringify({
+        ...params,
+        orderCode: params.orderCode.trim().toUpperCase(),
+        phone: normalizePhoneCompare(params.phone),
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json?.ok) {
+      await store.hydrateFromServer(undefined, true);
+      return {
+        ok: true,
+        transaction: json.transaction as PublicPaymentHistoryItem,
+        booking: json.booking as Booking,
+        ownerNotified: Boolean(json.ownerNotified),
+      };
+    }
+    return {
+      ok: false,
+      error: String(json?.error || 'Gagal mengirim bukti pembayaran ke server.'),
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Gagal menghubungi server saat mengirim bukti pembayaran.',
+    };
+  }
+}
+
+export async function verifyPaymentTransaction(params: {
+  authToken: string;
+  txId: string;
+  action: 'verify' | 'reject';
+  rejectionReason?: string;
+}): Promise<{
+  ok: boolean;
+  transaction?: PaymentTransaction;
+  booking?: Booking;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`/api/payments/${encodeURIComponent(params.txId)}/verify`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, params.authToken),
+      body: JSON.stringify({
+        action: params.action,
+        rejectionReason: params.rejectionReason,
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json?.ok) {
+      await store.hydrateFromServer(params.authToken, true);
+      return {
+        ok: true,
+        transaction: json.transaction as PaymentTransaction,
+        booking: json.booking as Booking | undefined,
+      };
+    }
+    return {
+      ok: false,
+      error: String(json?.error || 'Gagal memverifikasi pembayaran.'),
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Gagal menghubungi server saat memverifikasi pembayaran.',
     };
   }
 }

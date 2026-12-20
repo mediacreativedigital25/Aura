@@ -1,6 +1,7 @@
 /**
  * Supabase client, SQL schema migration, and sync helpers for Aura Atelier
  */
+import { buildAuthHeaders } from './authSession';
 
 export const SUPABASE_SQL_MIGRATION = `-- Schema Database Lengkap Supabase untuk Aura Atelier MUA
 -- Aman dijalankan berulang kali (idempotent). Copy-paste ke SQL Editor Supabase Anda.
@@ -201,6 +202,68 @@ CREATE TABLE IF NOT EXISTS mua_users (
 ALTER TABLE mua_users ADD COLUMN IF NOT EXISTS avatar TEXT;
 ALTER TABLE mua_users ADD COLUMN IF NOT EXISTS whatsapp TEXT;
 
+-- 10. Tabel Tenant & Multi-Domain (SaaS Platform)
+CREATE TABLE IF NOT EXISTS mua_tenants (
+  id TEXT PRIMARY KEY,
+  slug TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  domains JSONB DEFAULT '[]'::jsonb,
+  primary_domain TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
+  plan TEXT NOT NULL DEFAULT 'pro',
+  owner_email TEXT,
+  notes TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+INSERT INTO mua_tenants (id, slug, name, status, plan)
+VALUES ('default', 'default', 'Aura Atelier Makeup', 'active', 'enterprise')
+ON CONFLICT (id) DO NOTHING;
+
+ALTER TABLE mua_tenants ADD COLUMN IF NOT EXISTS tenant_code TEXT;
+
+-- Partisi Multi-Tenant: tambahkan tenant_id ke seluruh tabel operasional
+ALTER TABLE mua_packages ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE mua_bookings ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE mua_portfolio ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE mua_reviews ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE mua_schedule_blocks ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE mua_cash_accounts ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE mua_payment_transactions ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE mua_atelier_config ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE mua_users ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+
+-- Jadikan constraint unik scoped per tenant agar antar studio tidak bentrok
+ALTER TABLE mua_bookings DROP CONSTRAINT IF EXISTS mua_bookings_booking_code_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mua_bookings_tenant_code ON mua_bookings (tenant_id, booking_code);
+
+ALTER TABLE mua_payment_transactions DROP CONSTRAINT IF EXISTS mua_payment_transactions_receipt_code_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mua_tx_tenant_code ON mua_payment_transactions (tenant_id, receipt_code);
+
+ALTER TABLE mua_users DROP CONSTRAINT IF EXISTS mua_users_username_key;
+ALTER TABLE mua_users DROP CONSTRAINT IF EXISTS mua_users_email_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mua_users_tenant_username ON mua_users (tenant_id, username);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mua_users_tenant_email ON mua_users (tenant_id, email);
+
+DO $$ BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'mua_schedule_blocks_pkey' AND conrelid = 'mua_schedule_blocks'::regclass
+  ) THEN
+    ALTER TABLE mua_schedule_blocks DROP CONSTRAINT mua_schedule_blocks_pkey;
+    ALTER TABLE mua_schedule_blocks ADD PRIMARY KEY (tenant_id, date);
+  END IF;
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_mua_packages_tenant ON mua_packages (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_mua_bookings_tenant ON mua_bookings (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_mua_portfolio_tenant ON mua_portfolio (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_mua_reviews_tenant ON mua_reviews (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_mua_cash_accounts_tenant ON mua_cash_accounts (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_mua_tx_tenant ON mua_payment_transactions (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_mua_users_tenant ON mua_users (tenant_id);
+
 -- Aktifkan Row Level Security (RLS) secara ketat
 ALTER TABLE mua_packages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mua_bookings ENABLE ROW LEVEL SECURITY;
@@ -211,6 +274,7 @@ ALTER TABLE mua_cash_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mua_payment_transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mua_atelier_config ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mua_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE mua_tenants ENABLE ROW LEVEL SECURITY;
 
 -- Hapus policy terbuka lama jika ada
 DROP POLICY IF EXISTS "Allow Sync Packages" ON mua_packages;
@@ -224,21 +288,15 @@ DROP POLICY IF EXISTS "Allow Sync Atelier Config" ON mua_atelier_config;
 DROP POLICY IF EXISTS "Public Insert Booking" ON mua_bookings;
 DROP POLICY IF EXISTS "Public Insert Review" ON mua_reviews;
 
--- Policy baca publik hanya untuk katalog non-sensitif (seluruh tulis & data sensitif lewat Server Service Role Key)
+-- Hapus seluruh policy baca publik lintas tenant:
+-- Semua akses data (publik maupun admin) wajib melewati API server (Service Role Key)
+-- agar selalu terfilter berdasarkan tenant_id / domain aktif dan melindungi integration_config.
 DROP POLICY IF EXISTS "Public Read Packages" ON mua_packages;
-CREATE POLICY "Public Read Packages" ON mua_packages FOR SELECT USING (true);
-
 DROP POLICY IF EXISTS "Public Read Portfolio" ON mua_portfolio;
-CREATE POLICY "Public Read Portfolio" ON mua_portfolio FOR SELECT USING (true);
-
 DROP POLICY IF EXISTS "Public Read Reviews" ON mua_reviews;
-CREATE POLICY "Public Read Reviews" ON mua_reviews FOR SELECT USING (is_published = true);
-
 DROP POLICY IF EXISTS "Public Read Blocks" ON mua_schedule_blocks;
-CREATE POLICY "Public Read Blocks" ON mua_schedule_blocks FOR SELECT USING (true);
-
 DROP POLICY IF EXISTS "Public Read Atelier Config" ON mua_atelier_config;
-CREATE POLICY "Public Read Atelier Config" ON mua_atelier_config FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Public Read Tenants" ON mua_tenants;
 `;
 
 export interface SupabaseTableStatus {
@@ -264,11 +322,7 @@ export async function testSupabaseConnection(
       const res = await fetch('/api/supabase/test', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-          Authorization: `Bearer ${authToken}`,
-        },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, authToken),
         body: JSON.stringify({ supabaseUrl: url, supabaseAnonKey: anonKey }),
       });
       const data = await res.json();

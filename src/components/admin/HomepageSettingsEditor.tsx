@@ -24,9 +24,9 @@ interface HomepageSettingsEditorProps {
   homepageConfig: HomepageConfig;
   profile: MUAProfile;
   onSaveHomepageConfig: (config: HomepageConfig) => void;
-  onSaveProfile: (profile: MUAProfile) => void;
   onResetHomepageConfig: () => void;
   onPreviewHomepage: () => void;
+  onOpenProfileSettings?: () => void;
 }
 
 type SectionKey =
@@ -56,12 +56,11 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
   homepageConfig,
   profile,
   onSaveHomepageConfig,
-  onSaveProfile,
   onResetHomepageConfig,
   onPreviewHomepage,
+  onOpenProfileSettings,
 }) => {
   const [draftConfig, setDraftConfig] = useState<HomepageConfig>(homepageConfig);
-  const [draftProfile, setDraftProfile] = useState<MUAProfile>(profile);
   const [activeSection, setActiveSection] = useState<SectionKey>('hero');
   const [editorTab, setEditorTab] = useState<'content' | 'style'>('content');
   const [savedNotice, setSavedNotice] = useState<string>('');
@@ -72,16 +71,11 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
     setDraftConfig(homepageConfig);
   }, [homepageConfig]);
 
-  useEffect(() => {
-    setDraftProfile(profile);
-  }, [profile]);
-
   const currentIdx = SECTION_ORDER.findIndex((s) => s.key === activeSection);
   const currentMeta = SECTION_ORDER[currentIdx] || SECTION_ORDER[0];
 
   const handleSave = () => {
     onSaveHomepageConfig(draftConfig);
-    onSaveProfile(draftProfile);
     setSavedNotice('Pengaturan tampilan beranda berhasil disimpan dan langsung aktif di halaman utama.');
     setTimeout(() => setSavedNotice(''), 4000);
   };
@@ -171,9 +165,9 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
         };
       case 'footer':
         return {
-          kicker: draftProfile.artistName ? `Lead Artist: ${draftProfile.artistName}` : undefined,
-          heading: draftProfile.atelierName,
-          body: draftProfile.tagline || draftConfig.footer.description,
+          kicker: profile.artistName ? `Lead Artist: ${profile.artistName}` : undefined,
+          heading: profile.atelierName,
+          body: profile.tagline || draftConfig.footer.description,
           buttonText: draftConfig.footer.ctaButtonText,
         };
     }
@@ -402,115 +396,39 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
             {/* 1. HERO */}
             {editorTab === 'content' && activeSection === 'hero' && (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className={labelClass}>Nama Brand / Atelier</label>
-                    <input
-                      type="text"
-                      value={draftProfile.atelierName}
-                      onChange={(e) => setDraftProfile({ ...draftProfile, atelierName: e.target.value })}
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className={labelClass}>Nama Lead MUA</label>
-                    <input
-                      type="text"
-                      value={draftProfile.artistName}
-                      onChange={(e) => setDraftProfile({ ...draftProfile, artistName: e.target.value })}
-                      className={inputClass}
-                    />
-                  </div>
-                </div>
-
-                {/* LOGO BRAND UPLOAD */}
-                <div className="p-4 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1] space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <span className="text-xs font-semibold text-slate-800 block">
-                        Logo Brand (Navbar, Footer, Dashboard &amp; Faktur)
-                      </span>
-                      <span className="text-[11px] text-[#8C8C8C]">
-                        Unggah gambar logo (PNG transparan, SVG, JPG, WebP) atau tempel URL gambar logo.
-                      </span>
-                    </div>
-                    {draftProfile.brandLogo && (
-                      <button
-                        type="button"
-                        onClick={() => setDraftProfile({ ...draftProfile, brandLogo: '' })}
-                        className="text-[11px] text-[#CF1322] hover:underline font-medium shrink-0"
-                      >
-                        Hapus Logo
-                      </button>
-                    )}
-                  </div>
-
-                  {uploadError && (
-                    <p className="text-xs text-[#CF1322] font-medium">{uploadError}</p>
-                  )}
-
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                    <div className="w-20 h-20 rounded-xl border border-[#E6EBF1] bg-white flex items-center justify-center p-2 shrink-0 overflow-hidden">
-                      {draftProfile.brandLogo ? (
-                        <img
-                          src={draftProfile.brandLogo}
-                          alt={`Logo ${draftProfile.atelierName}`}
-                          className="max-w-full max-h-full object-contain"
-                        />
-                      ) : (
-                        <span className="text-[10px] text-[#8C8C8C] text-center leading-tight">
-                          Belum ada logo
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex-1 w-full space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <label className="px-3.5 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors">
-                          <Upload className="w-3.5 h-3.5 text-white" />
-                          <span>{draftProfile.brandLogo ? 'Ganti Gambar Logo' : 'Upload Gambar Logo'}</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              try {
-                                setUploadError('');
-                                const uploaded = await uploadMediaAsset(file, {
-                                  folder: 'logos',
-                                  maxWidth: 480,
-                                  quality: 0.92,
-                                  preserveTransparency: true,
-                                });
-                                setDraftProfile((prev) => ({
-                                  ...prev,
-                                  brandLogo: uploaded.url,
-                                }));
-                              } catch (err: unknown) {
-                                setUploadError(
-                                  err instanceof Error
-                                    ? err.message
-                                    : 'Gagal mengunggah gambar logo.'
-                                );
-                              } finally {
-                                e.target.value = '';
-                              }
-                            }}
-                          />
-                        </label>
-                      </div>
-
-                      <input
-                        type="text"
-                        value={draftProfile.brandLogo || ''}
-                        placeholder="Atau tempel URL gambar logo (https://...)"
-                        onChange={(e) => setDraftProfile({ ...draftProfile, brandLogo: e.target.value })}
-                        className={`${inputClass} font-sans text-xs`}
+                <div className="p-3.5 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {profile.brandLogo ? (
+                      <img
+                        src={profile.brandLogo}
+                        alt={profile.atelierName}
+                        className="w-11 h-11 rounded-lg object-contain border border-[#E6EBF1] bg-white p-1 shrink-0"
                       />
+                    ) : (
+                      <img
+                        src={profile.heroImage}
+                        alt={profile.atelierName}
+                        className="w-11 h-11 rounded-lg object-cover border border-[#E6EBF1] bg-white shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#262626] truncate">
+                        {profile.atelierName} · Lead MUA: {profile.artistName}
+                      </p>
+                      <p className="text-[11px] text-[#8C8C8C]">
+                        Nama studio, logo brand, foto portrait, &amp; foto hero dikelola terpusat di menu <strong>Profil &amp; Alamat</strong>.
+                      </p>
                     </div>
                   </div>
+                  {onOpenProfileSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenProfileSettings}
+                      className="h-8 px-3 text-xs font-medium text-[#1677FF] bg-white hover:bg-[#E6F4FF] border border-[#91CAFF] rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Atur Profil Studio →
+                    </button>
+                  )}
                 </div>
 
                 <div>
@@ -599,27 +517,6 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                         })
                       }
                       className={inputClass}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className={labelClass}>URL Foto Utama Hero</label>
-                    <input
-                      type="text"
-                      value={draftProfile.heroImage}
-                      onChange={(e) => setDraftProfile({ ...draftProfile, heroImage: e.target.value })}
-                      className={`${inputClass} font-sans`}
-                    />
-                  </div>
-                  <div>
-                    <label className={labelClass}>URL Foto Profil MUA</label>
-                    <input
-                      type="text"
-                      value={draftProfile.portraitImage}
-                      onChange={(e) => setDraftProfile({ ...draftProfile, portraitImage: e.target.value })}
-                      className={`${inputClass} font-sans`}
                     />
                   </div>
                 </div>
@@ -1985,21 +1882,32 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                 </div>
 
                 <div className="pt-3 border-t border-[#F0F0F0] space-y-3">
-                  <div className="p-3.5 bg-[#FFFBE6] rounded-xl border border-[#FFE58F] text-xs text-[#AD6800] space-y-1.5">
-                    <div className="font-semibold flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-[#FAAD14] inline-block"></span>
-                      <span>Terhubung dengan Menu Profil &amp; Alamat (Owner)</span>
+                  <div className="p-3.5 bg-[#FFFBE6] rounded-xl border border-[#FFE58F] text-xs text-[#AD6800] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-semibold flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-[#FAAD14] inline-block"></span>
+                        <span>Terhubung dengan Menu Profil &amp; Alamat Studio</span>
+                      </div>
+                      {onOpenProfileSettings && (
+                        <button
+                          type="button"
+                          onClick={onOpenProfileSettings}
+                          className="text-[11px] font-semibold text-[#1677FF] hover:underline"
+                        >
+                          Edit Profil &amp; Alamat →
+                        </button>
+                      )}
                     </div>
                     <p className="text-[#D48806] text-[11px] leading-relaxed">
-                      Informasi identitas studio, nomor WhatsApp publik, Instagram, jam operasional, serta alamat lengkap (dari Provinsi, Kota, Kecamatan, Desa, hingga koordinat GPS) otomatis diambil dari menu <strong>Setting → Profil &amp; Alamat</strong> agar selalu konsisten di seluruh halaman.
+                      Informasi identitas studio, nomor WhatsApp publik, Instagram, jam operasional, serta alamat lengkap (Provinsi, Kota, Kecamatan, Desa, koordinat GPS) otomatis diambil dari menu <strong>Setting → Profil &amp; Alamat</strong>.
                     </p>
                     <div className="pt-1.5 border-t border-[#FFE58F] text-[11px] font-mono text-slate-600 space-y-0.5">
-                      <p><span className="text-[#8C8C8C]">Studio:</span> {draftProfile.atelierName} ({draftProfile.artistName})</p>
-                      <p><span className="text-[#8C8C8C]">Alamat:</span> {[draftProfile.studioAddress, draftProfile.village ? `Kel. ${draftProfile.village}` : null, draftProfile.district ? `Kec. ${draftProfile.district}` : null, draftProfile.city, draftProfile.province].filter(Boolean).join(', ') || 'Belum diatur'}</p>
-                      {draftProfile.latitude && draftProfile.longitude && (
-                        <p><span className="text-[#8C8C8C]">GPS:</span> {draftProfile.latitude}, {draftProfile.longitude}</p>
+                      <p><span className="text-[#8C8C8C]">Studio:</span> {profile.atelierName} ({profile.artistName})</p>
+                      <p><span className="text-[#8C8C8C]">Alamat:</span> {[profile.studioAddress, profile.village ? `Kel. ${profile.village}` : null, profile.district ? `Kec. ${profile.district}` : null, profile.city, profile.province].filter(Boolean).join(', ') || 'Belum diatur'}</p>
+                      {profile.latitude && profile.longitude && (
+                        <p><span className="text-[#8C8C8C]">GPS:</span> {profile.latitude}, {profile.longitude}</p>
                       )}
-                      <p><span className="text-[#8C8C8C]">WhatsApp:</span> +{draftProfile.whatsappNumber || '-'} | <span className="text-[#8C8C8C]">Instagram:</span> {draftProfile.instagramHandle || '-'}</p>
+                      <p><span className="text-[#8C8C8C]">WhatsApp:</span> +{profile.whatsappNumber || '-'} | <span className="text-[#8C8C8C]">Instagram:</span> {profile.instagramHandle || '-'}</p>
                     </div>
                   </div>
                 </div>

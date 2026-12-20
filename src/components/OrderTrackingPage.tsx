@@ -13,8 +13,15 @@ import {
   createDirectWhatsAppUrl,
 } from '../lib/fonnte';
 import { EXTRA_MAKEUP_FEE_PER_PERSON } from '../lib/bookingCategories';
+import { formatDistanceKm } from '../lib/wilayah';
 import { readAndCompressImage } from '../lib/imageUpload';
-import { lookupPublicOrder, uploadPublicOrderReceipt, store } from '../lib/store';
+import {
+  lookupPublicOrder,
+  uploadPublicOrderReceipt,
+  submitPublicOrderPaymentProof,
+  PublicPaymentHistoryItem,
+  store,
+} from '../lib/store';
 import {
   ArrowLeft,
   Search,
@@ -23,6 +30,7 @@ import {
   Upload,
   FileText,
   Phone,
+  Users,
   Copy,
   Check,
   AlertCircle,
@@ -31,6 +39,8 @@ import {
   Image as ImageIcon,
   Calendar,
   MapPin,
+  Send,
+  XCircle,
 } from 'lucide-react';
 
 interface OrderTrackingPageProps {
@@ -84,17 +94,40 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
   const [isSearching, setIsSearching] = useState<boolean>(false);
   const [searchError, setSearchError] = useState<string>('');
 
-  // Upload receipt state
+  // Upload & Submit payment proof state
   const [senderName, setSenderName] = useState<string>(initialBooking?.paymentSenderName || '');
+  const [selectedBankId, setSelectedBankId] = useState<string>(
+    initialBooking?.selectedBankAccountId || ''
+  );
   const [selectedBankLabel, setSelectedBankLabel] = useState<string>(
     initialBooking?.selectedBankName || ''
   );
+  const [payAmountInput, setPayAmountInput] = useState<string>('');
+  const [payMethodInput, setPayMethodInput] = useState<'Transfer Bank' | 'QRIS' | 'Tunai'>(
+    'Transfer Bank'
+  );
+  const [payCategoryInput, setPayCategoryInput] = useState<'dp' | 'pelunasan'>('dp');
+  const [payNotesInput, setPayNotesInput] = useState<string>('');
+  const [stagedReceiptUrl, setStagedReceiptUrl] = useState<string>('');
+  const [paymentHistory, setPaymentHistory] = useState<PublicPaymentHistoryItem[]>([]);
   const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [isSubmittingProof, setIsSubmittingProof] = useState<boolean>(false);
   const [uploadStatus, setUploadStatus] = useState<{
     type: 'success' | 'error' | null;
     message: string;
   }>({ type: null, message: '' });
   const [copiedBankId, setCopiedBankId] = useState<string | null>(null);
+
+  const initDefaultPayInputs = (b: Booking) => {
+    const total = b.totalPrice || 0;
+    const paid = b.dpPaid || 0;
+    const remaining = Math.max(0, total - paid);
+    const dpTarget = Math.round((total * (profile.dpPercentage || 30)) / 100);
+    const suggested = b.paymentPlan === 'full' ? remaining : paid > 0 ? remaining : Math.min(remaining, dpTarget);
+    setPayAmountInput(String(Math.max(0, suggested)));
+    setPayCategoryInput(b.paymentPlan === 'full' || (paid > 0 && suggested >= remaining) ? 'pelunasan' : 'dp');
+    setPayMethodInput(b.paymentMethod === 'qris' ? 'QRIS' : 'Transfer Bank');
+  };
 
   useEffect(() => {
     if (initialBooking) {
@@ -102,14 +135,25 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
       setOrderCodeInput(initialBooking.soCode || initialBooking.bookingCode);
       setPhoneInput(initialBooking.clientPhone);
       setSenderName(initialBooking.paymentSenderName || '');
+      setSelectedBankId(initialBooking.selectedBankAccountId || '');
       setSelectedBankLabel(initialBooking.selectedBankName || '');
+      setStagedReceiptUrl('');
+      initDefaultPayInputs(initialBooking);
       setActiveTab(
-        initialBooking.paymentReceiptUrl ||
-          initialBooking.paymentStatus === 'paid_in_full' ||
-          initialBooking.status === 'confirmed'
-          ? 'summary'
-          : 'payment'
+        initialBooking.paymentStatus === 'paid_in_full' ? 'summary' : 'payment'
       );
+      // Fetch latest paymentHistory from server for this booking
+      const code = initialBooking.soCode || initialBooking.bookingCode;
+      if (code && initialBooking.clientPhone) {
+        lookupPublicOrder(code, initialBooking.clientPhone).then((res) => {
+          if (res.ok && res.paymentHistory) {
+            setPaymentHistory(res.paymentHistory);
+          }
+          if (res.ok && res.bankAccounts && res.bankAccounts.length > 0) {
+            setLookupBankAccounts(res.bankAccounts);
+          }
+        });
+      }
     }
   }, [initialBooking]);
 
@@ -143,8 +187,12 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
         setActiveBooking(res.booking);
         store.rememberRecentOrder(res.booking);
         setSenderName(res.booking.paymentSenderName || '');
+        setSelectedBankId(res.booking.selectedBankAccountId || '');
         setSelectedBankLabel(res.booking.selectedBankName || '');
-        setActiveTab(res.booking.paymentReceiptUrl ? 'status' : 'payment');
+        setStagedReceiptUrl('');
+        setPaymentHistory(res.paymentHistory || []);
+        initDefaultPayInputs(res.booking);
+        setActiveTab(res.booking.paymentStatus === 'paid_in_full' ? 'status' : 'payment');
         if (res.bankAccounts && res.bankAccounts.length > 0) {
           setLookupBankAccounts(res.bankAccounts);
         }
@@ -186,13 +234,16 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
         selectedBankName: selectedBankLabel || activeBooking.selectedBankName || undefined,
       });
 
-      if (res.ok && res.booking) {
-        setActiveBooking(res.booking);
-        onOrderUpdated?.(res.booking);
+      if (res.ok && (res.url || res.booking?.paymentReceiptUrl)) {
+        const uploadedUrl = res.url || res.booking?.paymentReceiptUrl || '';
+        setStagedReceiptUrl(uploadedUrl);
+        if (res.booking) {
+          setActiveBooking(res.booking);
+        }
         setUploadStatus({
           type: 'success',
           message:
-            'Bukti transfer berhasil diunggah dan tercatat di sistem studio. Tim kami akan segera memverifikasinya.',
+            'Foto bukti transfer berhasil diunggah. Pastikan nominal & data sesuai lalu tekan tombol "Kirim Bukti Pembayaran".',
         });
       } else {
         setUploadStatus({
@@ -211,6 +262,69 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
     } finally {
       setIsUploading(false);
       e.target.value = '';
+    }
+  };
+
+  const handleSubmitPaymentProof = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeBooking) return;
+    if (!stagedReceiptUrl) {
+      setUploadStatus({
+        type: 'error',
+        message: 'Silakan pilih dan unggah foto bukti transfer terlebih dahulu.',
+      });
+      return;
+    }
+    const numericAmount = Math.max(0, parseInt(payAmountInput.replace(/[^\d]/g, ''), 10) || 0);
+    if (numericAmount <= 0) {
+      setUploadStatus({
+        type: 'error',
+        message: 'Mohon masukkan nominal transfer yang valid.',
+      });
+      return;
+    }
+
+    setIsSubmittingProof(true);
+    setUploadStatus({ type: null, message: '' });
+
+    try {
+      const targetCode = activeBooking.soCode || activeBooking.bookingCode;
+      const targetPhone = phoneInput.trim() || activeBooking.clientPhone;
+      const res = await submitPublicOrderPaymentProof({
+        orderCode: targetCode,
+        phone: targetPhone,
+        receiptUrl: stagedReceiptUrl,
+        amount: numericAmount,
+        method: payMethodInput,
+        category: payCategoryInput,
+        accountId: selectedBankId || lookupBankAccounts[0]?.id,
+        selectedBankName: selectedBankLabel || lookupBankAccounts[0]?.name || undefined,
+        senderName: senderName.trim() || undefined,
+        notes: payNotesInput.trim() || undefined,
+      });
+
+      if (res.ok && res.transaction) {
+        if (res.booking) {
+          setActiveBooking(res.booking);
+          onOrderUpdated?.(res.booking);
+        }
+        setPaymentHistory((prev) => [res.transaction!, ...prev]);
+        setStagedReceiptUrl('');
+        setPayNotesInput('');
+        setUploadStatus({
+          type: 'success',
+          message: res.ownerNotified
+            ? 'Bukti pembayaran berhasil dikirim dengan status Pending Verifikasi. Notifikasi WhatsApp telah dikirim ke Owner.'
+            : 'Bukti pembayaran berhasil dikirim dan masuk ke Penerimaan Pembayaran admin dengan status Pending Verifikasi.',
+        });
+      } else {
+        setUploadStatus({
+          type: 'error',
+          message: res.error || 'Gagal mengirim bukti pembayaran.',
+        });
+      }
+    } finally {
+      setIsSubmittingProof(false);
     }
   };
 
@@ -256,7 +370,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
           ? 'Bukti terkirim · Menunggu verifikasi'
           : activeBooking.dpPaid > 0
           ? 'Pembayaran tercatat'
-          : 'Silakan unggah bukti di tab Upload Bukti',
+          : 'Silakan unggah bukti di tab Pembayaran',
         done: hasReceipt,
       },
       {
@@ -478,7 +592,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
               <div className="grid grid-cols-3 gap-1 p-1 bg-stone-100 rounded-lg">
                 {[
                   { id: 'summary' as DetailTab, label: 'Ringkasan Invoice' },
-                  { id: 'payment' as DetailTab, label: 'Bukti Transfer' },
+                  { id: 'payment' as DetailTab, label: 'Pembayaran' },
                   { id: 'status' as DetailTab, label: 'Status Progres' },
                 ].map((tab) => (
                   <button
@@ -569,99 +683,273 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                   )}
                 </div>
 
-                <div className="lg:col-span-6 bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 space-y-4">
-                  <div className="flex items-center gap-2 pb-2 border-b border-stone-100">
-                    <ImageIcon className="w-4 h-4 text-stone-700" />
-                    <h2 className="font-serif text-base font-semibold text-stone-900">
-                      Unggah Bukti Transfer
-                    </h2>
+                <form
+                  onSubmit={handleSubmitPaymentProof}
+                  className="lg:col-span-6 bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-stone-100">
+                    <div className="flex items-center gap-2">
+                      <ImageIcon className="w-4 h-4 text-stone-700" />
+                      <h2 className="font-serif text-base font-semibold text-stone-900">
+                        Upload Bukti Bayar
+                      </h2>
+                    </div>
+                    <span className="text-[10px] font-medium text-stone-500">
+                      Otomatis masuk Pending verifikasi
+                    </span>
                   </div>
 
-                  {activeBooking.paymentReceiptUrl && (
-                    <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
-                      <div className="flex items-center justify-between text-xs text-emerald-900">
-                        <span className="font-semibold">Bukti Transfer Terunggah</span>
-                        {activeBooking.paymentReceiptDate && (
-                          <span className="text-[11px] text-emerald-700">
-                            {new Date(activeBooking.paymentReceiptDate).toLocaleDateString('id-ID')}
-                          </span>
-                        )}
+                  {/* Staged Preview before Submit */}
+                  {stagedReceiptUrl && (
+                    <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2">
+                      <div className="flex items-center justify-between text-xs text-amber-900">
+                        <span className="font-semibold">Foto Bukti Siap Dikirim</span>
+                        <button
+                          type="button"
+                          onClick={() => setStagedReceiptUrl('')}
+                          className="text-[11px] font-medium text-rose-700 hover:underline"
+                        >
+                          Hapus
+                        </button>
                       </div>
                       <img
-                        src={activeBooking.paymentReceiptUrl}
-                        alt="Bukti Transfer Klien"
+                        src={stagedReceiptUrl}
+                        alt="Preview Bukti Pembayaran"
                         referrerPolicy="no-referrer"
-                        className="w-full max-h-56 object-contain rounded-lg bg-white border border-emerald-200/70"
+                        className="w-full max-h-48 object-contain rounded-lg bg-white border border-amber-200/70"
                       />
                     </div>
                   )}
 
                   <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                          Jenis Pembayaran
+                        </label>
+                        <select
+                          value={payCategoryInput}
+                          onChange={(e) => setPayCategoryInput(e.target.value as 'dp' | 'pelunasan')}
+                          className="w-full h-9 px-3 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                        >
+                          <option value="dp">Uang Muka / DP</option>
+                          <option value="pelunasan">Pelunasan</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                          Metode Pembayaran
+                        </label>
+                        <select
+                          value={payMethodInput}
+                          onChange={(e) =>
+                            setPayMethodInput(e.target.value as 'Transfer Bank' | 'QRIS' | 'Tunai')
+                          }
+                          className="w-full h-9 px-3 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                        >
+                          <option value="Transfer Bank">Transfer Bank</option>
+                          <option value="QRIS">QRIS</option>
+                          <option value="Tunai">Tunai</option>
+                        </select>
+                      </div>
+                    </div>
+
                     <div>
                       <label className="block text-[11px] font-semibold text-stone-600 mb-1">
-                        Nama Pemilik Rekening Pengirim (Opsional)
+                        Nominal Transfer (Rp) *
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        placeholder="Contoh: 1500000"
+                        value={payAmountInput}
+                        onChange={(e) => setPayAmountInput(e.target.value)}
+                        className="w-full h-9 px-3 text-xs font-semibold tabular-nums border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                          Nama Pengirim (Opsional)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Contoh: a/n Nadia Salsabila"
+                          value={senderName}
+                          onChange={(e) => setSenderName(e.target.value)}
+                          className="w-full h-9 px-3 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                        />
+                      </div>
+
+                      {lookupBankAccounts.length > 0 && (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                            Rekening Tujuan
+                          </label>
+                          <select
+                            value={selectedBankId || lookupBankAccounts[0]?.id || ''}
+                            onChange={(e) => {
+                              const found = lookupBankAccounts.find((b) => b.id === e.target.value);
+                              setSelectedBankId(e.target.value);
+                              setSelectedBankLabel(
+                                found
+                                  ? `${found.name}${found.accountNumber ? ` (${found.accountNumber})` : ''}`
+                                  : ''
+                              );
+                            }}
+                            className="w-full h-9 px-3 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                          >
+                            {lookupBankAccounts.map((b) => {
+                              const label = `${b.name}${b.accountNumber ? ` (${b.accountNumber})` : ''}`;
+                              return (
+                                <option key={b.id} value={b.id}>
+                                  {label}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                        Catatan (Opsional)
                       </label>
                       <input
                         type="text"
-                        placeholder="Contoh: a/n Nadia Salsabila"
-                        value={senderName}
-                        onChange={(e) => setSenderName(e.target.value)}
+                        placeholder="Contoh: Transfer dari BCA m-banking"
+                        value={payNotesInput}
+                        onChange={(e) => setPayNotesInput(e.target.value)}
                         className="w-full h-9 px-3 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
                       />
                     </div>
 
-                    {lookupBankAccounts.length > 0 && (
-                      <div>
-                        <label className="block text-[11px] font-semibold text-stone-600 mb-1">
-                          Transfer ke Rekening
-                        </label>
-                        <select
-                          value={selectedBankLabel}
-                          onChange={(e) => setSelectedBankLabel(e.target.value)}
-                          className="w-full h-9 px-3 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
-                        >
-                          <option value="">Pilih bank tujuan...</option>
-                          {lookupBankAccounts.map((b) => {
-                            const label = `${b.name}${b.accountNumber ? ` (${b.accountNumber})` : ''}`;
-                            return (
-                              <option key={b.id} value={label}>
-                                {label}
-                              </option>
-                            );
-                          })}
-                        </select>
-                      </div>
-                    )}
-
-                    <label className="w-full h-9 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
+                    {/* Step 1: Upload Bukti Bayar Button */}
+                    <label className="w-full h-9 px-4 bg-stone-100 hover:bg-stone-200 text-stone-900 border border-stone-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
                       <Upload className="w-3.5 h-3.5 shrink-0" />
                       <span>
                         {isUploading
-                          ? 'Mengunggah Bukti...'
-                          : activeBooking.paymentReceiptUrl
-                          ? 'Unggah Ulang Foto Bukti Transfer'
-                          : 'Pilih & Unggah Foto Bukti Transfer'}
+                          ? 'Mengunggah ke WebP...'
+                          : stagedReceiptUrl
+                          ? 'Ganti Foto Bukti Bayar'
+                          : 'Upload Bukti Bayar'}
                       </span>
                       <input
                         type="file"
                         accept="image/*"
-                        disabled={isUploading}
+                        disabled={isUploading || isSubmittingProof}
                         onChange={handleReceiptFileChange}
                         className="hidden"
                       />
                     </label>
 
+                    {/* Step 2: Kirim Bukti Pembayaran Button */}
+                    <button
+                      type="submit"
+                      disabled={isSubmittingProof || isUploading || !stagedReceiptUrl}
+                      className="w-full h-10 px-4 bg-stone-900 hover:bg-stone-800 disabled:bg-stone-300 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Send className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {isSubmittingProof
+                          ? 'Mengirim Bukti Pembayaran...'
+                          : 'Kirim Bukti Pembayaran'}
+                      </span>
+                    </button>
+
                     {uploadStatus.message && (
-                      <p
-                        className={`text-[11px] leading-relaxed ${
-                          uploadStatus.type === 'success' ? 'text-emerald-700' : 'text-rose-600'
+                      <div
+                        className={`p-3 rounded-xl border text-[11px] leading-relaxed ${
+                          uploadStatus.type === 'success'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-rose-50 border-rose-200 text-rose-700'
                         }`}
                       >
                         {uploadStatus.message}
-                      </p>
+                      </div>
                     )}
                   </div>
-                </div>
+
+                  {/* Submitted Payment Proof History */}
+                  {paymentHistory.length > 0 && (
+                    <div className="pt-4 border-t border-stone-100 space-y-2.5">
+                      <h3 className="text-xs font-semibold text-stone-800">
+                        Riwayat Bukti Pembayaran ({paymentHistory.length})
+                      </h3>
+                      <div className="space-y-2">
+                        {paymentHistory.map((item) => {
+                          const isPending = item.verificationStatus === 'pending';
+                          const isRejected = item.verificationStatus === 'rejected';
+                          return (
+                            <div
+                              key={item.id}
+                              className="p-3 rounded-xl border border-stone-200/80 bg-stone-50/70 space-y-1.5 text-[11px]"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <span className="font-mono font-semibold text-stone-900">
+                                    {item.receiptCode}
+                                  </span>{' '}
+                                  <span className="text-stone-500">
+                                    · {item.category === 'pelunasan' ? 'Pelunasan' : 'DP'}
+                                  </span>
+                                  <p className="font-bold text-stone-900 tabular-nums text-xs mt-0.5">
+                                    {formatRupiah(item.amount)}
+                                  </p>
+                                </div>
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-[10px] shrink-0 border ${
+                                    isPending
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                      : isRejected
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  }`}
+                                >
+                                  {isPending ? (
+                                    <Clock className="w-3 h-3" />
+                                  ) : isRejected ? (
+                                    <XCircle className="w-3 h-3" />
+                                  ) : (
+                                    <CheckCircle2 className="w-3 h-3" />
+                                  )}
+                                  {isPending
+                                    ? 'Pending Verifikasi'
+                                    : isRejected
+                                    ? 'Ditolak'
+                                    : 'Terverifikasi'}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-stone-500">
+                                <span>
+                                  {formatIndonesianDate(item.date)} · {item.method}
+                                </span>
+                                {item.receiptUrl && (
+                                  <a
+                                    href={item.receiptUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="font-semibold text-stone-800 underline hover:text-stone-950"
+                                  >
+                                    Lihat Bukti
+                                  </a>
+                                )}
+                              </div>
+                              {isRejected && item.rejectionReason && (
+                                <p className="text-rose-700 font-medium pt-0.5">
+                                  Alasan: {item.rejectionReason}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </form>
               </div>
             )}
 
@@ -844,8 +1132,26 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                           Buka Link Google Maps
                         </a>
                       )}
+                      {activeBooking.estimatedDistanceKm !== undefined && (
+                        <span className="block text-[11px] font-medium text-amber-800 mt-1 tabular-nums">
+                          Estimasi Jarak: ± {formatDistanceKm(activeBooking.estimatedDistanceKm)}
+                          {profile.city ? ` dari ${profile.city}` : ''}
+                        </span>
+                      )}
                     </div>
                   </div>
+
+                  {(activeBooking.estimatedGuests || 0) > 0 && (
+                    <div className="flex items-start gap-2.5">
+                      <Users className="w-4 h-4 text-stone-500 mt-0.5 shrink-0" />
+                      <div>
+                        <span className="text-stone-500 block">Estimasi Tamu</span>
+                        <span className="font-semibold text-stone-900 font-sans tabular-nums">
+                          {(activeBooking.estimatedGuests || 0).toLocaleString('id-ID')} orang
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   {(activeBooking.hairOrHijabStyle || activeBooking.skinNotes || activeBooking.lookReferenceUrl) && (
                     <div className="pt-2 border-t border-stone-100 text-stone-600 space-y-1">

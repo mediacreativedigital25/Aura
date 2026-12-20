@@ -49,6 +49,28 @@ export function generateNextClientCode(
   return `${nextTier}${letter}${String(nextSeq).padStart(3, '0')}`;
 }
 
+let activeDocumentTenantCode = '01';
+
+export function normalizeTenantCode(raw?: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  if (!cleaned) return '01';
+  if (/^\d+$/.test(cleaned)) {
+    return cleaned.length === 1 ? `0${cleaned}` : cleaned.slice(0, 6);
+  }
+  return cleaned.slice(0, 6);
+}
+
+export function setActiveDocumentTenantCode(code?: string): void {
+  activeDocumentTenantCode = normalizeTenantCode(code);
+}
+
+export function getActiveDocumentTenantCode(): string {
+  return activeDocumentTenantCode;
+}
+
 function getYearMonthSegment(dateInput?: string): string {
   const date = dateInput ? new Date(dateInput) : new Date();
   const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
@@ -74,14 +96,19 @@ export function generateNextDocumentCode(
   prefix: DocumentPrefix,
   bookings: Booking[],
   dateInput?: string,
-  clientName?: string
+  clientName?: string,
+  tenantCode?: string
 ): string {
   if (prefix === 'CL') {
     return generateNextClientCode(bookings, clientName);
   }
 
+  const tCode = normalizeTenantCode(tenantCode || activeDocumentTenantCode);
   const ym = getYearMonthSegment(dateInput);
-  const pattern = new RegExp(`^${prefix}${ym}(\\d{4,})$`);
+  const pattern =
+    tCode === '01'
+      ? new RegExp(`^${prefix}(?:${tCode})?${ym}(\\d{4,})$`)
+      : new RegExp(`^${prefix}${tCode}${ym}(\\d{4,})$`);
 
   let maxSeq = 0;
   for (const b of bookings) {
@@ -96,7 +123,7 @@ export function generateNextDocumentCode(
     }
   }
 
-  return `${prefix}${ym}${String(maxSeq + 1).padStart(4, '0')}`;
+  return `${prefix}${tCode}${ym}${String(maxSeq + 1).padStart(4, '0')}`;
 }
 
 export function resolveClientCode(
@@ -125,7 +152,11 @@ export function resolveClientCode(
   return generateNextClientCode(bookings, clientName);
 }
 
-export function normalizeBookingsWithDocumentCodes(bookings: Booking[]): Booking[] {
+export function normalizeBookingsWithDocumentCodes(
+  bookings: Booking[],
+  tenantCode?: string
+): Booking[] {
+  const tCode = normalizeTenantCode(tenantCode || activeDocumentTenantCode);
   const result: Booking[] = [];
   // Process oldest to newest so sequence numbers stay consistent
   const ordered = [...bookings].sort(
@@ -151,7 +182,7 @@ export function normalizeBookingsWithDocumentCodes(bookings: Booking[]): Booking
     }
 
     if (!updated.soCode) {
-      updated.soCode = generateNextDocumentCode('SO', result, refDate);
+      updated.soCode = generateNextDocumentCode('SO', result, refDate, undefined, tCode);
     }
 
     const isConfirmedToBooking =
@@ -160,7 +191,7 @@ export function normalizeBookingsWithDocumentCodes(bookings: Booking[]): Booking
       updated.status === 'completed';
 
     if (isConfirmedToBooking && !updated.blCode) {
-      updated.blCode = generateNextDocumentCode('BL', result, refDate);
+      updated.blCode = generateNextDocumentCode('BL', result, refDate, undefined, tCode);
       updated.blConfirmedAt = updated.blConfirmedAt || updated.createdAt;
     }
 
@@ -174,10 +205,15 @@ export function normalizeBookingsWithDocumentCodes(bookings: Booking[]): Booking
 
 export function generateNextExpenseCode(
   expenses: ExpenseItem[],
-  dateInput?: string
+  dateInput?: string,
+  tenantCode?: string
 ): string {
+  const tCode = normalizeTenantCode(tenantCode || activeDocumentTenantCode);
   const ym = getYearMonthSegment(dateInput);
-  const pattern = new RegExp(`^CE${ym}(\\d{4,})$`);
+  const pattern =
+    tCode === '01'
+      ? new RegExp(`^CE(?:${tCode})?${ym}(\\d{4,})$`)
+      : new RegExp(`^CE${tCode}${ym}(\\d{4,})$`);
 
   let maxSeq = 0;
   for (const exp of expenses) {
@@ -192,6 +228,6 @@ export function generateNextExpenseCode(
     }
   }
 
-  return `CE${ym}${String(maxSeq + 1).padStart(4, '0')}`;
+  return `CE${tCode}${ym}${String(maxSeq + 1).padStart(4, '0')}`;
 }
 

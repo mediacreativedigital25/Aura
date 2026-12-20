@@ -2,6 +2,70 @@ import type { ChangelogCategory, ChangelogEntry, ChangelogItemType } from '../ty
 
 export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'chg-v1-0-9',
+    version: 'V1.0.9',
+    releaseDate: '2026-12-19',
+    title: 'Penguatan Isolasi Multi-Tenant & Audit Keamanan Produksi',
+    summary:
+      'Audit menyeluruh serta pengamanan isolasi data lintas tenant, penguncian akses database dan kredensial server, serta perapihan antarmuka agar siap deploy produksi.',
+    category: 'perbaikan',
+    author: 'Tim Pengembang',
+    items: [
+      {
+        type: 'fixed',
+        text: 'Reset menyeluruh state katalog, profil, halaman depan, dan setelan integrasi saat berpindah tenant agar data tenant sebelumnya tidak terbawa.',
+      },
+      {
+        type: 'fixed',
+        text: 'Penghapusan pewarisan konfigurasi runtime overlay dari tenant default ke tenant lain pada server Express.',
+      },
+      {
+        type: 'fixed',
+        text: 'Pencegahan tabrakan/overwrite ID lintas tenant saat sinkronisasi database, penggunaan ID unik sisi server pada pesanan dan ulasan publik, serta pembersihan data turunan saat tenant dihapus (akun Super Admin tetap aman).',
+      },
+      {
+        type: 'improved',
+        text: 'Penutupan seluruh policy baca publik lintas tenant pada skrip SQL RLS Supabase agar akses data wajib melewati server.',
+      },
+      {
+        type: 'improved',
+        text: 'Pembatasan endpoint pengelolaan Supabase (test/push/pull), tes R2, dan pengaturan infrastruktur khusus Super Admin, pengikatan SUPABASE_SERVICE_ROLE_KEY hanya ke SUPABASE_URL server, serta penghapusan fallback password default Super Admin.',
+      },
+      {
+        type: 'improved',
+        text: 'Penggantian popup window.confirm pada hapus promosi dengan tombol konfirmasi dua-klik langsung di tabel.',
+      },
+    ],
+  },
+  {
+    id: 'chg-v1-0-8',
+    version: 'V1.0.8',
+    releaseDate: '2026-12-19',
+    title: 'Sistem Langganan SaaS, Checkout QRIS & Kode Unik Tenant',
+    summary:
+      'Aktivasi penuh manajemen layanan & langganan tenant, checkout paket dengan konfirmasi QRIS otomatis, pemisahan invoice SaaS, serta awalan kode tenant pada seluruh nomor dokumen.',
+    category: 'fitur',
+    author: 'Tim Pengembang',
+    items: [
+      {
+        type: 'added',
+        text: 'Penambahan kode unik Tenant (01, 02, dst.) sebagai awalan otomatis pada dokumen SO, BL, IN, dan bukti bayar BY (contoh: SO012026120001).',
+      },
+      {
+        type: 'added',
+        text: 'Menu Layanan & Langganan untuk tenant menampilkan paket dari Super Admin lengkap dengan alur checkout dan aktivasi otomatis setelah pembayaran terkonfirmasi.',
+      },
+      {
+        type: 'added',
+        text: 'Dukungan upload gambar QRIS pada rekening pembayaran platform SaaS serta pemisahan invoice penjualan studio dari tagihan langganan SaaS.',
+      },
+      {
+        type: 'improved',
+        text: 'Pemusatan menu Manajemen Akun & Role serta Integrasi Server khusus di grup menu Super Admin.',
+      },
+    ],
+  },
+  {
     id: 'chg-v1-0-7',
     version: 'V1.0.7',
     releaseDate: '2026-12-18',

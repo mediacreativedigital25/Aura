@@ -135,3 +135,63 @@ export function generateGoogleMapsUrl(lat?: number | string, lng?: number | stri
   }
   return '';
 }
+
+/**
+ * Menghitung perkiraan jarak garis lurus (Haversine) dalam satuan kilometer (1 desimal).
+ */
+export function calculateDistanceKm(
+  originLat?: number | string,
+  originLng?: number | string,
+  destLat?: number | string,
+  destLng?: number | string
+): number | undefined {
+  const lat1 = Number(originLat);
+  const lng1 = Number(originLng);
+  const lat2 = Number(destLat);
+  const lng2 = Number(destLng);
+
+  if (
+    originLat === undefined ||
+    originLat === '' ||
+    originLng === undefined ||
+    originLng === '' ||
+    destLat === undefined ||
+    destLat === '' ||
+    destLng === undefined ||
+    destLng === ''
+  ) {
+    return undefined;
+  }
+
+  if (![lat1, lng1, lat2, lng2].every((n) => Number.isFinite(n))) {
+    return undefined;
+  }
+  if (Math.abs(lat1) > 90 || Math.abs(lat2) > 90 || Math.abs(lng1) > 180 || Math.abs(lng2) > 180) {
+    return undefined;
+  }
+
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371; // Radius bumi dalam km
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const km = R * c;
+  return Math.round(km * 10) / 10;
+}
+
+/**
+ * Memformat angka jarak kilometer ke format lokal Indonesia (contoh: "12,4 km").
+ */
+export function formatDistanceKm(km?: number | null): string {
+  if (km === undefined || km === null || !Number.isFinite(km) || km < 0) return '-';
+  if (km < 1) {
+    return `${km.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`;
+  }
+  if (km >= 100) {
+    return `${Math.round(km).toLocaleString('id-ID')} km`;
+  }
+  return `${km.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`;
+}
