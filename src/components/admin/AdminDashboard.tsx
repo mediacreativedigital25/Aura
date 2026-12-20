@@ -21,6 +21,8 @@ import {
   MessageTemplateKey,
   ExpenseItem,
   TenantRecord,
+  GlobalDocumentTemplatesConfig,
+  PlatformSeoConfig,
 } from '../../types/mua';
 import { INITIAL_HOMEPAGE_CONFIG } from '../../data/initialData';
 import { DEFAULT_CHANGELOG_ENTRIES } from '../../data/changelogData';
@@ -39,6 +41,8 @@ import { TenantSubscriptionPanel } from './TenantSubscriptionPanel';
 import { GlobalServicesPanel } from './GlobalServicesPanel';
 import { SubscriptionOrdersPanel } from './SubscriptionOrdersPanel';
 import { SuperAdminContractsPanel } from './SuperAdminContractsPanel';
+import { DocumentCustomizerPanel } from './DocumentCustomizerPanel';
+import { PlatformSeoSettingsCard } from './PlatformSeoSettingsCard';
 import { DashboardLoadingScreen } from './DashboardLoadingScreen';
 import { NotificationBell } from './NotificationBell';
 import { BookingCancelPage, ApprovalsPanel, getRefundPolicyLabel } from './CancellationPage';
@@ -159,6 +163,7 @@ import {
   Shield,
   ShieldCheck,
   Ban,
+  Palette,
 } from 'lucide-react';
 
 interface AdminDashboardProps {
@@ -229,13 +234,13 @@ type TabType =
   | 'packages'
   | 'package-categories'
   | 'package-event-types'
-  | 'services'
   | 'portfolio'
   | 'reviews'
   | 'settings-profile'
   | 'settings-homepage'
   | 'settings-users'
   | 'settings-templates'
+  | 'settings-documents'
   | 'settings-subscription'
   | 'subscription-active'
   | 'subscription-packages'
@@ -243,10 +248,10 @@ type TabType =
   | 'subscription-history'
   | 'subscription-contract'
   | 'settings-tenants'
-  | 'super-admin-subscriptions'
   | 'super-admin-services'
   | 'super-admin-invoices'
   | 'super-admin-contracts'
+  | 'super-admin-customizer'
   | 'settings-changelog'
   | 'settings'
   | 'account-security'
@@ -267,11 +272,16 @@ function mapUrlToTab(slug: string): TabType | null {
   if (s === 'penjualan' || s === 'sales' || s === 'sales-new') return 'sales-new';
   if (s === 'bookings' || s === 'pesanan') return 'bookings';
   if (s === 'invoices' || s === 'faktur') return 'invoices';
-  if (s === 'promotions' || s === 'promo') return 'promotions';
+  if (s === 'promotions' || s === 'promo' || s === 'promosi') return 'promotions';
+  if (s === 'tagihan' || s === 'payment-bills') return 'payment-bills';
+  if (s === 'terima-pembayaran' || s === 'payment-receive') return 'payment-receive';
+  if (s === 'kas-bank' || s === 'payment-cashbank') return 'payment-cashbank';
   if (s === 'pengeluaran' || s === 'expense' || s === 'expenses' || s === 'payment-expenses') return 'payment-expenses';
   if (s === 'keuangan' || s === 'finance' || s === 'payment' || s === 'payment-reports') return 'payment-reports';
   if (s === 'jadwal' || s === 'schedule') return 'schedule';
   if (s === 'paket' || s === 'packages') return 'packages';
+  if (s === 'kategori-paket' || s === 'package-categories') return 'package-categories';
+  if (s === 'jenis-acara' || s === 'package-event-types') return 'package-event-types';
   if (s === 'portofolio' || s === 'portfolio') return 'portfolio';
   if (s === 'ulasan' || s === 'reviews') return 'reviews';
   if (s === 'tenant' || s === 'tenants' || s === 'multi-domain' || s === 'settings-tenants') return 'settings-tenants';
@@ -288,20 +298,29 @@ function mapUrlToTab(slug: string): TabType | null {
   ) {
     return 'subscription-contract';
   }
-  if (s === 'super-admin-subscriptions') return 'super-admin-subscriptions';
   if (s === 'layanan-global' || s === 'global-services' || s === 'super-admin-services') return 'super-admin-services';
-  if (s === 'invoice-langganan' || s === 'super-admin-invoices') return 'super-admin-invoices';
+  if (s === 'invoice-langganan' || s === 'super-admin-invoices' || s === 'super-admin-subscriptions') return 'super-admin-invoices';
   if (s === 'list-kontrak' || s === 'super-admin-contracts') return 'super-admin-contracts';
+  if (s === 'custom-tampilan' || s === 'customizer' || s === 'super-admin-customizer') return 'super-admin-customizer';
   if (s === 'changelog' || s === 'catatan-rilis' || s === 'settings-changelog') return 'settings-changelog';
   if (s === 'approval' || s === 'approvals' || s === 'persetujuan') return 'approvals';
-  if (s === 'pengaturan' || s === 'settings' || s === 'settings-profile') return 'settings-profile';
-  
+  if (s === 'pengaturan' || s === 'settings-profile') return 'settings-profile';
+  if (s === 'homepage-studio' || s === 'settings-homepage') return 'settings-homepage';
+  if (s === 'template-pesan' || s === 'settings-templates') return 'settings-templates';
+  if (s === 'tampilan-dokumen' || s === 'document-templates' || s === 'settings-documents') return 'settings-documents';
+  if (s === 'manajemen-akun' || s === 'settings-users') return 'settings-users';
+  if (s === 'integrasi-server' || s === 'settings') return 'settings';
+  if (s === 'keamanan-akun' || s === 'account-security') return 'account-security';
+  if (s === 'pilih-layanan' || s === 'services' || s === 'layanan' || s === 'client-services') return 'client-services';
+  if (s === 'pesanan-saya' || s === 'client-bookings') return 'client-bookings';
+  if (s === 'ulasan-saya' || s === 'client-reviews') return 'client-reviews';
+
   const validTabs: TabType[] = [
     'overview', 'sales-new', 'sales-create', 'bookings', 'invoices', 'promotions',
     'payment-bills', 'payment-receive', 'payment-cashbank', 'payment-reports', 'payment-expenses', 'approvals',
     'schedule', 'packages', 'package-categories', 'package-event-types',
-    'services', 'portfolio', 'reviews', 'settings-profile', 'settings-homepage',
-    'settings-users', 'settings-templates', 'settings-subscription', 'subscription-active', 'subscription-packages', 'subscription-bills', 'subscription-history', 'subscription-contract', 'settings-tenants', 'super-admin-subscriptions', 'super-admin-services', 'super-admin-invoices', 'super-admin-contracts', 'settings-changelog', 'settings', 'account-security',
+    'portfolio', 'reviews', 'settings-profile', 'settings-homepage',
+    'settings-users', 'settings-templates', 'settings-documents', 'settings-subscription', 'subscription-active', 'subscription-packages', 'subscription-bills', 'subscription-history', 'subscription-contract', 'settings-tenants', 'super-admin-services', 'super-admin-invoices', 'super-admin-contracts', 'super-admin-customizer', 'settings-changelog', 'settings', 'account-security',
     'client-bookings', 'client-reviews', 'client-services'
   ];
   if (validTabs.includes(s as TabType)) {
@@ -315,20 +334,36 @@ function mapTabToUrl(tab: TabType): string {
   if (tab === 'sales-create') return 'penjualan-baru';
   if (tab === 'bookings') return 'pesanan';
   if (tab === 'invoices') return 'faktur';
+  if (tab === 'promotions') return 'promosi';
+  if (tab === 'payment-bills') return 'tagihan';
+  if (tab === 'payment-receive') return 'terima-pembayaran';
+  if (tab === 'payment-cashbank') return 'kas-bank';
   if (tab === 'payment-reports') return 'keuangan';
   if (tab === 'payment-expenses') return 'pengeluaran';
   if (tab === 'schedule') return 'jadwal';
   if (tab === 'packages') return 'paket';
+  if (tab === 'package-categories') return 'kategori-paket';
+  if (tab === 'package-event-types') return 'jenis-acara';
   if (tab === 'portfolio') return 'portofolio';
   if (tab === 'reviews') return 'ulasan';
   if (tab === 'settings-changelog') return 'changelog';
   if (tab === 'settings-profile') return 'pengaturan';
+  if (tab === 'settings-homepage') return 'homepage-studio';
+  if (tab === 'settings-templates') return 'template-pesan';
+  if (tab === 'settings-documents') return 'tampilan-dokumen';
+  if (tab === 'settings-users') return 'manajemen-akun';
+  if (tab === 'settings') return 'integrasi-server';
+  if (tab === 'account-security') return 'keamanan-akun';
   if (tab === 'settings-subscription' || tab === 'subscription-active') return 'langganan';
   if (tab === 'subscription-packages') return 'upgrade-paket';
   if (tab === 'subscription-bills') return 'tagihan-langganan';
   if (tab === 'subscription-history') return 'riwayat-langganan';
   if (tab === 'subscription-contract') return 'kontrak-langganan';
   if (tab === 'super-admin-contracts') return 'list-kontrak';
+  if (tab === 'super-admin-customizer') return 'custom-tampilan';
+  if (tab === 'client-services') return 'pilih-layanan';
+  if (tab === 'client-bookings') return 'pesanan-saya';
+  if (tab === 'client-reviews') return 'ulasan-saya';
   return tab;
 }
 
@@ -340,6 +375,7 @@ function getMenuGroupForTab(
     tab === 'super-admin-services' ||
     tab === 'super-admin-invoices' ||
     tab === 'super-admin-contracts' ||
+    tab === 'super-admin-customizer' ||
     tab === 'settings-users' ||
     tab === 'settings'
   ) {
@@ -383,7 +419,9 @@ function getMenuGroupForTab(
   if (
     tab === 'settings-profile' ||
     tab === 'settings-homepage' ||
-    tab === 'settings-templates'
+    tab === 'settings-templates' ||
+    tab === 'settings-documents' ||
+    tab === 'account-security'
   ) {
     return 'setting';
   }
@@ -497,6 +535,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [cancellingBooking, setCancellingBooking] = useState<Booking | null>(null);
   const [editingBookingData, setEditingBookingData] = useState<Booking | null>(null);
   const [createInvoiceModalOpen, setCreateInvoiceModalOpen] = useState<boolean>(false);
+  const [globalDocumentTemplates, setGlobalDocumentTemplates] =
+    useState<GlobalDocumentTemplatesConfig>(() => store.getGlobalDocumentTemplates());
+  const [platformSeo, setPlatformSeo] = useState<PlatformSeoConfig>(() =>
+    store.getPlatformSeo()
+  );
 
   const handleConfirmSOToBookingList = (booking: Booking) => {
     const nowIso = new Date().toISOString();
@@ -533,7 +576,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             recipientPhone: updated.clientPhone,
             recipientName: updated.clientName,
             status: 'delivered',
-            snippet: `Notifikasi pesanan terkonfirmasi (${blCode}) terkirim otomatis via Fonnte`,
+            snippet: `Notifikasi pesanan terkonfirmasi (${blCode}) terkirim otomatis via WhatsApp`,
           });
         }
       });
@@ -604,6 +647,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const handleStoreSync = () => {
       if (isCancelled) return;
       setDbSyncStatus({ ...store.getSyncStatus() });
+      setGlobalDocumentTemplates(store.getGlobalDocumentTemplates());
+      setPlatformSeo({ ...store.getPlatformSeo() });
       const resolvedId = store.getTenant()?.id;
       if (resolvedId && !getActiveTenantId()) {
         setActiveTenantIdState(resolvedId);
@@ -636,12 +681,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const isPopStateNavRef = useRef(false);
   const hasSyncedInitialUrlRef = useRef(false);
+  const pendingBookingDetailRef = useRef<Booking | null>(null);
+  const pendingSalesOrderDetailRef = useRef<Booking | null>(null);
   const [openMenuGroup, setOpenMenuGroup] = useState<'sales' | 'payment' | 'packages' | 'subscription' | 'setting' | 'superAdmin' | null>(() =>
     getMenuGroupForTab(activeTab)
   );
 
-  // Sync activeTab to URL history without breaking browser Back/Forward
+  // Sync URL with authentication state & activeTab without breaking browser Back/Forward
   useEffect(() => {
+    if (isCheckingSession) return;
+
+    if (!currentUser) {
+      const loginPath = '/auth/login';
+      const currentNorm = window.location.pathname.replace(/\/+$/, '') || '/';
+      if (currentNorm !== loginPath || window.location.hash) {
+        try {
+          window.history.replaceState({ view: 'login' }, '', `${loginPath}${window.location.search || ''}`);
+        } catch {
+          // ignore
+        }
+      }
+      hasSyncedInitialUrlRef.current = false;
+      return;
+    }
+
     const keepOwnerSignUrl =
       activeTab === 'subscription-contract' &&
       typeof window !== 'undefined' &&
@@ -674,15 +737,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setTablePage(1);
     setTableDateFrom('');
     setTableDateTo('');
-    setSelectedSalesOrderDetail(null);
-    setSelectedBookingListDetail(null);
+    const nextSalesDetail = activeTab === 'sales-new' ? pendingSalesOrderDetailRef.current : null;
+    const nextBookingDetail = activeTab === 'bookings' ? pendingBookingDetailRef.current : null;
+    pendingSalesOrderDetailRef.current = null;
+    pendingBookingDetailRef.current = null;
+    setSelectedSalesOrderDetail(nextSalesDetail);
+    setSelectedBookingListDetail(nextBookingDetail);
     setSelectedInvoiceDetail(null);
     setCancellingBooking(null);
-  }, [activeTab]);
+  }, [activeTab, currentUser, isCheckingSession]);
 
   // Listen to browser Back/Forward (popstate) and hashchange so menu follows URL history
   useEffect(() => {
     const handleHistoryNavigation = (event: PopStateEvent) => {
+      if (!currentUser) return;
       const path = window.location.pathname.toLowerCase();
       const hash = window.location.hash.toLowerCase();
       const stillInDashboard =
@@ -1007,22 +1075,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       variant: 'warning',
     });
     if (!ok) return;
-    clearAuthSession();
-    setAuthToken(null);
-    setCurrentUser(null);
-    setLoginPassword('');
-    setAuthError('');
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',
         credentials: 'same-origin',
+        cache: 'no-store',
         headers: { 'X-Requested-With': 'XMLHttpRequest', ...buildTenantHeaders() },
       });
     } catch {
       // ignore logout network error
     }
+    clearAuthSession();
+    setAuthToken(null);
+    setCurrentUser(null);
+    setActiveTab('overview');
+    hasSyncedInitialUrlRef.current = false;
+    setLoginPassword('');
+    setAuthError('');
+    try {
+      window.history.replaceState(
+        { view: 'login' },
+        '',
+        `/auth/login${window.location.search || ''}`
+      );
+    } catch {
+      // ignore history error
+    }
     setActiveTenantIdState(store.getTenant()?.id || 'default');
-    store.hydrateFromServer(null, true);
+    await store.hydrateFromServer(null, true);
   };
 
   // Metrics calculation
@@ -1068,12 +1148,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     if (viaFonnte) {
       if (!authToken) {
-        setReminderDispatchStatus('Sesi staff diperlukan untuk mengirim via gateway server Fonnte.');
+        setReminderDispatchStatus('Sesi login diperlukan untuk mengirim pesan WhatsApp otomatis.');
         return;
       }
 
       setIsSendingFonnte(true);
-      setReminderDispatchStatus('Menghubungi Fonnte Server Gateway...');
+      setReminderDispatchStatus('Mengirim pesan WhatsApp otomatis...');
 
       const res = await sendFonnteMessage(
         authToken,
@@ -1083,7 +1163,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       setIsSendingFonnte(false);
       if (res.status) {
-        setReminderDispatchStatus(`${tplLabel} berhasil dikirim via Fonnte Server Gateway!`);
+        setReminderDispatchStatus(`${tplLabel} berhasil dikirim otomatis ke WhatsApp!`);
         onAddReminderLog(reminderModalBooking.id, {
           id: `log-${Date.now()}`,
           timestamp: new Date().toISOString(),
@@ -1092,10 +1172,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           recipientPhone: reminderModalBooking.clientPhone,
           recipientName: reminderModalBooking.clientName,
           status: 'delivered',
-          snippet: `${tplLabel} terkirim via Fonnte Server`,
+          snippet: `${tplLabel} terkirim via WhatsApp otomatis`,
         });
       } else {
-        setReminderDispatchStatus(`Gagal mengirim via Fonnte: ${res.message}. Anda bisa membuka via WhatsApp Langsung di bawah.`);
+        setReminderDispatchStatus(`Gagal mengirim otomatis: ${res.message}. Anda bisa membuka via WhatsApp Langsung di bawah.`);
       }
     } else {
       // Direct WhatsApp link
@@ -1118,7 +1198,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Test Fonnte in settings via server proxy
   const handleTestFonnte = async () => {
     setFonnteBusy(true);
-    setFonnteStatus('Memeriksa status perangkat Fonnte di server...');
+    setFonnteStatus('Memeriksa status koneksi WhatsApp...');
     try {
       const res = await testFonnteConnection(authToken);
       setFonnteStatus(res.message);
@@ -1160,7 +1240,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        setFonnteStatus(data.error || 'Gagal menyimpan pengaturan otomasi Fonnte.');
+        setFonnteStatus(data.error || 'Gagal menyimpan pengaturan otomasi WhatsApp.');
         return;
       }
       if (data.env) setEnvDiagnostics(data.env);
@@ -1171,10 +1251,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         autoSendReminderH1,
         messageTemplates: mergedTemplates,
       });
-      setFonnteSaveNotice('Pengaturan otomasi Fonnte berhasil disimpan.');
+      setFonnteSaveNotice('Pengaturan otomasi WhatsApp berhasil disimpan.');
       setTimeout(() => setFonnteSaveNotice(''), 3000);
     } catch {
-      setFonnteStatus('Gagal terhubung ke server.');
+      setFonnteStatus('Gagal terhubung ke layanan aplikasi.');
     } finally {
       setFonnteBusy(false);
     }
@@ -1536,7 +1616,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       store.getAppVersion() ||
       (settings?.changelogs && settings.changelogs.length > 0
         ? settings.changelogs[0].version
-        : DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.9');
+        : DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.10');
 
     return (
       <div className="min-h-screen w-full bg-[#FAFAFB] flex flex-col justify-between font-sans dashboard-font selection:bg-blue-100">
@@ -1579,57 +1659,61 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <Lock className="w-5 h-5" />
               </div>
               <h3 className="font-sans text-2xl font-semibold tracking-tight text-[#262626]">
-                {authMode === 'login' ? 'Masuk ke Akun' : 'Daftar Akun Client'}
+                {homepageConfig?.showClientAuth === true && authMode === 'register'
+                  ? 'Daftar Akun Client'
+                  : 'Masuk ke Akun'}
               </h3>
               <p className="text-xs text-[#595959] mt-1.5 leading-relaxed">
-                {authMode === 'login'
-                  ? 'Masuk menggunakan email atau username sesuai peran Anda di atelier.'
-                  : 'Buat akun Client untuk memantau pesanan rias dan membagikan ulasan.'}
+                {homepageConfig?.showClientAuth === true && authMode === 'register'
+                  ? 'Buat akun Client untuk memantau pesanan dan membagikan ulasan.'
+                  : 'Masuk menggunakan email atau username sesuai peran Anda di bisnis ini.'}
               </p>
             </div>
 
             {isOwnerSignLink && (
               <div className="mb-5 p-3.5 rounded-xl bg-[#E6F4FF] border border-[#91CAFF] text-xs text-[#0958D9] leading-relaxed">
                 <p className="font-semibold text-[#003EB3] mb-0.5">
-                  Tautan Tanda Tangan Kontrak Khusus Owner Studio
+                  Tautan Tanda Tangan Kontrak Khusus Owner Bisnis
                 </p>
                 <p>
-                  Silakan masuk menggunakan akun <strong>Owner</strong> studio Anda untuk meninjau ketentuan dan membubuhkan tanda tangan digital kontrak kerja sama.
+                  Silakan masuk menggunakan akun <strong>Owner</strong> bisnis Anda untuk meninjau ketentuan dan membubuhkan tanda tangan digital kontrak kerja sama.
                 </p>
               </div>
             )}
 
-            {/* Mode Switcher */}
-            <div className="grid grid-cols-2 gap-1 p-1 bg-[#F5F5F5] rounded-xl mb-6 text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('login');
-                  setAuthError('');
-                }}
-                className={`py-2 rounded-lg transition-colors ${
-                  authMode === 'login'
-                    ? 'bg-white text-[#262626] shadow-xs'
-                    : 'text-[#8C8C8C] hover:text-[#262626]'
-                }`}
-              >
-                Masuk Akun
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('register');
-                  setAuthError('');
-                }}
-                className={`py-2 rounded-lg transition-colors ${
-                  authMode === 'register'
-                    ? 'bg-white text-[#262626] shadow-xs'
-                    : 'text-[#8C8C8C] hover:text-[#262626]'
-                }`}
-              >
-                Daftar Client
-              </button>
-            </div>
+            {/* Mode Switcher (hanya tampil jika pendaftaran Client diaktifkan di Pengaturan Sistem) */}
+            {homepageConfig?.showClientAuth === true && (
+              <div className="grid grid-cols-2 gap-1 p-1 bg-[#F5F5F5] rounded-xl mb-6 text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('login');
+                    setAuthError('');
+                  }}
+                  className={`py-2 rounded-lg transition-colors ${
+                    authMode === 'login'
+                      ? 'bg-white text-[#262626] shadow-xs'
+                      : 'text-[#8C8C8C] hover:text-[#262626]'
+                  }`}
+                >
+                  Masuk Akun
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('register');
+                    setAuthError('');
+                  }}
+                  className={`py-2 rounded-lg transition-colors ${
+                    authMode === 'register'
+                      ? 'bg-white text-[#262626] shadow-xs'
+                      : 'text-[#8C8C8C] hover:text-[#262626]'
+                  }`}
+                >
+                  Daftar Client
+                </button>
+              </div>
+            )}
 
             {authError && (
               <div className="mb-4 p-3 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-xs text-[#CF1322] font-medium">
@@ -1637,7 +1721,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             )}
 
-            {authMode === 'login' ? (
+            {!(homepageConfig?.showClientAuth === true && authMode === 'register') ? (
               <form onSubmit={handleLogin} className="space-y-4 text-xs">
                 <div>
                   <label className="block font-semibold text-[#595959] mb-1.5">
@@ -1811,13 +1895,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'packages',
         'package-categories',
         'package-event-types',
-        'services',
         'portfolio',
         'reviews',
         'settings-profile',
         'settings-homepage',
-        'settings-users',
         'settings-templates',
+        'settings-documents',
         'settings-subscription',
         'subscription-active',
         'subscription-packages',
@@ -1827,15 +1910,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         ...(currentUser.role === 'Super Admin'
           ? ([
               'settings-tenants',
-              'super-admin-subscriptions',
               'super-admin-services',
               'super-admin-invoices',
               'super-admin-contracts',
+              'super-admin-customizer',
+              'settings-users',
+              'settings',
             ] as TabType[])
           : []),
         'settings-changelog',
-        'settings',
-        'client-services',
         'account-security',
       ]
     : [
@@ -1855,11 +1938,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'packages',
         'package-categories',
         'package-event-types',
-        'services',
         'portfolio',
         'reviews',
         'settings-changelog',
-        'client-services',
         'account-security',
       ];
 
@@ -1868,6 +1949,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     : isClientRole
     ? 'client-services'
     : 'overview';
+
+  const handleOpenOrderDetail = (b: Booking) => {
+    if (b.blCode) {
+      if (effectiveTab === 'bookings') {
+        setSelectedBookingListDetail(b);
+      } else {
+        pendingBookingDetailRef.current = b;
+        setActiveTab('bookings');
+      }
+      return;
+    }
+    if (effectiveTab === 'sales-new') {
+      setSelectedSalesOrderDetail(b);
+    } else {
+      pendingSalesOrderDetailRef.current = b;
+      setActiveTab('sales-new');
+    }
+  };
 
   const roleBadgeClass: Record<UserRole, string> = {
     'Super Admin': 'bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF]',
@@ -1955,7 +2054,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       : 'text-slate-400 group-hover:text-[#1677FF]'
                   }`}
                 />
-                <span>Overview Analytics</span>
+                <span>Overview</span>
               </button>
 
               <div>
@@ -2091,29 +2190,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('services');
-                  setOpenMenuGroup(null);
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
-                  effectiveTab === 'services'
-                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
-                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
-                }`}
-              >
-                <Layers
-                  className={`w-4 h-4 ${
-                    effectiveTab === 'services'
-                      ? 'text-[#1677FF]'
-                      : 'text-slate-400 group-hover:text-[#1677FF]'
-                  }`}
-                />
-                <span>Katalog Layanan</span>
-              </button>
 
               <div>
                 <button
@@ -2671,7 +2747,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
                       effectiveTab === 'settings-homepage' ||
                       effectiveTab === 'settings-templates' ||
-                      effectiveTab === 'settings-profile'
+                      effectiveTab === 'settings-documents' ||
+                      effectiveTab === 'settings-profile' ||
+                      effectiveTab === 'account-security'
                         ? 'bg-slate-100/80 text-slate-900 font-semibold'
                         : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                     }`}
@@ -2681,7 +2759,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         className={`w-4 h-4 ${
                           effectiveTab === 'settings-homepage' ||
                           effectiveTab === 'settings-templates' ||
-                          effectiveTab === 'settings-profile'
+                          effectiveTab === 'settings-documents' ||
+                          effectiveTab === 'settings-profile' ||
+                          effectiveTab === 'account-security'
                             ? 'text-[#1677FF]'
                             : 'text-slate-400 group-hover:text-[#1677FF]'
                         }`}
@@ -2742,7 +2822,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               : 'text-slate-400 group-hover:text-[#1677FF]'
                           }`}
                         />
-                        <span>Homepage Studio</span>
+                        <span>Homepage Publik</span>
                       </button>
 
                       <button
@@ -2767,9 +2847,78 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <span>WhatsApp &amp; Template Pesan</span>
                       </button>
 
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('settings-documents');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'settings-documents'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <Palette
+                          className={`w-3.5 h-3.5 ${
+                            effectiveTab === 'settings-documents'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
+                          }`}
+                        />
+                        <span>Tampilan Dokumen</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('account-security');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'account-security'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <KeyRound
+                          className={`w-3.5 h-3.5 ${
+                            effectiveTab === 'account-security'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
+                          }`}
+                        />
+                        <span>Keamanan Akun</span>
+                      </button>
+
                     </div>
                   </div>
                 </div>
+              )}
+
+              {!canManageSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('account-security');
+                    setOpenMenuGroup(null);
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
+                    effectiveTab === 'account-security'
+                      ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
+                      : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                  }`}
+                >
+                  <KeyRound
+                    className={`w-4 h-4 ${
+                      effectiveTab === 'account-security'
+                        ? 'text-[#1677FF]'
+                        : 'text-slate-400 group-hover:text-[#1677FF]'
+                    }`}
+                  />
+                  <span>Keamanan Akun</span>
+                </button>
               )}
 
               {/* Standalone Menu: Changelog Sistem */}
@@ -2815,6 +2964,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       effectiveTab === 'super-admin-services' ||
                       effectiveTab === 'super-admin-invoices' ||
                       effectiveTab === 'super-admin-contracts' ||
+                      effectiveTab === 'super-admin-customizer' ||
                       effectiveTab === 'settings-users' ||
                       effectiveTab === 'settings'
                         ? 'bg-slate-100/80 text-slate-900 font-semibold'
@@ -2828,6 +2978,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           effectiveTab === 'super-admin-services' ||
                           effectiveTab === 'super-admin-invoices' ||
                           effectiveTab === 'super-admin-contracts' ||
+                          effectiveTab === 'super-admin-customizer' ||
                           effectiveTab === 'settings-users' ||
                           effectiveTab === 'settings'
                             ? 'text-[#1677FF]'
@@ -2916,6 +3067,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          setActiveTab('super-admin-customizer');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                          effectiveTab === 'super-admin-customizer'
+                            ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                            : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                        }`}
+                      >
+                        <Palette
+                          className={`w-3.5 h-3.5 ${
+                            effectiveTab === 'super-admin-customizer'
+                              ? 'text-[#1677FF]'
+                              : 'text-slate-400 group-hover:text-[#1677FF]'
+                          }`}
+                        />
+                        <span>Custom Tampilan</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
                           setActiveTab('settings-users');
                           setIsMobileMenuOpen(false);
                         }}
@@ -2949,29 +3122,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               )}
 
-              {/* Standalone Menu: Keamanan Akun */}
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('account-security');
-                  setOpenMenuGroup(null);
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left ${
-                  effectiveTab === 'account-security'
-                    ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-3 border-[#1677FF]'
-                    : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
-                }`}
-              >
-                <KeyRound
-                  className={`w-4 h-4 ${
-                    effectiveTab === 'account-security'
-                      ? 'text-[#1677FF]'
-                      : 'text-slate-400 group-hover:text-[#1677FF]'
-                  }`}
-                />
-                <span>Keamanan Akun</span>
-              </button>
+
             </>
           )}
 
@@ -3058,7 +3209,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       : 'text-slate-400 group-hover:text-[#1677FF]'
                   }`}
                 />
-                <span>Akun &amp; Password</span>
+                <span>Keamanan Akun</span>
               </button>
             </>
           )}
@@ -3079,27 +3230,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <Menu className="w-5 h-5" />
             </button>
 
-            {/* Mantis Quick Global Search Bar */}
-            <div className="hidden sm:flex items-center gap-2 bg-[#FAFAFA] border border-[#E6EBF1] focus-within:border-[#1677FF] focus-within:ring-2 focus-within:ring-[#1677FF]/10 rounded-lg px-2.5 h-9 w-64 md:w-80 lg:w-96 text-xs transition-all">
-              <Search className="w-3.5 h-3.5 text-[#8C8C8C] shrink-0" />
-              <input
-                ref={globalSearchInputRef}
-                type="text"
-                placeholder="Cari SO, Klien, Invoice, Pasangan..."
-                value={globalSearchInput}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setGlobalSearchInput(val);
-                  setSoSearch(val);
-                  setBookingSearch(val);
-                  setInvoiceSearch(val);
-                }}
-                className="flex-1 min-w-0 bg-transparent focus:outline-none text-slate-800 text-xs leading-none placeholder:text-[#BFBFBF]"
-              />
-              <kbd className="hidden lg:inline-flex items-center justify-center shrink-0 whitespace-nowrap h-5 px-1.5 text-[10px] font-sans font-medium leading-none tracking-tight text-[#8C8C8C] bg-white border border-[#D9D9D9] rounded shadow-2xs select-none">
-                Ctrl + K
-              </kbd>
-            </div>
+            {/* Mantis Quick Global Search Bar (Studio Operational Staff Only) */}
+            {canOperateStudio && (
+              <div className="hidden sm:flex items-center gap-2 bg-[#FAFAFA] border border-[#E6EBF1] focus-within:border-[#1677FF] focus-within:ring-2 focus-within:ring-[#1677FF]/10 rounded-lg px-2.5 h-9 w-64 md:w-80 lg:w-96 text-xs transition-all">
+                <Search className="w-3.5 h-3.5 text-[#8C8C8C] shrink-0" />
+                <input
+                  ref={globalSearchInputRef}
+                  type="text"
+                  placeholder="Cari SO, Klien, Invoice, Pasangan..."
+                  value={globalSearchInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setGlobalSearchInput(val);
+                    setSoSearch(val);
+                    setBookingSearch(val);
+                    setInvoiceSearch(val);
+                  }}
+                  className="flex-1 min-w-0 bg-transparent focus:outline-none text-slate-800 text-xs leading-none placeholder:text-[#BFBFBF]"
+                />
+                <kbd className="hidden lg:inline-flex items-center justify-center shrink-0 whitespace-nowrap h-5 px-1.5 text-[10px] font-sans font-medium leading-none tracking-tight text-[#8C8C8C] bg-white border border-[#D9D9D9] rounded shadow-2xs select-none">
+                  Ctrl + K
+                </kbd>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -3177,7 +3330,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#8C8C8C]"
                         >
                           <Globe className="w-3.5 h-3.5 text-[#1677FF] shrink-0" />
-                          <span>Studio Tenant Aktif</span>
+                          <span>Tenant Platform Aktif</span>
                         </label>
                         <select
                           id="profile-tenant-switcher"
@@ -3189,7 +3342,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             void handleSwitchTenant(nextId);
                           }}
                           className="w-full h-9 px-2.5 rounded-lg bg-[#FAFAFA] border border-[#E6EBF1] hover:border-[#91CAFF] focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15 focus:outline-none text-xs font-medium text-[#262626] cursor-pointer disabled:opacity-60 transition-colors"
-                          aria-label="Pilih Studio Tenant Aktif"
+                          aria-label="Pilih Tenant Platform Aktif"
                         >
                           {tenantsList.length > 0 ? (
                             tenantsList.map((t) => (
@@ -3199,19 +3352,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             ))
                           ) : (
                             <option value={activeTenantIdState}>
-                              [{store.getTenant()?.tenantCode || '01'}] {store.getTenant()?.name || 'Studio Utama'} ({store.getTenant()?.slug || 'default'})
+                              [{store.getTenant()?.tenantCode || '01'}] {store.getTenant()?.name || 'Bisnis Utama'} ({store.getTenant()?.slug || 'default'})
                             </option>
                           )}
                         </select>
                         {isSwitchingTenant && (
-                          <p className="text-[10.5px] text-[#1677FF]">Memuat data studio...</p>
+                          <p className="text-[10.5px] text-[#1677FF]">Memuat data bisnis...</p>
                         )}
                       </div>
                     ) : (
                       <div className="px-3.5 py-2 border-b border-[#F0F0F0] flex items-center gap-2 text-[11px] text-[#595959]">
                         <Globe className="w-3.5 h-3.5 text-[#1677FF] shrink-0" />
                         <span className="truncate">
-                          Studio: <strong className="text-[#262626] font-medium">{profile.atelierName || store.getTenant()?.name || 'Studio Utama'}</strong>
+                          Bisnis: <strong className="text-[#262626] font-medium">{profile.atelierName || store.getTenant()?.name || 'Bisnis Utama'}</strong>
                         </span>
                       </div>
                     )}
@@ -3221,12 +3374,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onClick={() => {
                         setProfileDropdownOpen(false);
                         setActiveTab('account-security');
-                        setOpenMenuGroup(null);
+                        setOpenMenuGroup(canManageSettings ? 'setting' : null);
                       }}
                       className="w-full text-left px-3.5 py-2 text-slate-700 hover:bg-[#F5F5F5] hover:text-[#1677FF] flex items-center gap-2 transition-colors"
                     >
                       <KeyRound className="w-3.5 h-3.5 text-slate-400" />
-                      <span>Keamanan &amp; Profil</span>
+                      <span>Keamanan Akun</span>
                     </button>
                     <button
                       type="button"
@@ -3254,13 +3407,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <AlertTriangle className="w-4 h-4 text-[#CF1322] shrink-0 mt-0.5" />
                 <div>
                   <p className="font-semibold">
-                    {dbSyncStatus.databaseConnected === false
-                      ? 'Database Supabase Belum Terhubung'
-                      : 'Sinkronisasi Database Gagal'}
+                    {currentUser.role === 'Super Admin'
+                      ? dbSyncStatus.databaseConnected === false
+                        ? 'Database Supabase Belum Terhubung'
+                        : 'Sinkronisasi Database Gagal'
+                      : 'Koneksi Data Sedang Bermasalah'}
                   </p>
                   <p className="text-[#CF1322] mt-0.5 leading-relaxed">
-                    {dbSyncStatus.dbSyncError ||
-                      'Pastikan SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY sudah dikonfigurasi di server. Aplikasi tidak menyimpan perubahan secara lokal atau browser.'}
+                    {currentUser.role === 'Super Admin'
+                      ? dbSyncStatus.dbSyncError ||
+                        'Pastikan SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY sudah dikonfigurasi di server. Aplikasi tidak menyimpan perubahan secara lokal atau browser.'
+                      : 'Silakan muat ulang halaman atau hubungi pengelola platform jika kendala terus berlanjut.'}
                   </p>
                 </div>
               </div>
@@ -3296,7 +3453,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 case 'overview':
                   return { current: 'Overview' };
                 case 'sales-new':
-                  return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Sales Order (SO)' };
+                  return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Penjualan Baru (SO)' };
                 case 'sales-create':
                   return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Buat SO Baru' };
                 case 'bookings':
@@ -3304,31 +3461,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 case 'invoices':
                   return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Invoice & Print Faktur' };
                 case 'promotions':
-                  return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Promosi' };
+                  return { group: { label: 'Penjualan', menuGroup: 'sales', tab: 'sales-new' }, current: 'Promosi & Diskon' };
                 case 'payment-bills':
-                  return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'List Tagihan' };
+                  return { group: { label: 'Pembayaran & Kas', menuGroup: 'payment', tab: 'payment-bills' }, current: 'List Tagihan' };
                 case 'payment-receive':
-                  return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Terima Pembayaran' };
+                  return { group: { label: 'Pembayaran & Kas', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Terima Pembayaran' };
                 case 'payment-cashbank':
-                  return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Kas / Bank' };
+                  return { group: { label: 'Pembayaran & Kas', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Kas & Rekening Bank' };
                 case 'payment-expenses':
-                  return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Pengeluaran' };
+                  return { group: { label: 'Pembayaran & Kas', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Pengeluaran (Expense)' };
                 case 'payment-reports':
-                  return { group: { label: 'Pembayaran', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Laporan' };
+                  return { group: { label: 'Pembayaran & Kas', menuGroup: 'payment', tab: 'payment-bills' }, current: 'Laporan Keuangan' };
                 case 'approvals':
-                  return { current: 'Approval Pembatalan' };
+                  return { current: 'Approval' };
                 case 'packages':
-                  return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Daftar Harga' };
+                  return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Daftar Harga Paket' };
                 case 'package-categories':
-                  return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Kategori' };
+                  return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Kategori Paket' };
                 case 'package-event-types':
                   return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Jenis Acara' };
                 case 'settings-profile':
                   return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Profil & Alamat' };
                 case 'settings-homepage':
-                  return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Homepage Studio' };
+                  return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Homepage Publik' };
                 case 'settings-templates':
                   return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'WhatsApp & Template Pesan' };
+                case 'settings-documents':
+                  return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Tampilan Dokumen' };
                 case 'settings-subscription':
                 case 'subscription-active':
                   return { group: { label: 'Langganan', menuGroup: 'subscription', tab: 'subscription-active' }, current: 'Layanan Aktif' };
@@ -3350,22 +3509,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Invoice Langganan' };
                 case 'super-admin-contracts':
                   return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'List Kontrak' };
+                case 'super-admin-customizer':
+                  return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Custom Tampilan' };
                 case 'settings-changelog':
                   return { current: 'Changelog Sistem' };
                 case 'settings':
                   return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Integrasi Server' };
                 case 'schedule':
-                  return { current: 'Kalender & Ketersediaan' };
-                case 'services':
-                  return { current: 'Layanan' };
+                  return { current: 'Kalender & Jadwal' };
                 case 'portfolio':
                   return { current: 'Gallery Portofolio' };
                 case 'reviews':
                   return { current: 'Ulasan Pelanggan' };
                 case 'account-security':
-                  return { current: 'Profil Akun' };
+                  return canManageSettings
+                    ? { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Keamanan Akun' }
+                    : { current: 'Keamanan Akun' };
                 case 'client-services':
-                  return { current: 'Pilih Layanan & Booking' };
+                  return { current: 'Pilih Layanan' };
                 case 'client-bookings':
                   return { current: 'Pesanan Saya' };
                 case 'client-reviews':
@@ -3421,7 +3582,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div>
                       <p className="font-semibold">Akses Terbatas — Link Tanda Tangan Khusus Owner</p>
                       <p className="mt-0.5 text-[#874D00]">
-                        Tautan tanda tangan kontrak kerja sama hanya dapat dibuka dan ditandatangani oleh akun dengan peran <strong>Owner</strong> studio (Anda masuk sebagai <strong>{currentUser.role}</strong>).
+                        Tautan tanda tangan kontrak kerja sama hanya dapat dibuka dan ditandatangani oleh akun dengan peran <strong>Owner</strong> bisnis (Anda masuk sebagai <strong>{currentUser.role}</strong>).
                       </p>
                     </div>
                   </div>
@@ -3451,9 +3612,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   promotions={promotions}
                   serviceCategories={serviceCategories}
                   eventTypes={eventTypes}
-                  pageTitle="Buat Sales Order (SO) Baru"
-                  pageSubtitle="Isi data pemesan dan jadwal acara terlebih dahulu, lalu pilih satu atau beberapa layanan."
-                  backToListLabel="Kembali ke Daftar SO"
                   onBackToList={() => {
                     setSelectedPkgForDashboardBooking(null);
                     setOpenMenuGroup('sales');
@@ -3472,28 +3630,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {effectiveTab === 'sales-new' && (() => {
                 const activeSOCategories = serviceCategories.filter((c) => c.isActive);
                 const hasActiveSOCategories = activeSOCategories.length > 0;
-                const decorCatObj = activeSOCategories.find((c) => c.id === 'decor');
-                const makeupCatObj = activeSOCategories.find((c) => c.id === 'makeup');
                 const soCategoryOptions = getDynamicCategoryOptions(serviceCategories);
                 const activeSOFilter =
                   hasActiveSOCategories && soCategoryOptions.some((o) => o.id === salesCategoryFilter)
                     ? salesCategoryFilter
                     : 'all';
-
-                const activeSOs = bookings.filter((b) => b.status !== 'cancelled');
-                const salesTotals = activeSOs.reduce(
-                  (acc, b) => {
-                    const br = getBookingCategoryBreakdown(b);
-                    acc.decorTotal += br.decorAmount;
-                    acc.makeupTotal += br.makeupAmount;
-                    acc.grandTotal += b.totalPrice;
-                    if (br.category === 'decor') acc.decorCount += 1;
-                    else if (br.category === 'makeup') acc.makeupCount += 1;
-                    else acc.bothCount += 1;
-                    return acc;
-                  },
-                  { decorTotal: 0, makeupTotal: 0, grandTotal: 0, decorCount: 0, makeupCount: 0, bothCount: 0 }
-                );
 
                 const soList = sortBookingsNewestFirst(
                   bookings.filter((b) => {
@@ -3815,66 +3956,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </button>
                       }
                     />
-
-                    {/* Sales Summary Strip */}
-                    <div
-                      className={`grid grid-cols-1 gap-3 ${
-                        hasActiveSOCategories && decorCatObj && makeupCatObj
-                          ? 'sm:grid-cols-3'
-                          : 'sm:grid-cols-2'
-                      }`}
-                    >
-                      {hasActiveSOCategories && decorCatObj && (
-                        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-                          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
-                            Penjualan {decorCatObj.name}
-                          </span>
-                          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
-                            {formatRupiah(salesTotals.decorTotal)}
-                          </p>
-                          <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
-                            {salesTotals.decorCount} {decorCatObj.name}
-                            {makeupCatObj ? ` · ${salesTotals.bothCount} gabungan` : ''}
-                          </p>
-                        </div>
-                      )}
-                      {hasActiveSOCategories && makeupCatObj && (
-                        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-                          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
-                            Penjualan {makeupCatObj.name}
-                          </span>
-                          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
-                            {formatRupiah(salesTotals.makeupTotal)}
-                          </p>
-                          <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
-                            {salesTotals.makeupCount} {makeupCatObj.name}
-                            {decorCatObj ? ` · ${salesTotals.bothCount} gabungan` : ''}
-                          </p>
-                        </div>
-                      )}
-                      {!hasActiveSOCategories && (
-                        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-                          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
-                            Menunggu Konfirmasi BL
-                          </span>
-                          <p className="financial-amount text-lg sm:text-xl font-bold text-[#D48806] mt-1 tabular-nums">
-                            {activeSOs.filter((b) => !b.blCode).length} Pesanan
-                          </p>
-                          <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
-                            {activeSOs.filter((b) => Boolean(b.blCode)).length} sudah terkonfirmasi ke Booking List
-                          </p>
-                        </div>
-                      )}
-                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-                        <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Total Nilai Sales Order</span>
-                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#1677FF] mt-1 tabular-nums">
-                          {formatRupiah(salesTotals.grandTotal)}
-                        </p>
-                        <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
-                          {activeSOs.length} pesanan aktif tercatat
-                        </p>
-                      </div>
-                    </div>
 
                     <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
                       <div className="overflow-x-auto">
@@ -4470,7 +4551,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   recipientPhone: target.clientPhone,
                                   recipientName: target.clientName,
                                   status: 'delivered',
-                                  snippet: `Notifikasi pembayaran (${tx.receiptCode}) terkirim otomatis via Fonnte`,
+                                  snippet: `Notifikasi pembayaran (${tx.receiptCode}) terkirim otomatis via WhatsApp`,
                                 });
                               }
                             }
@@ -4490,6 +4571,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {/* TAB 1: OVERVIEW - Mantis Analytics Dashboard */}
               {effectiveTab === 'overview' && (() => {
                 const recentOrders = bookings.slice(0, 7);
+                const nowDate = new Date();
+                const todayIso = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
+                const currMonthPrefix = todayIso.slice(0, 7);
+                const prevDate = new Date(nowDate.getFullYear(), nowDate.getMonth() - 1, 1);
+                const prevMonthPrefix = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+                const currMonthRev = bookings
+                  .filter((b) => b.status !== 'cancelled' && (b.createdAt || '').startsWith(currMonthPrefix))
+                  .reduce((s, b) => s + b.totalPrice, 0);
+                const prevMonthRev = bookings
+                  .filter((b) => b.status !== 'cancelled' && (b.createdAt || '').startsWith(prevMonthPrefix))
+                  .reduce((s, b) => s + b.totalPrice, 0);
+                const hasPrevMonthData = prevMonthRev > 0;
+                const momDeltaPct = hasPrevMonthData
+                  ? Math.round(((currMonthRev - prevMonthRev) / prevMonthRev) * 1000) / 10
+                  : null;
+                const upcomingAgenda = [...bookings]
+                  .filter((b) => b.status !== 'cancelled' && b.eventDate >= todayIso)
+                  .sort((a, b) =>
+                    a.eventDate !== b.eventDate
+                      ? a.eventDate.localeCompare(b.eventDate)
+                      : (a.eventTime || '').localeCompare(b.eventTime || '')
+                  )
+                  .slice(0, 4);
+
                 const computeAccountBalance = (acc: CashBankAccount) => {
                   const txs = paymentTransactions.filter((t) => t.accountId === acc.id && isTxVerified(t));
                   const totalIn = txs.filter((t) => t.direction === 'in').reduce((s, t) => s + t.amount, 0);
@@ -4518,9 +4623,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           {formatRupiah(totalRevenue)}
                         </p>
                         <div className="flex items-center gap-1.5 mt-1.5 pt-1.5 border-t border-[#F0F0F0]">
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#52C41A] bg-[#F6FFED] border border-[#B7EB8F] px-1.5 py-0.2 rounded">
-                            <ArrowUpRight className="w-2.5 h-2.5" /> +15.8%
-                          </span>
+                          {momDeltaPct !== null ? (
+                            <span
+                              className={`inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.2 rounded border ${
+                                momDeltaPct >= 0
+                                  ? 'text-[#52C41A] bg-[#F6FFED] border-[#B7EB8F]'
+                                  : 'text-[#CF1322] bg-[#FFF1F0] border-[#FFA39E]'
+                              }`}
+                            >
+                              <ArrowUpRight className={`w-2.5 h-2.5 ${momDeltaPct < 0 ? 'rotate-90' : ''}`} />
+                              {momDeltaPct >= 0 ? `+${momDeltaPct}%` : `${momDeltaPct}%`}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#1677FF] bg-[#E6F4FF] border border-[#91CAFF] px-1.5 py-0.2 rounded tabular-nums">
+                              {bookings.filter((b) => b.status !== 'cancelled').length} aktif
+                            </span>
+                          )}
                           <span className="text-[11px] text-[#8C8C8C] truncate">
                             {bookings.length} transaksi tercatat
                           </span>
@@ -4631,14 +4749,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       <th className="py-3 px-3.5">Tanggal Acara</th>
                                       <th className="py-3 px-3.5 text-right">Nilai Total</th>
                                       <th className="py-3 px-3.5">Status</th>
-                                      <th className="py-3 px-3.5 text-right">Aksi</th>
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-[#F0F0F0]">
                                     {recentOrders.length === 0 ? (
                                       <tr>
-                                        <td colSpan={hasOverviewCategories ? 8 : 7} className="py-8 text-center text-xs text-[#8C8C8C]">
-                                          Belum ada pesanan penjualan yang tercatat. Klik &quot;Pesanan Baru&quot; untuk membuat SO.
+                                        <td colSpan={hasOverviewCategories ? 7 : 6} className="py-8 text-center text-xs text-[#8C8C8C]">
+                                          Belum ada pesanan penjualan yang tercatat. Klik &quot;Buat Penjualan Baru&quot; di menu Penjualan untuk membuat SO.
                                         </td>
                                       </tr>
                                     ) : (
@@ -4705,16 +4822,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                               : 'Dibatalkan'}
                                           </span>
                                         </td>
-                                        <td className="py-3 px-3.5 text-right whitespace-nowrap">
-                                          <button
-                                            type="button"
-                                            onClick={() => setSelectedBookingListDetail(b)}
-                                            className="px-2.5 py-1 text-xs text-slate-700 hover:text-[#1677FF] bg-white hover:bg-[#F5F5F5] border border-[#D9D9D9] hover:border-[#1677FF] rounded-lg transition-colors inline-flex items-center gap-1 font-medium"
-                                          >
-                                            <Eye className="w-3 h-3" />
-                                            <span>Detail</span>
-                                          </button>
-                                        </td>
                                       </tr>
                                       ))
                                     )}
@@ -4734,7 +4841,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <div>
                               <div className="flex items-center gap-2">
                                 <h4 className="text-xs font-bold text-[#262626] uppercase tracking-wider">
-                                  Gateway WhatsApp Fonnte ERP
+                                  {currentUser.role === 'Super Admin'
+                                    ? 'Gateway WhatsApp Fonnte ERP'
+                                    : 'Otomasi Pesan WhatsApp'}
                                 </h4>
                                 <span className={`inline-block px-1.5 py-0.2 rounded text-[10px] font-semibold ${
                                   envDiagnostics?.hasFonnteToken
@@ -4745,16 +4854,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </span>
                               </div>
                               <p className="text-xs text-[#8C8C8C] mt-1 leading-relaxed">
-                                {envDiagnostics?.hasFonnteToken
-                                  ? 'Fonnte Server Gateway beroperasi langsung dari backend. Notifikasi konfirmasi, pengingat H-3, H-1, dan rundown terkirim otomatis ke calon pengantin.'
-                                  : 'Gunakan tombol WhatsApp Langsung di tiap transaksi, atau atur FONNTE_API_TOKEN di Secrets server agar pengiriman berjalan otomatis.'}
+                                {currentUser.role === 'Super Admin'
+                                  ? envDiagnostics?.hasFonnteToken
+                                    ? 'Fonnte Server Gateway beroperasi langsung dari backend. Notifikasi konfirmasi, pengingat H-3, H-1, dan rundown terkirim otomatis ke klien.'
+                                    : 'Gunakan tombol WhatsApp Langsung di tiap transaksi, atau atur FONNTE_API_TOKEN di Secrets server agar pengiriman berjalan otomatis.'
+                                  : envDiagnostics?.hasFonnteToken
+                                  ? 'Notifikasi konfirmasi, pengingat jadwal (H-3, H-1), dan pembaruan pesanan dikirim otomatis ke WhatsApp klien.'
+                                  : 'Gunakan tombol WhatsApp Langsung di tiap transaksi, atau hubungi pengelola platform untuk mengaktifkan pengiriman otomatis.'}
                               </p>
                             </div>
                           </div>
                           {canManageSettings && (
                             <button
                               type="button"
-                              onClick={() => setActiveTab('settings')}
+                              onClick={() =>
+                                setActiveTab(
+                                  currentUser.role === 'Super Admin' ? 'settings' : 'settings-templates'
+                                )
+                              }
                               className="px-3.5 py-2 text-xs font-semibold text-slate-700 hover:text-[#1677FF] bg-[#FAFAFA] hover:bg-[#F5F5F5] border border-[#D9D9D9] hover:border-[#1677FF] rounded-lg transition-colors whitespace-nowrap self-start md:self-auto shrink-0"
                             >
                               Konfigurasi Gateway &rarr;
@@ -4851,12 +4968,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
 
                           <div className="mt-3.5 space-y-3">
-                            {bookings.slice(0, 4).length === 0 ? (
+                            {upcomingAgenda.length === 0 ? (
                               <p className="text-xs text-[#8C8C8C] text-center py-4">
-                                Belum ada agenda acara terjadwal.
+                                Belum ada agenda acara mendatang.
                               </p>
                             ) : (
-                              bookings.slice(0, 4).map((b) => (
+                              upcomingAgenda.map((b) => (
                                 <div
                                   key={b.id}
                                   className="p-3 rounded-lg bg-[#FAFAFA] border border-[#F0F0F0] space-y-2 hover:border-[#1677FF]/40 transition-colors"
@@ -5469,11 +5586,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   return acc;
                 }, {});
 
-                const currentMonthPrefix = `${calYear}-${String(calMonth + 1).padStart(2, '0')}`;
-                const confirmedInMonthCount = confirmedSchedules.filter((b) =>
-                  b.eventDate.startsWith(currentMonthPrefix)
-                ).length;
-
                 const selectedDayBookings = schedulesByDate[selectedCalendarDate] || [];
                 const selectedDayBlock = blockByDate[selectedCalendarDate];
 
@@ -5490,45 +5602,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 return (
                   <div className="space-y-4">
-                    {/* Summary KPI Row */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-                        <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
-                          Jadwal Terkonfirmasi (Penjualan)
-                        </span>
-                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
-                          {confirmedSchedules.length}
-                        </p>
-                        <p className="text-[11px] text-[#8C8C8C] mt-1">
-                          {confirmedInMonthCount} acara pada {monthNames[calMonth]} {calYear}
-                        </p>
-                      </div>
-
-                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-                        <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
-                          Sudah Terbit Invoice (IN)
-                        </span>
-                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#389E0D] mt-1 tabular-nums">
-                          {confirmedSchedules.filter((b) => Boolean(b.inCode)).length}
-                        </p>
-                        <p className="text-[11px] text-[#8C8C8C] mt-1">
-                          Terkunci &amp; siap hari-H
-                        </p>
-                      </div>
-
-                      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-                        <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
-                          Tanggal Diblokir Studio
-                        </span>
-                        <p className="financial-amount text-lg sm:text-xl font-bold text-[#CF1322] mt-1 tabular-nums">
-                          {schedule.length}
-                        </p>
-                        <p className="text-[11px] text-[#8C8C8C] mt-1">
-                          Otomatis tertutup untuk booking publik
-                        </p>
-                      </div>
-                    </div>
-
                     {/* Interactive Calendar + Selected Day Inspector */}
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                       {/* Left: Monthly Calendar Grid */}
@@ -5679,7 +5752,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                           <div className="flex items-center gap-1.5">
                             <span className="w-2.5 h-2.5 rounded-sm bg-rose-200 border border-rose-400 inline-block" />
-                            <span>Tanggal Diblokir Studio</span>
+                            <span>Tanggal Diblokir / Libur</span>
                           </div>
                           <div className="flex items-center gap-1.5">
                             <span className="w-2.5 h-2.5 rounded-sm bg-white border border-[#1677FF] inline-block" />
@@ -5772,7 +5845,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   <div className="pt-2 border-t border-[#E6EBF1] flex flex-wrap items-center gap-1.5">
                                     <button
                                       type="button"
-                                      onClick={() => setSelectedBookingListDetail(b)}
+                                      onClick={() => handleOpenOrderDetail(b)}
                                       className="px-2.5 py-1 bg-white hover:bg-[#F5F5F5] border border-[#E6EBF1] rounded-md text-[11px] font-medium text-slate-800 inline-flex items-center gap-1"
                                     >
                                       <Eye className="w-3 h-3" />
@@ -5813,7 +5886,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="bg-white p-4 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3">
                           <div>
                             <h3 className="font-sans text-sm font-semibold tracking-tight text-[#262626]">
-                              Blokir Tanggal / Hari Libur Studio
+                              Blokir Tanggal / Hari Libur Operasional
                             </h3>
                             <p className="text-[11px] text-[#8C8C8C] leading-relaxed mt-0.5">
                               Tanggal yang diblokir tidak akan bisa dipilih oleh klien saat pemesanan.
@@ -5842,7 +5915,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <input
                                 type="text"
                                 required
-                                placeholder="Contoh: Full Booked Luar Kota / Libur Studio"
+                                placeholder="Contoh: Full Booked Luar Kota / Libur Operasional"
                                 value={blockReason}
                                 onChange={(e) => setBlockReason(e.target.value)}
                                 className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] focus:outline-none"
@@ -5863,8 +5936,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {/* Bottom Section: Confirmed Schedules List + Active Block List */}
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                       {/* Confirmed Schedules Table */}
+                      {(() => {
+                        const pagedSchedules = paginateList(confirmedSchedules, tablePageSize, tablePage);
+                        return (
                       <div className="lg:col-span-8 bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
-                        <div className="p-4 border-b border-[#E6EBF1] flex items-center justify-between gap-3">
+                        <div className="p-4 border-b border-[#E6EBF1] flex flex-wrap items-center justify-between gap-3">
                           <div>
                             <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
                               Daftar Jadwal Terkonfirmasi dari Penjualan ({confirmedSchedules.length})
@@ -5873,6 +5949,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               Klik tanggal acara untuk menyorot jadwal langsung di kalender atas.
                             </p>
                           </div>
+                          <label className="inline-flex items-center gap-1.5 text-xs text-[#595959] bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg h-8 px-2.5 transition-colors">
+                            <span className="text-[11px] font-medium text-[#8C8C8C] whitespace-nowrap">
+                              Tampilkan
+                            </span>
+                            <select
+                              value={String(tablePageSize)}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                setTablePageSize(raw === 'all' ? 'all' : (Number(raw) as PageSizeOption));
+                                setTablePage(1);
+                              }}
+                              aria-label="Jumlah jadwal per halaman"
+                              className="bg-transparent text-xs font-semibold text-[#262626] focus:outline-none cursor-pointer pr-0.5 tabular-nums"
+                            >
+                              <option value="10">10</option>
+                              <option value="25">25</option>
+                              <option value="50">50</option>
+                              <option value="all">Semua</option>
+                            </select>
+                          </label>
                         </div>
 
                         <div className="overflow-x-auto">
@@ -5888,14 +5984,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-[#F0F0F0]">
-                              {confirmedSchedules.map((b, idx) => (
+                              {pagedSchedules.pagedItems.map((b, idx) => (
                                 <tr
                                   key={b.id}
                                   className={`hover:bg-[#FAFAFA] transition-colors ${
                                     selectedCalendarDate === b.eventDate ? 'bg-[#FAFAFA]' : ''
                                   }`}
                                 >
-                                  <td className="p-3.5 tabular-nums text-[#8C8C8C]">{idx + 1}</td>
+                                  <td className="p-3.5 tabular-nums text-[#8C8C8C]">{(pagedSchedules.startIdx || 1) + idx}</td>
                                   <td className="p-3.5 tabular-nums">
                                     <button
                                       type="button"
@@ -5944,7 +6040,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   <td className="p-3.5 text-right whitespace-nowrap">
                                     <button
                                       type="button"
-                                      onClick={() => setSelectedBookingListDetail(b)}
+                                      onClick={() => handleOpenOrderDetail(b)}
                                       className="p-2 text-[#595959] bg-[#F5F5F5] hover:bg-[#E6EBF1] border border-[#E6EBF1] rounded-lg transition-colors inline-flex items-center gap-1"
                                       title="Lihat Detail Jadwal"
                                     >
@@ -5964,7 +6060,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </tbody>
                           </table>
                         </div>
+                        <AdminPaginationFooter
+                          totalItems={confirmedSchedules.length}
+                          startIdx={pagedSchedules.startIdx}
+                          endIdx={pagedSchedules.endIdx}
+                          currentPage={pagedSchedules.currentPage}
+                          totalPages={pagedSchedules.totalPages}
+                          onPageChange={setTablePage}
+                        />
                       </div>
+                        );
+                      })()}
 
                       {/* Active Block List */}
                       <div className="lg:col-span-4 bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
@@ -6026,19 +6132,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 const hasPkgFilters = Boolean(
                   packageSearch.trim() || packageDivisionFilter !== 'all' || packageEventFilter !== 'all'
                 );
+                const pagedPkgs = paginateList(filteredPkgs, tablePageSize, tablePage);
 
                 return (
                 <div className="space-y-4">
                   <AdminFilterToolbar
                     searchValue={packageSearch}
-                    onSearchChange={setPackageSearch}
+                    onSearchChange={(v) => {
+                      setPackageSearch(v);
+                      setTablePage(1);
+                    }}
                     searchPlaceholder="Cari nama paket, deskripsi, atau fasilitas..."
                     filters={
                       <>
                         {serviceCategories.some((cat) => cat.isActive) && (
                           <select
                             value={packageDivisionFilter}
-                            onChange={(e) => setPackageDivisionFilter(e.target.value)}
+                            onChange={(e) => {
+                              setPackageDivisionFilter(e.target.value);
+                              setTablePage(1);
+                            }}
                             className={ADMIN_SELECT_CLS}
                             aria-label="Filter Kategori Paket"
                           >
@@ -6055,7 +6168,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         {eventTypes.some((ev) => ev.isActive) && (
                           <select
                             value={packageEventFilter}
-                            onChange={(e) => setPackageEventFilter(e.target.value)}
+                            onChange={(e) => {
+                              setPackageEventFilter(e.target.value);
+                              setTablePage(1);
+                            }}
                             className={ADMIN_SELECT_CLS}
                             aria-label="Filter Jenis Acara"
                           >
@@ -6071,11 +6187,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         )}
                       </>
                     }
+                    pageSize={tablePageSize}
+                    onPageSizeChange={(size) => {
+                      setTablePageSize(size);
+                      setTablePage(1);
+                    }}
                     hasActiveFilters={hasPkgFilters}
                     onReset={() => {
                       setPackageSearch('');
                       setPackageDivisionFilter('all');
                       setPackageEventFilter('all');
+                      setTablePage(1);
                     }}
                     actions={
                       <button
@@ -6113,21 +6235,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     }
                   />
 
-                                    <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
+                  <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-[13px] text-slate-800">
                         <thead className="bg-[#FAFAFA] border-b border-[#E6EBF1] text-[#595959] font-bold uppercase tracking-wider text-[11px]">
                           <tr>
                             <th className="p-3.5">Nama Paket</th>
-                            <th className="p-3.5">Kategori & Jenis Acara</th>
-                            <th className="p-3.5">Harga & DP</th>
+                            <th className="p-3.5">Kategori &amp; Jenis Acara</th>
+                            <th className="p-3.5">Harga &amp; DP</th>
                             <th className="p-3.5">Durasi</th>
                             <th className="p-3.5">Fasilitas Utama</th>
                             <th className="p-3.5 text-right">Aksi</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#F0F0F0]">
-                          {filteredPkgs.map((pkg) => {
+                          {pagedPkgs.pagedItems.map((pkg) => {
                             const divLabel = getPackageDivisionLabel(pkg, serviceCategories);
                             const eventLabel =
                               eventTypes.find((ev) => ev.id === pkg.category)?.name || pkg.category;
@@ -6238,6 +6360,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </tbody>
                       </table>
                     </div>
+                    <AdminPaginationFooter
+                      totalItems={filteredPkgs.length}
+                      startIdx={pagedPkgs.startIdx}
+                      endIdx={pagedPkgs.endIdx}
+                      currentPage={pagedPkgs.currentPage}
+                      totalPages={pagedPkgs.totalPages}
+                      onPageChange={setTablePage}
+                    />
                   </div>
                 </div>
                 );
@@ -6281,26 +6411,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setPackageDivisionFilter('all');
                     setPackageEventFilter(eventId);
                     setActiveTab('packages');
-                  }}
-                />
-              )}
-
-              {/* TAB: LAYANAN (CHECKOUT DI AREA DASHBOARD) */}
-              {effectiveTab === 'services' && (
-                <ServiceCheckoutCatalogPanel
-                  packages={packages}
-                  categories={serviceCategories}
-                  eventTypes={eventTypes}
-                  promotions={promotions}
-                  onCheckoutPackage={(pkg) => {
-                    setSelectedPkgForDashboardBooking(pkg);
-                    setOpenMenuGroup('sales');
-                    setActiveTab('sales-create');
-                  }}
-                  onOpenCustomCheckout={() => {
-                    setSelectedPkgForDashboardBooking(null);
-                    setOpenMenuGroup('sales');
-                    setActiveTab('sales-create');
                   }}
                 />
               )}
@@ -6381,65 +6491,90 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     }
                   />
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
-                    {filteredPortfolio.map((item) => (
-                      <div
-                        key={item.id}
-                        className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:border-[#91CAFF] transition-colors flex flex-col justify-between"
-                      >
-                        <div className="h-36 bg-[#F5F5F5] relative border-b border-[#F0F0F0]">
-                          <img
-                            src={item.image}
-                            alt={item.title}
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <div className="p-3 flex-1 flex flex-col justify-between">
-                          <div>
-                            <span className="text-[10px] uppercase font-semibold tracking-wider text-[#8C8C8C]">
-                              {eventTypes.find((ev) => ev.id === item.category)?.name || item.category}
-                            </span>
-                            <h4 className="font-sans text-sm font-semibold tracking-tight text-[#262626] leading-snug line-clamp-1 mt-0.5">
-                              {item.title}
-                            </h4>
-                            <p className="text-[11px] text-slate-600 mt-0.5 truncate">{item.clientName}</p>
+                  {filteredPortfolio.length === 0 ? (
+                    <div className="bg-white rounded-xl border border-[#E6EBF1] p-10 text-center text-xs text-[#8C8C8C] space-y-2.5">
+                      <ImageIcon className="w-8 h-8 text-[#D9D9D9] mx-auto" />
+                      <p>
+                        {hasPortFilters
+                          ? 'Tidak ada karya portofolio yang cocok dengan filter atau pencarian Anda.'
+                          : 'Belum ada foto portofolio yang ditambahkan.'}
+                      </p>
+                      {hasPortFilters && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTableDateFrom('');
+                            setTableDateTo('');
+                            setPortfolioSearch('');
+                            setPortfolioEventFilter('all');
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#E6F4FF] text-[#1677FF] font-medium hover:bg-[#BAE0FF] transition-colors"
+                        >
+                          Reset Filter
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
+                      {filteredPortfolio.map((item) => (
+                        <div
+                          key={item.id}
+                          className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:border-[#91CAFF] transition-colors flex flex-col justify-between"
+                        >
+                          <div className="h-36 bg-[#F5F5F5] relative border-b border-[#F0F0F0]">
+                            <img
+                              src={item.image}
+                              alt={item.title}
+                              className="w-full h-full object-cover"
+                            />
                           </div>
-                          <div className="mt-2.5 pt-2 border-t border-[#F0F0F0] flex items-center justify-between">
-                            <span className="text-[10px] text-[#8C8C8C]">{item.date}</span>
-                            <button
-                              onClick={async () => {
-                                const ok = await confirm({
-                                  title: `Hapus Portofolio "${item.title}"?`,
-                                  description: 'Foto dan data portofolio ini akan dihapus permanen dari galeri studio.',
-                                  confirmLabel: 'Ya, Hapus',
-                                  cancelLabel: 'Tidak',
-                                  variant: 'danger',
-                                });
-                                if (!ok) return;
-                                if (item.image) {
-                                  void deleteR2MediaAsset(item.image, {
-                                    authToken,
-                                    r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
+                          <div className="p-3 flex-1 flex flex-col justify-between">
+                            <div>
+                              <span className="text-[10px] uppercase font-semibold tracking-wider text-[#8C8C8C]">
+                                {eventTypes.find((ev) => ev.id === item.category)?.name || item.category}
+                              </span>
+                              <h4 className="font-sans text-sm font-semibold tracking-tight text-[#262626] leading-snug line-clamp-1 mt-0.5">
+                                {item.title}
+                              </h4>
+                              <p className="text-[11px] text-slate-600 mt-0.5 truncate">{item.clientName}</p>
+                            </div>
+                            <div className="mt-2.5 pt-2 border-t border-[#F0F0F0] flex items-center justify-between">
+                              <span className="text-[10px] text-[#8C8C8C]">{item.date}</span>
+                              <button
+                                onClick={async () => {
+                                  const ok = await confirm({
+                                    title: `Hapus Portofolio "${item.title}"?`,
+                                    description: 'Foto dan data portofolio ini akan dihapus permanen dari galeri.',
+                                    confirmLabel: 'Ya, Hapus',
+                                    cancelLabel: 'Tidak',
+                                    variant: 'danger',
                                   });
-                                }
-                                if (item.beforeImage) {
-                                  void deleteR2MediaAsset(item.beforeImage, {
-                                    authToken,
-                                    r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
-                                  });
-                                }
-                                onDeletePortfolio(item.id);
-                              }}
-                              className="text-[#8C8C8C] hover:text-[#CF1322] p-1"
-                              title="Hapus portofolio"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                                  if (!ok) return;
+                                  if (item.image) {
+                                    void deleteR2MediaAsset(item.image, {
+                                      authToken,
+                                      r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
+                                    });
+                                  }
+                                  if (item.beforeImage) {
+                                    void deleteR2MediaAsset(item.beforeImage, {
+                                      authToken,
+                                      r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
+                                    });
+                                  }
+                                  onDeletePortfolio(item.id);
+                                }}
+                                className="text-[#8C8C8C] hover:text-[#CF1322] p-1"
+                                title="Hapus portofolio"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 );
               })()}
@@ -6509,100 +6644,124 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     }
                   />
 
-                  <div className="space-y-3">
-                    {filteredReviews.map((rev) => (
-                      <div
-                        key={rev.id}
-                        className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] flex flex-col sm:flex-row sm:items-start justify-between gap-3"
-                      >
-                        <div className="space-y-1.5 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-semibold text-[#262626] text-xs">{rev.clientName}</span>
-                            <span className="text-[11px] text-[#FAAD14]">{'★'.repeat(rev.rating)}</span>
-                            <span className="text-[11px] text-[#8C8C8C]">({rev.eventType})</span>
+                  {filteredReviews.length === 0 ? (
+                    <div className="bg-white rounded-xl border border-[#E6EBF1] p-10 text-center text-xs text-[#8C8C8C] space-y-2.5">
+                      <MessageSquare className="w-8 h-8 text-[#D9D9D9] mx-auto" />
+                      <p>
+                        {hasRevFilters
+                          ? 'Tidak ada ulasan pelanggan yang cocok dengan filter atau pencarian ini.'
+                          : 'Belum ada ulasan pelanggan yang masuk.'}
+                      </p>
+                      {hasRevFilters && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReviewSearch('');
+                            setReviewStatusFilter('all');
+                            setReviewRatingFilter('all');
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#E6F4FF] text-[#1677FF] font-medium hover:bg-[#BAE0FF] transition-colors"
+                        >
+                          Reset Filter
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {filteredReviews.map((rev) => (
+                        <div
+                          key={rev.id}
+                          className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                        >
+                          <div className="space-y-1.5 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-[#262626] text-xs">{rev.clientName}</span>
+                              <span className="text-[11px] text-[#FAAD14]">{'★'.repeat(rev.rating)}</span>
+                              <span className="text-[11px] text-[#8C8C8C]">({rev.eventType})</span>
+                            </div>
+                            <p className="text-xs text-[#595959] italic">"{rev.comment}"</p>
+
+                            {rev.adminReply && (
+                              <div className="mt-2 p-2.5 bg-[#FAFAFA] rounded-lg text-xs text-slate-600">
+                                <span className="font-semibold text-slate-800 block text-[11px]">
+                                  Balasan Anda:
+                                </span>
+                                <span>{rev.adminReply}</span>
+                              </div>
+                            )}
+
+                            {replyingReviewId === rev.id && (
+                              <div className="mt-2 flex gap-2">
+                                <input
+                                  type="text"
+                                  placeholder="Tulis ucapan terima kasih atau balasan hangat..."
+                                  value={replyText}
+                                  onChange={(e) => setReplyText(e.target.value)}
+                                  className="flex-1 px-3 py-1.5 text-xs border border-[#E6EBF1] rounded-lg focus:outline-none"
+                                />
+                                <button
+                                  onClick={() => {
+                                    onReplyReview(rev.id, replyText);
+                                    setReplyingReviewId(null);
+                                    setReplyText('');
+                                  }}
+                                  className="px-3 py-1.5 bg-[#1677FF] text-white rounded-lg text-xs font-medium"
+                                >
+                                  Kirim
+                                </button>
+                                <button
+                                  onClick={() => setReplyingReviewId(null)}
+                                  className="px-2 py-1.5 text-xs text-[#8C8C8C]"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            )}
                           </div>
-                          <p className="text-xs text-[#595959] italic">"{rev.comment}"</p>
 
-                          {rev.adminReply && (
-                            <div className="mt-2 p-2.5 bg-[#FAFAFA] rounded-lg text-xs text-slate-600">
-                              <span className="font-semibold text-slate-800 block text-[11px]">
-                                Balasan Anda:
-                              </span>
-                              <span>{rev.adminReply}</span>
-                            </div>
-                          )}
+                          <div className="flex items-center gap-2 shrink-0 self-end sm:self-start">
+                            <button
+                              onClick={() => onToggleReviewPublish(rev.id)}
+                              className={`px-2.5 py-1 text-xs rounded-md font-medium transition-colors ${
+                                rev.isPublished
+                                  ? 'bg-[#F6FFED] text-[#389E0D] hover:bg-[#D9F7BE]'
+                                  : 'bg-[#F5F5F5] text-slate-600 hover:bg-[#E6EBF1]'
+                              }`}
+                            >
+                              {rev.isPublished ? 'Tampil di Web' : 'Disembunyikan'}
+                            </button>
 
-                          {replyingReviewId === rev.id && (
-                            <div className="mt-2 flex gap-2">
-                              <input
-                                type="text"
-                                placeholder="Tulis ucapan terima kasih atau balasan hangat..."
-                                value={replyText}
-                                onChange={(e) => setReplyText(e.target.value)}
-                                className="flex-1 px-3 py-1.5 text-xs border border-[#E6EBF1] rounded-lg focus:outline-none"
-                              />
-                              <button
-                                onClick={() => {
-                                  onReplyReview(rev.id, replyText);
-                                  setReplyingReviewId(null);
-                                  setReplyText('');
-                                }}
-                                className="px-3 py-1.5 bg-[#1677FF] text-white rounded-lg text-xs font-medium"
-                              >
-                                Kirim
-                              </button>
-                              <button
-                                onClick={() => setReplyingReviewId(null)}
-                                className="px-2 py-1.5 text-xs text-[#8C8C8C]"
-                              >
-                                Batal
-                              </button>
-                            </div>
-                          )}
+                            <button
+                              onClick={() => {
+                                setReplyingReviewId(rev.id);
+                                setReplyText(rev.adminReply || '');
+                              }}
+                              className="px-2.5 py-1 text-xs text-[#595959] hover:bg-[#F5F5F5] rounded-md"
+                            >
+                              Balas
+                            </button>
+
+                            <button
+                              onClick={async () => {
+                                const ok = await confirm({
+                                  title: `Hapus Ulasan dari "${rev.clientName}"?`,
+                                  description: 'Ulasan yang sudah dihapus tidak dapat dikembalikan.',
+                                  confirmLabel: 'Ya, Hapus',
+                                  cancelLabel: 'Tidak',
+                                  variant: 'danger',
+                                });
+                                if (!ok) return;
+                                onDeleteReview(rev.id);
+                              }}
+                              className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
-
-                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-start">
-                          <button
-                            onClick={() => onToggleReviewPublish(rev.id)}
-                            className={`px-2.5 py-1 text-xs rounded-md font-medium transition-colors ${
-                              rev.isPublished
-                                ? 'bg-[#F6FFED] text-[#389E0D] hover:bg-[#D9F7BE]'
-                                : 'bg-[#F5F5F5] text-slate-600 hover:bg-[#E6EBF1]'
-                            }`}
-                          >
-                            {rev.isPublished ? 'Tampil di Web' : 'Disembunyikan'}
-                          </button>
-
-                          <button
-                            onClick={() => {
-                              setReplyingReviewId(rev.id);
-                              setReplyText(rev.adminReply || '');
-                            }}
-                            className="px-2.5 py-1 text-xs text-[#595959] hover:bg-[#F5F5F5] rounded-md"
-                          >
-                            Balas
-                          </button>
-
-                          <button
-                            onClick={async () => {
-                              const ok = await confirm({
-                                title: `Hapus Ulasan dari "${rev.clientName}"?`,
-                                description: 'Ulasan yang sudah dihapus tidak dapat dikembalikan.',
-                                confirmLabel: 'Ya, Hapus',
-                                cancelLabel: 'Tidak',
-                                variant: 'danger',
-                              });
-                              if (!ok) return;
-                              onDeleteReview(rev.id);
-                            }}
-                            className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 );
               })()}
@@ -6621,6 +6780,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <HomepageSettingsEditor
                   homepageConfig={homepageConfig}
                   profile={profile}
+                  platformSeo={platformSeo}
                   onSaveHomepageConfig={(cfg) => onUpdateHomepageConfig && onUpdateHomepageConfig(cfg)}
                   onResetHomepageConfig={() => onResetHomepageConfig && onResetHomepageConfig()}
                   onPreviewHomepage={handleBackToPublic}
@@ -6628,8 +6788,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               )}
 
-              {/* TAB 7B: SETTING -> MANAJEMEN AKUN & ROLE */}
-              {effectiveTab === 'settings-users' && canManageSettings && (
+              {/* TAB 7B: SUPER ADMIN -> MANAJEMEN AKUN & ROLE */}
+              {effectiveTab === 'settings-users' && currentUser.role === 'Super Admin' && (
                 <UserManagementPanel
                   authToken={authToken}
                   currentUser={currentUser}
@@ -6639,7 +6799,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onProfileUpdated={(updated) => setCurrentUser(updated)}
                   onOpenAccountSecurity={() => {
                     setActiveTab('account-security');
-                    setOpenMenuGroup(null);
+                    setOpenMenuGroup(canManageSettings ? 'setting' : null);
                   }}
                 />
               )}
@@ -6666,6 +6826,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onUpdateSettings={onUpdateSettings}
                   onAddReminderLog={onAddReminderLog}
                   onFonnteGatewayUpdated={refreshIntegrationStatus}
+                />
+              )}
+
+              {/* TAB 7C-2: SETTING -> TAMPILAN DOKUMEN STUDIO (OVERRIDE PER TENANT) */}
+              {effectiveTab === 'settings-documents' && canManageSettings && (
+                <DocumentCustomizerPanel
+                  authToken={authToken}
+                  isSuperAdmin={currentUser.role === 'Super Admin'}
+                  activeTenantId={activeTenantIdState}
+                  tenantsList={tenantsList}
+                  profile={profile}
+                  settings={settings}
+                  globalDocumentTemplates={globalDocumentTemplates}
+                  bookings={bookings}
+                  cashAccounts={cashAccounts}
+                  paymentTransactions={paymentTransactions}
+                  serviceCategories={serviceCategories}
+                  onSaveSettings={onUpdateSettings}
+                  onSaveProfile={onUpdateProfile}
+                  defaultScope="tenant"
+                  lockTenantScope={true}
                 />
               )}
 
@@ -6749,6 +6930,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <SuperAdminContractsPanel authToken={authToken || ''} />
               )}
 
+              {/* TAB 7H: SUPER ADMIN -> CUSTOM TAMPILAN DOKUMEN GLOBAL & PER TENANT */}
+              {effectiveTab === 'super-admin-customizer' && currentUser.role === 'Super Admin' && (
+                <DocumentCustomizerPanel
+                  authToken={authToken}
+                  isSuperAdmin={true}
+                  activeTenantId={activeTenantIdState}
+                  tenantsList={tenantsList}
+                  profile={profile}
+                  settings={settings}
+                  globalDocumentTemplates={globalDocumentTemplates}
+                  bookings={bookings}
+                  cashAccounts={cashAccounts}
+                  paymentTransactions={paymentTransactions}
+                  serviceCategories={serviceCategories}
+                  onSaveSettings={onUpdateSettings}
+                  onSaveProfile={onUpdateProfile}
+                  defaultScope="global"
+                />
+              )}
+
               {/* TAB: STANDALONE CHANGELOG SISTEM (Read-only for non-Super Admin) */}
               {effectiveTab === 'settings-changelog' && (
                 <div className="space-y-3">
@@ -6819,8 +7020,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               )}
 
-              {effectiveTab === 'settings' && canManageSettings && (
+              {effectiveTab === 'settings' && currentUser.role === 'Super Admin' && (
                 <div className="max-w-4xl space-y-4">
+                  {/* Platform Default SEO & Share Image */}
+                  <PlatformSeoSettingsCard
+                    authToken={authToken}
+                    initialConfig={platformSeo}
+                    onUpdated={(next) => {
+                      store.setPlatformSeo(next);
+                      setPlatformSeo(next);
+                    }}
+                  />
+
                   {/* Supabase Section */}
                   <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -7130,8 +7341,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               )}
 
-              {/* DASHBOARD & CLIENT PORTAL: PILIH LAYANAN (BOOKING) */}
-              {effectiveTab === 'client-services' && (
+              {/* CLIENT PORTAL: PILIH LAYANAN (BOOKING) */}
+              {effectiveTab === 'client-services' && isClientRole && (
                 <div className="max-w-6xl">
                   <ServiceCheckoutCatalogPanel
                     packages={packages}
@@ -7164,6 +7375,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   }
                   return true;
                 });
+                const pagedClientBookings = paginateList(filteredClientBookings, tablePageSize, tablePage);
                 const hasCbFilters = Boolean(
                   tableDateFrom || tableDateTo || clientBookingSearch.trim() || clientBookingStatusFilter !== 'all'
                 );
@@ -7175,15 +7387,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     dateLabel="Rentang Tgl Acara"
                     dateFrom={tableDateFrom}
                     dateTo={tableDateTo}
-                    onDateFromChange={setTableDateFrom}
-                    onDateToChange={setTableDateTo}
+                    onDateFromChange={(v) => {
+                      setTableDateFrom(v);
+                      setTablePage(1);
+                    }}
+                    onDateToChange={(v) => {
+                      setTableDateTo(v);
+                      setTablePage(1);
+                    }}
                     searchValue={clientBookingSearch}
-                    onSearchChange={setClientBookingSearch}
+                    onSearchChange={(v) => {
+                      setClientBookingSearch(v);
+                      setTablePage(1);
+                    }}
                     searchPlaceholder="Cari kode booking, layanan, atau lokasi..."
                     filters={
                       <select
                         value={clientBookingStatusFilter}
-                        onChange={(e) => setClientBookingStatusFilter(e.target.value)}
+                        onChange={(e) => {
+                          setClientBookingStatusFilter(e.target.value);
+                          setTablePage(1);
+                        }}
                         className={ADMIN_SELECT_CLS}
                         aria-label="Filter Status Pesanan"
                       >
@@ -7194,31 +7418,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <option value="cancelled">Dibatalkan</option>
                       </select>
                     }
+                    pageSize={tablePageSize}
+                    onPageSizeChange={(size) => {
+                      setTablePageSize(size);
+                      setTablePage(1);
+                    }}
                     hasActiveFilters={hasCbFilters}
                     onReset={() => {
                       setTableDateFrom('');
                       setTableDateTo('');
                       setClientBookingSearch('');
                       setClientBookingStatusFilter('all');
+                      setTablePage(1);
                     }}
                     actions={
-                      <a
-                        href="/"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          handleBackToPublic();
-                        }}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('client-services')}
                         className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium whitespace-nowrap inline-flex items-center gap-1.5 shadow-xs transition-colors"
                       >
                         <Plus className="w-4 h-4" />
                         <span>Buat Booking Baru</span>
-                      </a>
+                      </button>
                     }
                   />
 
                   <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
                     <div className="divide-y divide-[#F0F0F0] text-xs">
-                      {filteredClientBookings.map((b) => (
+                      {pagedClientBookings.pagedItems.map((b) => (
                         <div
                           key={b.id}
                           className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -7257,15 +7484,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               {formatRupiah(b.totalPrice)}
                             </span>
                             <span
-                              className={`px-2.5 py-1 rounded text-[11px] font-medium capitalize ${
+                              className={`px-2.5 py-1 rounded text-[11px] font-medium ${
                                 b.status === 'confirmed'
                                   ? 'bg-[#F6FFED] text-[#389E0D]'
                                   : b.status === 'pending'
                                   ? 'bg-[#FFFBE6] text-[#D48806]'
-                                  : 'bg-[#F5F5F5] text-[#595959]'
+                                  : b.status === 'completed'
+                                  ? 'bg-[#E6F4FF] text-[#1677FF]'
+                                  : 'bg-[#FFF1F0] text-[#CF1322]'
                               }`}
                             >
-                              {b.status === 'confirmed' ? 'Dikonfirmasi' : b.status === 'pending' ? 'Menunggu DP' : b.status}
+                              {b.status === 'confirmed'
+                                ? 'Dikonfirmasi'
+                                : b.status === 'pending'
+                                ? 'Menunggu DP'
+                                : b.status === 'completed'
+                                ? 'Selesai'
+                                : 'Dibatalkan'}
                             </span>
                           </div>
                         </div>
@@ -7274,10 +7509,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="p-8 text-center text-[#8C8C8C]">
                           {hasCbFilters
                             ? 'Tidak ada pesanan yang cocok dengan filter.'
-                            : 'Belum ada pesanan yang terhubung dengan akun Anda. Gunakan email yang sama saat melakukan pemesanan di halaman beranda.'}
+                            : 'Belum ada pesanan yang terhubung dengan akun Anda. Gunakan email yang sama saat melakukan pemesanan.'}
                         </div>
                       )}
                     </div>
+                    <AdminPaginationFooter
+                      totalItems={filteredClientBookings.length}
+                      startIdx={pagedClientBookings.startIdx}
+                      endIdx={pagedClientBookings.endIdx}
+                      currentPage={pagedClientBookings.currentPage}
+                      totalPages={pagedClientBookings.totalPages}
+                      onPageChange={setTablePage}
+                    />
                   </div>
                 </div>
                 );
@@ -7505,8 +7748,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <Send className="w-3.5 h-3.5" />
                 <span>
                   {isSendingFonnte
-                    ? 'Mengirim via Fonnte...'
-                    : 'Kirim Otomatis via Fonnte Gateway'}
+                    ? 'Mengirim Pesan...'
+                    : 'Kirim Otomatis via WhatsApp'}
                 </span>
               </button>
 
@@ -7584,7 +7827,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               setPkgUploadError(
                                 err instanceof Error
                                   ? err.message
-                                  : 'Gagal mengunggah foto paket ke Cloudflare R2.'
+                                  : 'Gagal mengunggah foto paket. Silakan coba lagi.'
                               );
                             } finally {
                               e.target.value = '';
@@ -7873,7 +8116,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setPortUploadError(
                             err instanceof Error
                               ? err.message
-                              : 'Gagal mengunggah foto portofolio ke Cloudflare R2.'
+                              : 'Gagal mengunggah foto portofolio. Silakan coba lagi.'
                           );
                         } finally {
                           e.target.value = '';
@@ -7916,7 +8159,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setPortUploadError(
                             err instanceof Error
                               ? err.message
-                              : 'Gagal mengunggah foto Before ke Cloudflare R2.'
+                              : 'Gagal mengunggah foto Before. Silakan coba lagi.'
                           );
                         } finally {
                           e.target.value = '';

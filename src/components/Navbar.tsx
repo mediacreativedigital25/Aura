@@ -45,6 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const showPricingLink = homepageConfig?.pricing?.visible !== false;
   const showPortfolioLink = homepageConfig?.portfolio?.visible !== false;
+  const showClientAuth = homepageConfig?.showClientAuth === true;
 
   const handleAnchorScroll = (e: React.MouseEvent<HTMLAnchorElement>, targetId: string) => {
     const el = document.getElementById(targetId);
@@ -117,22 +118,24 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Zona Kanan: Ikon Keranjang, Login / Daftar, & Menu Ringkas Mobile */}
           <div className="flex items-center gap-2 shrink-0">
 
-            <a
-              href="/dashboard/"
-              onClick={(e) => {
-                e.preventDefault();
-                onOpenAdmin();
-              }}
-              className="h-9 px-3.5 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              title={
-                currentUser
-                  ? `Masuk sebagai ${currentUser.name} (${currentUser.role})`
-                  : 'Masuk atau Daftar Akun'
-              }
-            >
-              <User className="w-3.5 h-3.5 shrink-0" />
-              <span>{currentUser ? currentUser.name : 'Login / Daftar'}</span>
-            </a>
+            {(currentUser || showClientAuth) && (
+              <a
+                href={currentUser ? '/dashboard/' : '/auth/login'}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenAdmin();
+                }}
+                className="h-9 px-3.5 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                title={
+                  currentUser
+                    ? `Masuk sebagai ${currentUser.name} (${currentUser.role})`
+                    : 'Masuk atau Daftar Akun'
+                }
+              >
+                <User className="w-3.5 h-3.5 shrink-0" />
+                <span>{currentUser ? currentUser.name : 'Login / Daftar'}</span>
+              </a>
+            )}
 
             {(showPricingLink || showPortfolioLink || Boolean(onOpenOrderTracker)) && (
               <button

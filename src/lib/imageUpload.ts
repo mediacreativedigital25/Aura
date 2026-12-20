@@ -26,7 +26,7 @@ export function readAndCompressImage(
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!file.type.startsWith('image/')) {
-      reject(new Error('File yang dipilih harus berupa gambar (JPG, PNG, WebP, GIF, SVG).'));
+      reject(new Error('File yang dipilih harus berupa gambar yang valid (JPG, PNG, atau GIF).'));
       return;
     }
 
@@ -52,7 +52,7 @@ export function readAndCompressImage(
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          reject(new Error('Browser tidak dapat memproses konversi gambar ke format WebP.'));
+          reject(new Error('Browser tidak dapat memproses gambar ini.'));
           return;
         }
 
@@ -64,7 +64,7 @@ export function readAndCompressImage(
         if (!isWebpDataUrl(webpDataUrl)) {
           reject(
             new Error(
-              'Gagal mengonversi gambar ke format WebP. Gunakan browser modern yang mendukung WebP.'
+              'Gagal memproses gambar. Silakan coba menggunakan browser versi terbaru.'
             )
           );
           return;
@@ -100,7 +100,7 @@ export async function uploadMediaAsset(
   );
 
   if (!isWebpDataUrl(webpDataUrl)) {
-    throw new Error('Konversi gambar ke WebP wajib berhasil sebelum disimpan ke R2.');
+    throw new Error('Gagal memproses gambar sebelum diunggah.');
   }
 
   const token = options?.authToken || getAuthToken();
@@ -120,7 +120,7 @@ export async function uploadMediaAsset(
     throw new Error(
       String(
         data?.error ||
-          `Gagal mengunggah gambar WebP ke Cloudflare R2 (HTTP ${res.status}). Pastikan integrasi R2 sudah aktif.`
+          'Gagal mengunggah gambar. Pastikan layanan penyimpanan media sedang aktif.'
       )
     );
   }
@@ -154,7 +154,7 @@ export async function uploadPublicMediaAsset(
   );
 
   if (!isWebpDataUrl(webpDataUrl)) {
-    throw new Error('Konversi gambar ke WebP wajib berhasil sebelum disimpan ke R2.');
+    throw new Error('Gagal memproses gambar sebelum diunggah.');
   }
 
   const res = await fetch('/api/public/media/upload', {
@@ -177,7 +177,7 @@ export async function uploadPublicMediaAsset(
     throw new Error(
       String(
         data?.error ||
-          `Gagal mengunggah gambar WebP ke Cloudflare R2 (HTTP ${res.status}). Hubungi admin studio.`
+          'Gagal mengunggah gambar. Silakan coba lagi atau hubungi admin bisnis.'
       )
     );
   }

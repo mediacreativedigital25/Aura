@@ -504,7 +504,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       setUrl(uploaded.url);
     } catch (err: unknown) {
       setStepError(
-        err instanceof Error ? err.message : 'Gagal mengunggah gambar ke Cloudflare R2.'
+        err instanceof Error ? err.message : 'Gagal mengunggah gambar. Silakan coba lagi.'
       );
     } finally {
       setLoading(false);
@@ -577,7 +577,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     }
 
     if (!termsAccepted) {
-      setStepError('Mohon centang persetujuan Syarat & Ketentuan Studio sebelum mengunci jadwal.');
+      setStepError('Mohon centang persetujuan Syarat & Ketentuan Layanan sebelum mengunci jadwal.');
       return;
     }
 
@@ -635,7 +635,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         paymentMethod === 'virtual_account'
           ? `Virtual Account ${selectedBank?.name || 'BCA / Mandiri'}`
           : paymentMethod === 'qris'
-          ? selectedQris?.name || 'QRIS Studio'
+          ? selectedQris?.name || 'QRIS Resmi'
           : selectedBank
           ? `${selectedBank.name}${selectedBank.accountNumber ? ` (${selectedBank.accountNumber})` : ''}`
           : undefined;
@@ -737,7 +737,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             recipientPhone: newBooking.clientPhone,
             recipientName: newBooking.clientName,
             status: 'delivered',
-            snippet: `Notifikasi pesanan dibuat terkirim via Fonnte (${newBooking.soCode || newBooking.bookingCode})`,
+            snippet: `Notifikasi pesanan dibuat terkirim via WhatsApp otomatis (${newBooking.soCode || newBooking.bookingCode})`,
           });
         }
       }
@@ -746,7 +746,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       if (savedToDb === false) {
         setStepError(
           store.getSyncStatus().dbSyncError ||
-            'Gagal menyimpan pesanan langsung ke database. Periksa koneksi database dan coba lagi.'
+            'Gagal menyimpan pesanan. Periksa koneksi internet Anda dan coba lagi.'
         );
         return;
       }
@@ -873,11 +873,14 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     </div>
   );
 
+  const cleanedTerms = Array.isArray(profile.termsAndConditions)
+    ? profile.termsAndConditions.map((t) => String(t || '').trim()).filter(Boolean)
+    : [];
   const termsList =
-    Array.isArray(profile.termsAndConditions) && profile.termsAndConditions.length > 0
-      ? profile.termsAndConditions
+    cleanedTerms.length > 0
+      ? cleanedTerms
       : [
-          'Pembayaran DP 30% mengikat dan mengunci slot jadwal Anda di kalender studio.',
+          `Pembayaran DP ${dpPercentage}% mengikat dan mengunci slot jadwal Anda di sistem kalender kami.`,
           'Pelunasan wajib dilakukan selambat-lambatnya H-3 sebelum hari pelaksanaan acara.',
           'Reschedule jadwal diperkenankan maksimal 1x hingga H-14 sebelum acara sesuai ketersediaan slot.',
         ];
@@ -912,7 +915,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         <div className="mb-6 sm:mb-7 flex flex-col md:flex-row md:items-end md:justify-between gap-4 pb-5 border-b border-stone-200/80">
           <div>
             <h1 className="font-serif text-2xl sm:text-3xl font-normal text-stone-900 [text-wrap:balance]">
-              Formulir Pemesanan Layanan Studio
+              Formulir Pemesanan Layanan
             </h1>
             <p className="text-xs sm:text-sm text-stone-500 mt-1">
               Lengkapi rincian acara dan kunci jadwal Anda dalam 3 langkah terstruktur.
@@ -1737,7 +1740,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                     {/* Catatan Lapangan Umum */}
                     <div>
                       <label className="block text-[11px] font-semibold text-stone-700 mb-1">
-                        Catatan Tambahan untuk Tim Studio (Opsional)
+                        Catatan Tambahan untuk Tim Pelaksana (Opsional)
                       </label>
                       <textarea
                         rows={2}
@@ -1973,7 +1976,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                               <strong className="financial-amount font-semibold text-stone-900">
                                 {formatRupiah(amountDueNow)}
                               </strong>{' '}
-                              ke rekening resmi studio berikut. Setelah SO terbentuk, unggah bukti transfer pada tab Pembayaran.
+                              ke rekening resmi berikut. Setelah SO terbentuk, unggah bukti transfer pada tab Pembayaran.
                             </p>
                             <div className="space-y-2">
                               {bankAccounts.map((b) => {
@@ -2183,7 +2186,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                               }}
                               className="font-semibold text-stone-900 underline hover:text-amber-900"
                             >
-                              Syarat &amp; Ketentuan Studio
+                              Syarat &amp; Ketentuan Layanan
                             </button>{' '}
                             mengenai ketentuan pembayaran DP ({dpPercentage}%), pelunasan, dan reschedule jadwal.
                           </span>

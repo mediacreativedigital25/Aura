@@ -125,6 +125,44 @@ interface EdgeChangelogEntry {
   items: EdgeChangelogItem[];
 }
 
+interface EdgeDocumentStyleTemplate {
+  preset: 'classic' | 'modern' | 'editorial' | 'compact';
+  paperSize: 'a4' | 'a5' | 'thermal80';
+  accentColor: string;
+  fontFamily: 'sans' | 'serif' | 'dm' | 'mono';
+  headerLayout: 'split' | 'centered' | 'minimal';
+  showLogo: boolean;
+  customLogoUrl?: string;
+  headerSubtitle?: string;
+  headerNote?: string;
+  showStamp: boolean;
+  stampUrl?: string;
+  stampLabel?: string;
+  showSignature: boolean;
+  signatureUrl?: string;
+  signerName?: string;
+  signerTitle?: string;
+  footerNote?: string;
+  showBankDetails: boolean;
+  showTerms: boolean;
+  showLineItemNotes: boolean;
+}
+
+interface EdgeGlobalDocumentTemplatesConfig {
+  invoice: EdgeDocumentStyleTemplate;
+  financialReport: EdgeDocumentStyleTemplate;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+interface EdgeTenantDocumentTemplatesOverride {
+  useCustomInvoice?: boolean;
+  invoice?: Partial<EdgeDocumentStyleTemplate>;
+  useCustomFinancialReport?: boolean;
+  financialReport?: Partial<EdgeDocumentStyleTemplate>;
+  updatedAt?: string;
+}
+
 interface IntegrationRuntimeConfig {
   supabaseUrl: string;
   supabaseAnonKey: string;
@@ -136,6 +174,7 @@ interface IntegrationRuntimeConfig {
   autoSendReminderH3: boolean;
   autoSendReminderH1: boolean;
   messageTemplates: MessageTemplatesMap;
+  documentTemplatesOverride: EdgeTenantDocumentTemplatesOverride;
   changelogs: EdgeChangelogEntry[];
   hasTenantFonnteToken: boolean;
   tenantFonnteTokenMasked: string;
@@ -356,7 +395,7 @@ _{atelierName}_
 
 Halo Kak *{clientName}*, tagihan untuk pesanan #{inCode} (*{serviceName}*) sebesar *{remainingPayment}* saat ini telah melewati jatuh tempo *{overdueDays} hari*.
 
-Sesuai ketentuan studio, mohon konfirmasi penyelesaian atau kepastian jadwal selambat-lambatnya 2x24 jam agar slot tanggal *{eventDate}* tidak dialihkan secara otomatis.
+Sesuai ketentuan layanan, mohon konfirmasi penyelesaian atau kepastian jadwal selambat-lambatnya 2x24 jam agar slot tanggal *{eventDate}* tidak dialihkan secara otomatis.
 
 Silakan hubungi admin kami di wa.me/{whatsappNumber} untuk koordinasi lebih lanjut. Terima kasih.`,
   },
@@ -574,6 +613,16 @@ function buildSessionCookieHeader(
     useCrossSite ? 'Partitioned' : '',
   ].filter(Boolean);
   return attrs.join('; ');
+}
+
+function buildClearSessionCookieHeaders(): string[] {
+  const base = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+  return [
+    `${base}; SameSite=Lax`,
+    `${base}; Secure; SameSite=Lax`,
+    `${base}; Secure; SameSite=None`,
+    `${base}; Secure; SameSite=None; Partitioned`,
+  ];
 }
 
 function extractTokenFromEdgeRequest(request: Request): {
@@ -1132,7 +1181,7 @@ function mapTenantRowToRecord(row: Record<string, unknown>): TenantServerRecord 
     id: sanitizeTenantId(row.id),
     tenantCode: rowCode,
     slug: sanitizeTenantId(row.slug || row.id),
-    name: String(row.name || 'Studio MUA').trim(),
+    name: String(row.name || 'Mitra Bisnis').trim(),
     domains: normalizeDomainsList(row.domains),
     primaryDomain: row.primary_domain
       ? normalizeDomainHost(String(row.primary_domain)) || undefined
@@ -1200,22 +1249,110 @@ async function listTenantsFromEdgeDb(env: PagesEnv): Promise<TenantServerRecord[
   }
 }
 
-async function resolveTenantByEdgeRequest(params: {
+type EdgeTenantMatchKind =
+  | 'exact_id'
+  | 'exact_slug'
+  | 'exact_domain'
+  | 'subdomain'
+  | 'platform_default'
+  | 'unknown_slug'
+  | 'unregistered';
+
+interface EdgeTenantMatchResult {
+  tenant: TenantServerRecord;
+  isRegistered: boolean;
+  isUnknownSlug: boolean;
+  matchKind: EdgeTenantMatchKind;
+}
+
+function isTrustedPlatformHostEdge(rawHost: string, env: PagesEnv): boolean {
+  const cleanHost = String(rawHost || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/:\d+$/, '');
+  if (!cleanHost) return false;
+  if (
+    cleanHost === 'localhost' ||
+    cleanHost === '127.0.0.1' ||
+    cleanHost === '[::1]' ||
+    cleanHost === '::1'
+  ) {
+    return true;
+  }
+  if (cleanHost === PRIMARY_PLATFORM_DOMAIN || cleanHost === `www.${PRIMARY_PLATFORM_DOMAIN}`) {
+    return true;
+  }
+  if (cleanHost.endsWith('.run.app') || cleanHost.endsWith('.pages.dev')) {
+    return true;
+  }
+  const appUrlRaw = String(env.APP_URL || '').trim();
+  if (appUrlRaw) {
+    try {
+      const appHost = new URL(appUrlRaw).hostname.toLowerCase();
+      if (cleanHost === appHost || cleanHost === `www.${appHost}`) {
+        return true;
+      }
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+  return false;
+}
+
+async function resolveTenantMatchByEdgeRequest(params: {
   env: PagesEnv;
   host?: string;
   slugOverride?: string;
   tenantIdOverride?: string;
-}): Promise<TenantServerRecord> {
+}): Promise<EdgeTenantMatchResult> {
   const tenants = await listTenantsFromEdgeDb(params.env);
+  const defaultTenant = tenants.find((t) => t.id === 'default') || DEFAULT_TENANT_RECORD;
+
   if (params.tenantIdOverride) {
     const tid = sanitizeTenantId(params.tenantIdOverride);
     const matched = tenants.find((t) => t.id === tid);
-    if (matched) return matched;
+    if (matched) {
+      return {
+        tenant: matched,
+        isRegistered: true,
+        isUnknownSlug: false,
+        matchKind: 'exact_id',
+      };
+    }
+    return {
+      tenant: defaultTenant,
+      isRegistered: false,
+      isUnknownSlug: true,
+      matchKind: 'unknown_slug',
+    };
   }
+
   if (params.slugOverride) {
     const slug = sanitizeTenantId(params.slugOverride);
+    if (!slug) {
+      return {
+        tenant: defaultTenant,
+        isRegistered: false,
+        isUnknownSlug: true,
+        matchKind: 'unknown_slug',
+      };
+    }
     const matched = tenants.find((t) => t.slug === slug || t.id === slug);
-    if (matched) return matched;
+    if (matched) {
+      return {
+        tenant: matched,
+        isRegistered: true,
+        isUnknownSlug: false,
+        matchKind: 'exact_slug',
+      };
+    }
+    return {
+      tenant: defaultTenant,
+      isRegistered: false,
+      isUnknownSlug: true,
+      matchKind: 'unknown_slug',
+    };
   }
 
   const rawHost = String(params.host || '')
@@ -1223,7 +1360,13 @@ async function resolveTenantByEdgeRequest(params: {
     .trim()
     .toLowerCase()
     .replace(/:\d+$/, '');
-  if (rawHost && rawHost !== 'localhost' && !rawHost.startsWith('127.0.0.1')) {
+  if (
+    rawHost &&
+    rawHost !== 'localhost' &&
+    !rawHost.startsWith('127.0.0.1') &&
+    rawHost !== '[::1]' &&
+    rawHost !== '::1'
+  ) {
     const noWww = rawHost.startsWith('www.') ? rawHost.slice(4) : rawHost;
     const withWww = rawHost.startsWith('www.') ? rawHost : `www.${rawHost}`;
     const byDomain = tenants.find((t) => {
@@ -1232,19 +1375,83 @@ async function resolveTenantByEdgeRequest(params: {
       }
       return t.domains.some((d) => d === rawHost || d === noWww || d === withWww);
     });
-    if (byDomain) return byDomain;
+    if (byDomain) {
+      return {
+        tenant: byDomain,
+        isRegistered: true,
+        isUnknownSlug: false,
+        matchKind: 'exact_domain',
+      };
+    }
 
-    const parts = noWww.split('.').filter(Boolean);
-    if (parts.length >= 3) {
-      const subSlug = sanitizeTenantId(parts[0]);
-      if (subSlug && subSlug !== 'www' && subSlug !== 'app' && subSlug !== 'api' && subSlug !== 'aura') {
-        const bySub = tenants.find((t) => t.slug === subSlug && t.id !== 'default');
-        if (bySub) return bySub;
+    if (!rawHost.endsWith('.run.app') && !rawHost.endsWith('.pages.dev')) {
+      const parts = noWww.split('.').filter(Boolean);
+      if (parts.length >= 3) {
+        const subSlug = sanitizeTenantId(parts[0]);
+        if (
+          subSlug &&
+          subSlug !== 'www' &&
+          subSlug !== 'app' &&
+          subSlug !== 'api' &&
+          subSlug !== 'aura'
+        ) {
+          const bySub = tenants.find((t) => t.slug === subSlug && t.id !== 'default');
+          if (bySub) {
+            return {
+              tenant: bySub,
+              isRegistered: true,
+              isUnknownSlug: false,
+              matchKind: 'subdomain',
+            };
+          }
+        }
       }
     }
   }
 
-  return tenants.find((t) => t.id === 'default') || DEFAULT_TENANT_RECORD;
+  if (isTrustedPlatformHostEdge(rawHost, params.env)) {
+    return {
+      tenant: defaultTenant,
+      isRegistered: true,
+      isUnknownSlug: false,
+      matchKind: 'platform_default',
+    };
+  }
+
+  return {
+    tenant: defaultTenant,
+    isRegistered: false,
+    isUnknownSlug: false,
+    matchKind: 'unregistered',
+  };
+}
+
+async function resolveTenantByEdgeRequest(params: {
+  env: PagesEnv;
+  host?: string;
+  slugOverride?: string;
+  tenantIdOverride?: string;
+}): Promise<TenantServerRecord> {
+  const result = await resolveTenantMatchByEdgeRequest(params);
+  return result.tenant;
+}
+
+async function resolveDomainTenantMatchEdge(
+  request: Request,
+  env: PagesEnv,
+  url: URL
+): Promise<EdgeTenantMatchResult> {
+  const host = String(
+    request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host || ''
+  );
+  const slugOverride =
+    String(url.searchParams.get('tenant') || '').trim() ||
+    String(request.headers.get('x-tenant-slug') || '').trim();
+  return resolveTenantMatchByEdgeRequest({
+    env,
+    host,
+    slugOverride: slugOverride || undefined,
+  });
 }
 
 async function resolveDomainTenantEdge(
@@ -1252,17 +1459,8 @@ async function resolveDomainTenantEdge(
   env: PagesEnv,
   url: URL
 ): Promise<TenantServerRecord> {
-  const host = String(
-    request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host || ''
-  );
-  const slugOverride =
-    String(url.searchParams.get('tenant') || '').trim() ||
-    String(request.headers.get('x-tenant-slug') || '').trim();
-  return resolveTenantByEdgeRequest({
-    env,
-    host,
-    slugOverride: slugOverride || undefined,
-  });
+  const match = await resolveDomainTenantMatchEdge(request, env, url);
+  return match.tenant;
 }
 
 async function resolveEffectiveTenantEdge(
@@ -1275,8 +1473,12 @@ async function resolveEffectiveTenantEdge(
   effectiveTenant: TenantServerRecord;
   effectiveTenantId: string;
   userMatchesDomain: boolean;
+  domainMatch: EdgeTenantMatchResult;
+  tenantExists: boolean;
+  conflictingTenantHeader: boolean;
 }> {
-  const domainTenant = await resolveDomainTenantEdge(request, env, url);
+  const domainMatch = await resolveDomainTenantMatchEdge(request, env, url);
+  const domainTenant = domainMatch.tenant;
   const tenants = await listTenantsFromEdgeDb(env);
   const requestedTenantIdHeader = String(request.headers.get('x-tenant-id') || '').trim();
   const explicitSlug =
@@ -1293,6 +1495,9 @@ async function resolveEffectiveTenantEdge(
           effectiveTenant: target,
           effectiveTenantId: target.id,
           userMatchesDomain: true,
+          domainMatch,
+          tenantExists: true,
+          conflictingTenantHeader: false,
         };
       }
     }
@@ -1301,26 +1506,44 @@ async function resolveEffectiveTenantEdge(
       effectiveTenant: domainTenant,
       effectiveTenantId: domainTenant.id,
       userMatchesDomain: true,
+      domainMatch,
+      tenantExists: true,
+      conflictingTenantHeader: false,
     };
   }
 
   if (authUser) {
     const userTid = sanitizeTenantId(authUser.tenant_id);
+    const matchedTenant = tenants.find((t) => t.id === userTid);
+    const tenantExists = Boolean(matchedTenant) || userTid === 'default';
     const userTenant =
-      tenants.find((t) => t.id === userTid) ||
+      matchedTenant ||
       ({
         ...DEFAULT_TENANT_RECORD,
         id: userTid,
         slug: userTid,
       } as TenantServerRecord);
 
-    const hasExplicitNonDefaultDomain = domainTenant.id !== 'default' || Boolean(explicitSlug);
-    const matchesDomain = !hasExplicitNonDefaultDomain || domainTenant.id === userTid;
+    const conflictingTenantHeader = Boolean(
+      requestedTenantIdHeader && sanitizeTenantId(requestedTenantIdHeader) !== userTid
+    );
+
+    const matchesDomain =
+      tenantExists &&
+      domainMatch.isRegistered &&
+      !domainMatch.isUnknownSlug &&
+      !conflictingTenantHeader &&
+      (domainTenant.id === userTid ||
+        (!explicitSlug && domainMatch.matchKind === 'platform_default' && userTid === 'default'));
+
     return {
       domainTenant,
       effectiveTenant: matchesDomain ? userTenant : domainTenant,
       effectiveTenantId: matchesDomain ? userTid : domainTenant.id,
       userMatchesDomain: matchesDomain,
+      domainMatch,
+      tenantExists,
+      conflictingTenantHeader,
     };
   }
 
@@ -1329,6 +1552,9 @@ async function resolveEffectiveTenantEdge(
     effectiveTenant: domainTenant,
     effectiveTenantId: domainTenant.id,
     userMatchesDomain: false,
+    domainMatch,
+    tenantExists: domainMatch.isRegistered,
+    conflictingTenantHeader: false,
   };
 }
 
@@ -1950,6 +2176,9 @@ async function readIntegrationConfig(
     autoSendReminderH3: saved.autoSendReminderH3 ?? templates.reminder_h3.enabled,
     autoSendReminderH1: saved.autoSendReminderH1 ?? templates.reminder_h1.enabled,
     messageTemplates: templates,
+    documentTemplatesOverride: sanitizeEdgeTenantDocumentTemplatesOverride(
+      saved.documentTemplatesOverride
+    ),
     changelogs: sanitizeEdgeChangelogs(saved.changelogs),
     hasTenantFonnteToken: Boolean(rawTenantToken),
     tenantFonnteTokenMasked: maskSecretToken(rawTenantToken),
@@ -2007,12 +2236,12 @@ const DEFAULT_EDGE_PLATFORM_SERVICES: EdgePlatformServicePlan[] = [
     yearlyPrice: 1490000,
     yearlyMinDuration: 1,
     description:
-      'Paket untuk studio rias & dekorasi pemula dengan subdomain bawaan. Lebih hemat jika berlangganan tahunan sekaligus.',
+      'Paket untuk bisnis rias & dekorasi pemula dengan subdomain bawaan. Lebih hemat jika berlangganan tahunan sekaligus.',
     features: [
-      'Subdomain studio khusus (studio.domain)',
+      'Subdomain bisnis khusus (bisnis.domain)',
       'Manajemen Sales Order, Booking & Invoice PDF',
       'Kalender Jadwal & Katalog Layanan',
-      'Notifikasi WhatsApp Fonnte Default Penyedia',
+      'Notifikasi WhatsApp Otomatis Default Platform',
     ],
     isPopular: false,
     isActive: true,
@@ -2030,11 +2259,11 @@ const DEFAULT_EDGE_PLATFORM_SERVICES: EdgePlatformServicePlan[] = [
     yearlyPrice: 3500000,
     yearlyMinDuration: 1,
     description:
-      'Paket favorit dengan custom domain studio, token WhatsApp Fonnte sendiri, dan storage R2. Hemat 2 bulan dengan paket tahunan.',
+      'Paket favorit dengan domain kustom bisnis, WhatsApp otomatis sendiri, dan penyimpanan media cloud. Hemat 2 bulan dengan paket tahunan.',
     features: [
-      'Custom Domain Studio Sendiri (CNAME / Domain Pribadi)',
-      'Token WhatsApp Fonnte Studio Sendiri + Fallback Penyedia',
-      'Penyimpanan Portofolio & Bukti Transfer Cloudflare R2',
+      'Domain Kustom Bisnis Sendiri',
+      'Notifikasi WhatsApp Bisnis Sendiri + Default Platform',
+      'Penyimpanan Portofolio & Bukti Transfer Cloud',
       'Multi-Admin & Kontrol Role Tim',
       'Laporan Keuangan, Kas/Bank & Pengeluaran',
     ],
@@ -2057,7 +2286,7 @@ const DEFAULT_EDGE_PLATFORM_SERVICES: EdgePlatformServicePlan[] = [
       'Solusi lengkap skala enterprise & multi-tim untuk manajemen atelier wedding bervolume tinggi.',
     features: [
       'Unlimited Sales Order, Katalog Paket & Galeri Portofolio',
-      'Kapasitas Penuh Media Cloudflare R2 & Custom Public Domain',
+      'Kapasitas Penuh Penyimpanan Media & Domain Kustom',
       'Kustomisasi Penuh Homepage Builder & Template Pesan',
       'Dukungan Prioritas & Pendampingan Sistem 24/7',
     ],
@@ -2734,6 +2963,293 @@ async function writeEdgePlatformBillingConfig(
   return next;
 }
 
+const DEFAULT_EDGE_INVOICE_TPL: EdgeDocumentStyleTemplate = {
+  preset: 'classic',
+  paperSize: 'a4',
+  accentColor: '#1C1917',
+  fontFamily: 'sans',
+  headerLayout: 'split',
+  showLogo: true,
+  customLogoUrl: '',
+  headerSubtitle: 'Atelier Dekorasi & Tata Rias Pengantin',
+  headerNote: '',
+  showStamp: false,
+  stampUrl: '',
+  stampLabel: 'DOKUMEN RESMI',
+  showSignature: true,
+  signatureUrl: '',
+  signerName: '',
+  signerTitle: 'Penanggung Jawab / Pimpinan',
+  footerNote: 'Terima kasih telah mempercayakan momen berharga Anda bersama kami.',
+  showBankDetails: true,
+  showTerms: true,
+  showLineItemNotes: true,
+};
+
+const DEFAULT_EDGE_REPORT_TPL: EdgeDocumentStyleTemplate = {
+  preset: 'modern',
+  paperSize: 'a4',
+  accentColor: '#1677FF',
+  fontFamily: 'sans',
+  headerLayout: 'split',
+  showLogo: true,
+  customLogoUrl: '',
+  headerSubtitle: 'Laporan Keuangan & Arus Kas',
+  headerNote: 'Dokumen ringkasan arus kas, piutang, dan performa layanan.',
+  showStamp: false,
+  stampUrl: '',
+  stampLabel: 'VERIFIKASI KEUANGAN',
+  showSignature: true,
+  signatureUrl: '',
+  signerName: '',
+  signerTitle: 'Penanggung Jawab Keuangan',
+  footerNote: 'Dicetak otomatis dari sistem administrasi bisnis.',
+  showBankDetails: false,
+  showTerms: false,
+  showLineItemNotes: true,
+};
+
+function sanitizeEdgeDocUrl(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return '';
+  if (s.startsWith('/api/media/')) return s.slice(0, 500);
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(s)) {
+    return s.slice(0, 350000);
+  }
+  return sanitizeEdgeDisplayUrl(s) || '';
+}
+
+function sanitizeEdgeDocStyle(
+  raw: unknown,
+  fallback: EdgeDocumentStyleTemplate
+): EdgeDocumentStyleTemplate {
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const preset =
+    o.preset === 'classic' || o.preset === 'modern' || o.preset === 'editorial' || o.preset === 'compact'
+      ? o.preset
+      : fallback.preset;
+  const paperSize =
+    o.paperSize === 'a4' || o.paperSize === 'a5' || o.paperSize === 'thermal80'
+      ? o.paperSize
+      : fallback.paperSize;
+  const fontFamily =
+    o.fontFamily === 'sans' || o.fontFamily === 'serif' || o.fontFamily === 'dm' || o.fontFamily === 'mono'
+      ? o.fontFamily
+      : fallback.fontFamily;
+  const headerLayout =
+    o.headerLayout === 'split' || o.headerLayout === 'centered' || o.headerLayout === 'minimal'
+      ? o.headerLayout
+      : fallback.headerLayout;
+  const rawHex = typeof o.accentColor === 'string' ? o.accentColor.trim() : '';
+  const accentColor = /^#[0-9a-fA-F]{3,6}$/.test(rawHex) ? rawHex.toUpperCase() : fallback.accentColor;
+
+  return {
+    preset,
+    paperSize,
+    accentColor,
+    fontFamily,
+    headerLayout,
+    showLogo: o.showLogo !== undefined ? Boolean(o.showLogo) : fallback.showLogo,
+    customLogoUrl:
+      o.customLogoUrl !== undefined ? sanitizeEdgeDocUrl(o.customLogoUrl) : fallback.customLogoUrl || '',
+    headerSubtitle:
+      o.headerSubtitle !== undefined
+        ? String(o.headerSubtitle || '').trim().slice(0, 140)
+        : fallback.headerSubtitle || '',
+    headerNote:
+      o.headerNote !== undefined
+        ? String(o.headerNote || '').trim().slice(0, 240)
+        : fallback.headerNote || '',
+    showStamp: o.showStamp !== undefined ? Boolean(o.showStamp) : fallback.showStamp,
+    stampUrl: o.stampUrl !== undefined ? sanitizeEdgeDocUrl(o.stampUrl) : fallback.stampUrl || '',
+    stampLabel:
+      o.stampLabel !== undefined
+        ? String(o.stampLabel || '').trim().slice(0, 48)
+        : fallback.stampLabel || '',
+    showSignature: o.showSignature !== undefined ? Boolean(o.showSignature) : fallback.showSignature,
+    signatureUrl:
+      o.signatureUrl !== undefined ? sanitizeEdgeDocUrl(o.signatureUrl) : fallback.signatureUrl || '',
+    signerName:
+      o.signerName !== undefined
+        ? String(o.signerName || '').trim().slice(0, 100)
+        : fallback.signerName || '',
+    signerTitle:
+      o.signerTitle !== undefined
+        ? String(o.signerTitle || '').trim().slice(0, 100)
+        : fallback.signerTitle || '',
+    footerNote:
+      o.footerNote !== undefined
+        ? String(o.footerNote || '').trim().slice(0, 280)
+        : fallback.footerNote || '',
+    showBankDetails: o.showBankDetails !== undefined ? Boolean(o.showBankDetails) : fallback.showBankDetails,
+    showTerms: o.showTerms !== undefined ? Boolean(o.showTerms) : fallback.showTerms,
+    showLineItemNotes:
+      o.showLineItemNotes !== undefined ? Boolean(o.showLineItemNotes) : fallback.showLineItemNotes,
+  };
+}
+
+function sanitizeEdgeGlobalDocumentTemplatesConfig(raw: unknown): EdgeGlobalDocumentTemplatesConfig {
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    invoice: sanitizeEdgeDocStyle(o.invoice, DEFAULT_EDGE_INVOICE_TPL),
+    financialReport: sanitizeEdgeDocStyle(o.financialReport, DEFAULT_EDGE_REPORT_TPL),
+    updatedAt: typeof o.updatedAt === 'string' ? o.updatedAt : undefined,
+    updatedBy: typeof o.updatedBy === 'string' ? o.updatedBy.slice(0, 100) : undefined,
+  };
+}
+
+function sanitizeEdgeTenantDocumentTemplatesOverride(
+  raw: unknown
+): EdgeTenantDocumentTemplatesOverride {
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    useCustomInvoice: Boolean(o.useCustomInvoice),
+    invoice:
+      o.invoice && typeof o.invoice === 'object'
+        ? sanitizeEdgeDocStyle(o.invoice, DEFAULT_EDGE_INVOICE_TPL)
+        : undefined,
+    useCustomFinancialReport: Boolean(o.useCustomFinancialReport),
+    financialReport:
+      o.financialReport && typeof o.financialReport === 'object'
+        ? sanitizeEdgeDocStyle(o.financialReport, DEFAULT_EDGE_REPORT_TPL)
+        : undefined,
+    updatedAt: typeof o.updatedAt === 'string' ? o.updatedAt : undefined,
+  };
+}
+
+async function readEdgePlatformDocumentTemplatesConfig(
+  env: PagesEnv
+): Promise<EdgeGlobalDocumentTemplatesConfig> {
+  const saved = (await readRawIntegrationState(env, 'default')) as unknown as Record<string, unknown>;
+  if (saved.globalDocumentTemplates && typeof saved.globalDocumentTemplates === 'object') {
+    return sanitizeEdgeGlobalDocumentTemplatesConfig(saved.globalDocumentTemplates);
+  }
+  return sanitizeEdgeGlobalDocumentTemplatesConfig({});
+}
+
+async function writeEdgePlatformDocumentTemplatesConfig(
+  env: PagesEnv,
+  input: unknown,
+  updatedBy?: string
+): Promise<EdgeGlobalDocumentTemplatesConfig> {
+  const sb = getSupabaseServerCreds(env);
+  if (!sb) {
+    throw new Error('Database Supabase belum terhubung di server.');
+  }
+  const sanitized = sanitizeEdgeGlobalDocumentTemplatesConfig(input);
+  const next: EdgeGlobalDocumentTemplatesConfig = {
+    ...sanitized,
+    updatedAt: new Date().toISOString(),
+    updatedBy: updatedBy ? String(updatedBy).trim().slice(0, 100) : sanitized.updatedBy,
+  };
+  const existingRows = await sbSelect(
+    sb.url,
+    sb.serviceKey,
+    'mua_atelier_config',
+    'id=eq.default&select=*'
+  ).catch(() => []);
+  const row = existingRows[0] || {};
+  const existingIntegrationCfg =
+    row.integration_config && typeof row.integration_config === 'object'
+      ? (row.integration_config as Record<string, unknown>)
+      : {};
+  await sbUpsert(sb.url, sb.serviceKey, 'mua_atelier_config', [
+    {
+      id: 'default',
+      tenant_id: 'default',
+      profile:
+        row.profile && typeof row.profile === 'object'
+          ? row.profile
+          : { atelierName: 'Aura Atelier Makeup' },
+      homepage_config:
+        row.homepage_config && typeof row.homepage_config === 'object' ? row.homepage_config : {},
+      integration_config: {
+        ...existingIntegrationCfg,
+        globalDocumentTemplates: next,
+      },
+      updated_at: new Date().toISOString(),
+    },
+  ]);
+  return next;
+}
+
+interface EdgePlatformSeoConfig {
+  defaultOgImage: string;
+  defaultTitleSuffix: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+function sanitizeEdgePlatformSeoConfig(raw: unknown): EdgePlatformSeoConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const rawImage = typeof obj.defaultOgImage === 'string' ? obj.defaultOgImage.trim() : '';
+  const safeImage =
+    rawImage && !/^data:/i.test(rawImage) ? sanitizeEdgeDisplayUrl(rawImage) || '' : '';
+  return {
+    defaultOgImage: safeImage,
+    defaultTitleSuffix:
+      typeof obj.defaultTitleSuffix === 'string'
+        ? obj.defaultTitleSuffix.trim().slice(0, 80)
+        : '',
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined,
+    updatedBy: typeof obj.updatedBy === 'string' ? obj.updatedBy : undefined,
+  };
+}
+
+async function readEdgePlatformSeoConfig(env: PagesEnv): Promise<EdgePlatformSeoConfig> {
+  const saved = (await readRawIntegrationState(env, 'default')) as unknown as Record<string, unknown>;
+  if (saved.platformSeo && typeof saved.platformSeo === 'object') {
+    return sanitizeEdgePlatformSeoConfig(saved.platformSeo);
+  }
+  return sanitizeEdgePlatformSeoConfig({});
+}
+
+async function writeEdgePlatformSeoConfig(
+  env: PagesEnv,
+  input: unknown,
+  updatedBy?: string
+): Promise<EdgePlatformSeoConfig> {
+  const sb = getSupabaseServerCreds(env);
+  if (!sb) {
+    throw new Error('Database Supabase belum terhubung di server.');
+  }
+  const sanitized = sanitizeEdgePlatformSeoConfig(input);
+  const next: EdgePlatformSeoConfig = {
+    ...sanitized,
+    updatedAt: new Date().toISOString(),
+    updatedBy: updatedBy ? String(updatedBy).trim().slice(0, 100) : sanitized.updatedBy,
+  };
+  const existingRows = await sbSelect(
+    sb.url,
+    sb.serviceKey,
+    'mua_atelier_config',
+    'id=eq.default&select=*'
+  ).catch(() => []);
+  const row = existingRows[0] || {};
+  const existingIntegrationCfg =
+    row.integration_config && typeof row.integration_config === 'object'
+      ? (row.integration_config as Record<string, unknown>)
+      : {};
+  await sbUpsert(sb.url, sb.serviceKey, 'mua_atelier_config', [
+    {
+      id: 'default',
+      tenant_id: 'default',
+      profile:
+        row.profile && typeof row.profile === 'object'
+          ? row.profile
+          : { atelierName: 'Aura Atelier Makeup' },
+      homepage_config:
+        row.homepage_config && typeof row.homepage_config === 'object' ? row.homepage_config : {},
+      integration_config: {
+        ...existingIntegrationCfg,
+        platformSeo: next,
+      },
+      updated_at: new Date().toISOString(),
+    },
+  ]);
+  return next;
+}
+
 function sanitizeEdgePaymentHistory(raw: unknown): EdgeSubscriptionPaymentRecord[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -2836,7 +3352,7 @@ async function readEdgeSubscriptionOrders(env: PagesEnv): Promise<EdgeTenantSubs
         id: String(o.id || ''),
         invoiceCode: String(o.invoiceCode || ''),
         tenantId: sanitizeTenantId(o.tenantId),
-        tenantName: String(o.tenantName || 'Studio MUA'),
+        tenantName: String(o.tenantName || 'Mitra Bisnis'),
         tenantSlug: sanitizeTenantId(o.tenantSlug || o.tenantId),
         serviceId: String(o.serviceId || ''),
         serviceCode: String(o.serviceCode || 'pro'),
@@ -3099,8 +3615,11 @@ async function subscribeEdgeTenantToService(
 
 async function writeIntegrationConfig(
   env: PagesEnv,
-  patch: Partial<Omit<IntegrationRuntimeConfig, 'messageTemplates' | 'changelogs'>> & {
+  patch: Partial<
+    Omit<IntegrationRuntimeConfig, 'messageTemplates' | 'changelogs' | 'documentTemplatesOverride'>
+  > & {
     messageTemplates?: Partial<MessageTemplatesMap>;
+    documentTemplatesOverride?: EdgeTenantDocumentTemplatesOverride;
     changelogs?: EdgeChangelogEntry[];
     fonnteToken?: string;
     clearFonnteToken?: boolean;
@@ -3180,6 +3699,13 @@ async function writeIntegrationConfig(
     autoSendReminderH3: finalAutoH3,
     autoSendReminderH1: finalAutoH1,
     messageTemplates: mergedTemplates,
+    documentTemplatesOverride:
+      patch.documentTemplatesOverride !== undefined
+        ? {
+            ...sanitizeEdgeTenantDocumentTemplatesOverride(patch.documentTemplatesOverride),
+            updatedAt: new Date().toISOString(),
+          }
+        : current.documentTemplatesOverride,
     changelogs:
       patch.changelogs !== undefined
         ? sanitizeEdgeChangelogs(patch.changelogs)
@@ -3513,10 +4039,10 @@ async function testFonnteEdgeDevice(env: PagesEnv, tenantId = 'default') {
       status: false,
       source,
       message:
-        'Token Fonnte belum diatur oleh studio maupun penyedia platform. Masukkan Token Fonnte Studio atau atur FONNTE_API_TOKEN di Secrets Cloudflare Pages.',
+        'Layanan WhatsApp otomatis belum diatur. Masukkan Token WhatsApp bisnis atau hubungi pengelola platform.',
     };
   }
-  const sourceLabel = source === 'tenant' ? 'Token Studio' : 'Token Default Penyedia';
+  const sourceLabel = source === 'tenant' ? 'Token Bisnis' : 'Token Default Platform';
   try {
     const res = await fetch('https://api.fonnte.com/device', {
       method: 'POST',
@@ -3541,7 +4067,7 @@ async function testFonnteEdgeDevice(env: PagesEnv, tenantId = 'default') {
       ),
     };
   } catch {
-    return { status: false, source, message: 'Gagal menghubungi server Fonnte.' };
+    return { status: false, source, message: 'Gagal terhubung ke layanan WhatsApp otomatis.' };
   }
 }
 
@@ -3557,7 +4083,7 @@ async function sendFonnteEdgeMessage(
       status: false,
       source,
       message:
-        'Token Fonnte studio maupun default penyedia belum aktif. Gunakan tombol WhatsApp Langsung.',
+        'Layanan WhatsApp otomatis belum aktif. Gunakan tombol WhatsApp Langsung.',
     };
   }
   const normalized = normalizeServerPhone(targetPhone);
@@ -3581,8 +4107,8 @@ async function sendFonnteEdgeMessage(
       message: String(
         data?.message ||
           (data?.status
-            ? `Pesan berhasil dikirim via Fonnte (${source === 'tenant' ? 'Token Studio' : 'Default Penyedia'}).`
-            : 'Gagal mengirim pesan melalui Fonnte.')
+            ? `Pesan berhasil dikirim otomatis ke WhatsApp (${source === 'tenant' ? 'Nomor Bisnis' : 'Default Platform'}).`
+            : 'Gagal mengirim pesan WhatsApp otomatis.')
       ),
       id: Array.isArray(data?.id) ? (data.id as string[]) : undefined,
     };
@@ -3590,7 +4116,7 @@ async function sendFonnteEdgeMessage(
     return {
       status: false,
       source,
-      message: err instanceof Error ? err.message : 'Gagal menghubungi Fonnte.',
+      message: err instanceof Error ? err.message : 'Gagal terhubung ke layanan WhatsApp otomatis.',
     };
   }
 }
@@ -3620,7 +4146,7 @@ function renderOrderCreatedEdgeMessage(
     '{blCode}': String(booking.blCode || booking.bookingCode || 'BL-001'),
     '{inCode}': String(booking.inCode || soCode),
     '{bookingCode}': String(booking.bookingCode || soCode),
-    '{serviceName}': String(booking.serviceName || 'Paket Studio'),
+    '{serviceName}': String(booking.serviceName || 'Paket Layanan'),
     '{eventDate}': String(booking.eventDate || '-'),
     '{eventTime}': String(booking.eventTime || '06:00'),
     '{eventLocation}': String(booking.eventLocation || 'Lokasi Acara'),
@@ -3630,7 +4156,7 @@ function renderOrderCreatedEdgeMessage(
     '{lastPaidAmount}': formatRp(dpPaid),
     '{overdueDays}': '0',
     '{atelierName}': String(profile.atelierName || 'Aura Atelier'),
-    '{artistName}': String(profile.artistName || 'Tim Studio'),
+    '{artistName}': String(profile.artistName || 'Tim Pelaksana'),
     '{whatsappNumber}': String(profile.whatsappNumber || '6281234567890'),
     '{orderTrackingLink}': trackingLink,
   };
@@ -3736,18 +4262,44 @@ async function resolveAuthUser(
     };
   }
   const user = rows[0];
-  const { effectiveTenant, effectiveTenantId } = await resolveEffectiveTenantEdge(
-    request,
-    env,
-    url,
-    user
-  );
-  if (user.role !== 'Super Admin' && effectiveTenant.status === 'suspended') {
-    return {
-      user: null,
-      errorStatus: 403,
-      errorMessage: 'Studio ini sedang dinonaktifkan sementara oleh pengelola platform.',
-    };
+  const {
+    effectiveTenant,
+    effectiveTenantId,
+    userMatchesDomain,
+    domainMatch,
+    tenantExists,
+    conflictingTenantHeader,
+  } = await resolveEffectiveTenantEdge(request, env, url, user);
+  if (user.role !== 'Super Admin') {
+    if (!domainMatch.isRegistered) {
+      return {
+        user: null,
+        errorStatus: 403,
+        errorMessage:
+          'Domain atau tenant ini belum terdaftar. Hanya Super Admin yang dapat mengakses.',
+      };
+    }
+    if (!tenantExists) {
+      return {
+        user: null,
+        errorStatus: 403,
+        errorMessage: 'Akun Anda tidak lagi terdaftar pada tenant aktif.',
+      };
+    }
+    if (conflictingTenantHeader || !userMatchesDomain) {
+      return {
+        user: null,
+        errorStatus: 403,
+        errorMessage: 'Akun Anda tidak terdaftar untuk mengakses domain atau tenant ini.',
+      };
+    }
+    if (effectiveTenant.status === 'suspended') {
+      return {
+        user: null,
+        errorStatus: 403,
+        errorMessage: 'Akun bisnis ini sedang dinonaktifkan sementara oleh pengelola platform.',
+      };
+    }
   }
   return {
     user,
@@ -3800,38 +4352,74 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         return jsonResponse({ error: 'Username/Email dan password wajib diisi.' }, 400);
       }
 
-      const domainTenant = await resolveDomainTenantEdge(request, env, url);
+      const domainMatch = await resolveDomainTenantMatchEdge(request, env, url);
+      const domainTenant = domainMatch.tenant;
       const users = await ensureInitialSuperAdmin(env, sb.url, sb.serviceKey);
-      const user =
-        users.find(
-          (u) =>
-            u.role === 'Super Admin' &&
-            (u.email.toLowerCase() === identifier || u.username.toLowerCase() === identifier)
-        ) ||
-        users.find(
-          (u) =>
-            sanitizeTenantId(u.tenant_id) === domainTenant.id &&
-            (u.email.toLowerCase() === identifier || u.username.toLowerCase() === identifier)
-        );
 
-      if (!user || !(await verifyPassword(password, user.password_hash))) {
+      // Super Admin may authenticate across any domain/tenant (including unregistered domains)
+      const superAdminUser = users.find(
+        (u) =>
+          u.role === 'Super Admin' &&
+          (u.email.toLowerCase() === identifier || u.username.toLowerCase() === identifier)
+      );
+      if (superAdminUser && (await verifyPassword(password, superAdminUser.password_hash))) {
+        const token = await createAuthToken(superAdminUser, secret);
+        return jsonResponse(
+          { token, user: sanitizeUser(superAdminUser) },
+          200,
+          {
+            'Set-Cookie': buildSessionCookieHeader(
+              token,
+              isHttps,
+              Math.floor(TOKEN_TTL_MS / 1000),
+              isCrossSiteEdgeRequest(request)
+            ),
+          }
+        );
+      }
+
+      // Reject non-Super Admin login on unregistered domains or unknown ?tenant= slugs
+      if (!domainMatch.isRegistered) {
+        return jsonResponse(
+          {
+            error: domainMatch.isUnknownSlug
+              ? 'Tenant yang dituju tidak ditemukan. Hanya Super Admin yang dapat masuk.'
+              : 'Domain ini belum terdaftar pada tenant mana pun. Hanya Super Admin yang dapat masuk.',
+          },
+          403
+        );
+      }
+
+      const tenantUser = users.find(
+        (u) =>
+          u.role !== 'Super Admin' &&
+          sanitizeTenantId(u.tenant_id) === domainTenant.id &&
+          (u.email.toLowerCase() === identifier || u.username.toLowerCase() === identifier)
+      );
+
+      if (!tenantUser || !(await verifyPassword(password, tenantUser.password_hash))) {
         return jsonResponse({ error: 'Username/Email atau password salah.' }, 401);
       }
 
-      if (user.role !== 'Super Admin') {
-        const tenants = await listTenantsFromEdgeDb(env);
-        const userTenant = tenants.find((t) => t.id === sanitizeTenantId(user.tenant_id));
-        if (userTenant && userTenant.status === 'suspended') {
-          return jsonResponse(
-            { error: 'Studio ini sedang dinonaktifkan sementara oleh pengelola platform.' },
-            403
-          );
-        }
+      const tenants = await listTenantsFromEdgeDb(env);
+      const userTid = sanitizeTenantId(tenantUser.tenant_id);
+      const userTenant = tenants.find((t) => t.id === userTid);
+      if (!userTenant && userTid !== 'default') {
+        return jsonResponse(
+          { error: 'Akun Anda tidak lagi terdaftar pada tenant aktif.' },
+          403
+        );
+      }
+      if (userTenant && userTenant.status === 'suspended') {
+        return jsonResponse(
+          { error: 'Akun bisnis ini sedang dinonaktifkan sementara oleh pengelola platform.' },
+          403
+        );
       }
 
-      const token = await createAuthToken(user, secret);
+      const token = await createAuthToken(tenantUser, secret);
       return jsonResponse(
-        { token, user: sanitizeUser(user) },
+        { token, user: sanitizeUser(tenantUser) },
         200,
         {
           'Set-Cookie': buildSessionCookieHeader(
@@ -3866,10 +4454,34 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         return jsonResponse({ error: 'Password minimal 6 karakter.' }, 400);
       }
 
-      const domainTenant = await resolveDomainTenantEdge(request, env, url);
+      const domainMatch = await resolveDomainTenantMatchEdge(request, env, url);
+      if (!domainMatch.isRegistered) {
+        return jsonResponse(
+          { error: 'Domain atau tenant ini belum terdaftar. Pendaftaran tidak diizinkan.' },
+          403
+        );
+      }
+      const domainTenant = domainMatch.tenant;
       if (domainTenant.status === 'suspended') {
         return jsonResponse(
-          { error: 'Pendaftaran pada studio ini sedang dinonaktifkan sementara.' },
+          { error: 'Pendaftaran pada layanan ini sedang dinonaktifkan sementara.' },
+          403
+        );
+      }
+
+      const configRows = await sbSelect(
+        sb.url,
+        sb.serviceKey,
+        'mua_atelier_config',
+        `id=eq.${encodeURIComponent(domainTenant.id)}&select=homepage_config`
+      ).catch(() => []);
+      const hpCfg =
+        configRows[0]?.homepage_config && typeof configRows[0].homepage_config === 'object'
+          ? (configRows[0].homepage_config as Record<string, unknown>)
+          : {};
+      if (hpCfg.showClientAuth !== true) {
+        return jsonResponse(
+          { error: 'Pendaftaran akun client sedang dinonaktifkan.' },
           403
         );
       }
@@ -3910,24 +4522,30 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
     }
 
     if (subPath === 'auth/logout' && method === 'POST') {
-      return jsonResponse(
-        { ok: true },
-        200,
-        {
-          'Set-Cookie': buildSessionCookieHeader(
-            '',
-            isHttps,
-            0,
-            isCrossSiteEdgeRequest(request)
-          ),
-        }
+      const headers = new Headers({
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+      });
+      for (const cookieHeader of buildClearSessionCookieHeaders()) {
+        headers.append('Set-Cookie', cookieHeader);
+      }
+      return withSecurityHeaders(
+        new Response(JSON.stringify({ ok: true }), { status: 200, headers })
       );
     }
 
     if (subPath === 'auth/me' && method === 'GET') {
       const auth = await resolveAuthUser(request, env, url);
-      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
-      return jsonResponse({ user: sanitizeUser(auth.user), token: auth.token });
+      if (!auth.user) {
+        return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401, {
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+        });
+      }
+      return jsonResponse(
+        { user: sanitizeUser(auth.user), token: auth.token },
+        200,
+        { 'Cache-Control': 'no-store, no-cache, must-revalidate' }
+      );
     }
 
     if (subPath === 'auth/change-password' && method === 'POST') {
@@ -4084,10 +4702,10 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const allUsers = (await sbSelect(sb.url, sb.serviceKey, 'mua_users')) as unknown as StoredUser[];
       const tenantUsers = allUsers.filter((u) => sanitizeTenantId(u.tenant_id) === targetTid);
       if (tenantUsers.some((u) => u.email.toLowerCase() === email)) {
-        return jsonResponse({ error: 'Email tersebut sudah terdaftar di studio ini.' }, 409);
+        return jsonResponse({ error: 'Email tersebut sudah terdaftar di tenant ini.' }, 409);
       }
       if (tenantUsers.some((u) => u.username.toLowerCase() === username)) {
-        return jsonResponse({ error: 'Username tersebut sudah digunakan di studio ini.' }, 409);
+        return jsonResponse({ error: 'Username tersebut sudah digunakan di tenant ini.' }, 409);
       }
 
       const newUser: StoredUser = {
@@ -4300,7 +4918,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         .slice(0, 48);
 
       if (name.length < 2) {
-        return jsonResponse({ error: 'Nama studio tenant minimal 2 karakter.' }, 400);
+        return jsonResponse({ error: 'Nama tenant / bisnis minimal 2 karakter.' }, 400);
       }
       if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(rawSlug) || rawSlug === 'default') {
         return jsonResponse(
@@ -4315,7 +4933,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         : '';
       if (body.primaryDomain && !primaryDomainInput) {
         return jsonResponse(
-          { error: 'Format primary domain tidak valid (contoh: studioanda.com).' },
+          { error: 'Format primary domain tidak valid (contoh: bisnisanda.com).' },
           400
         );
       }
@@ -4363,7 +4981,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
 
       const existing = await listTenantsFromEdgeDb(env);
       if (existing.some((t) => t.id === rawSlug || t.slug === rawSlug)) {
-        return jsonResponse({ error: `Slug studio "${rawSlug}" sudah digunakan.` }, 409);
+        return jsonResponse({ error: `Slug tenant "${rawSlug}" sudah digunakan.` }, 409);
       }
       if (requestedTenantCode) {
         const codeConflict = existing.find(
@@ -4372,7 +4990,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         if (codeConflict) {
           return jsonResponse(
             {
-              error: `Kode tenant "${requestedTenantCode}" sudah dipakai oleh studio "${codeConflict.name}".`,
+              error: `Kode tenant "${requestedTenantCode}" sudah dipakai oleh tenant "${codeConflict.name}".`,
             },
             409
           );
@@ -4382,7 +5000,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         const conflictTenant = existing.find((t) => t.domains.includes(d) || t.primaryDomain === d);
         if (conflictTenant) {
           return jsonResponse(
-            { error: `Domain "${d}" sudah terhubung ke studio "${conflictTenant.name}".` },
+            { error: `Domain "${d}" sudah terhubung ke tenant "${conflictTenant.name}".` },
             409
           );
         }
@@ -4416,7 +5034,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           tenant_id: newTenant.id,
           profile: {
             atelierName: newTenant.name,
-            tagline: 'Studio Rias & Dekorasi',
+            tagline: 'Layanan Rias & Dekorasi Profesional',
             email: ownerEmail || '',
           },
           homepage_config: {},
@@ -4511,7 +5129,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const nextName =
         body.name !== undefined ? String(body.name).trim().slice(0, 120) : target.name;
       if (nextName.length < 2) {
-        return jsonResponse({ error: 'Nama studio minimal 2 karakter.' }, 400);
+        return jsonResponse({ error: 'Nama bisnis minimal 2 karakter.' }, 400);
       }
 
       const nextDomains =
@@ -4533,7 +5151,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         );
         if (conflictTenant) {
           return jsonResponse(
-            { error: `Domain "${d}" sudah dipakai oleh studio "${conflictTenant.name}".` },
+            { error: `Domain "${d}" sudah dipakai oleh tenant "${conflictTenant.name}".` },
             409
           );
         }
@@ -4555,7 +5173,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         if (codeConflict) {
           return jsonResponse(
             {
-              error: `Kode tenant "${requestedCode}" sudah dipakai oleh studio "${codeConflict.name}".`,
+              error: `Kode tenant "${requestedCode}" sudah dipakai oleh tenant "${codeConflict.name}".`,
             },
             409
           );
@@ -5011,7 +5629,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         return jsonResponse({ error: 'Nama pemilik wajib diisi sebelum menandatangani kontrak.' }, 400);
       }
       if (!businessName) {
-        return jsonResponse({ error: 'Nama website / studio wajib diisi.' }, 400);
+        return jsonResponse({ error: 'Nama website / bisnis wajib diisi.' }, 400);
       }
       if (!cleanSignature) {
         return jsonResponse({ error: 'Gambar tanda tangan digital tidak valid atau terlalu besar.' }, 400);
@@ -5144,6 +5762,92 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       }
     }
 
+    if (subPath === 'super-admin/seo' && method === 'GET') {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (auth.user.role !== 'Super Admin') {
+        return jsonResponse({ error: 'Hanya Super Admin yang dapat melihat pengaturan SEO default.' }, 403);
+      }
+      try {
+        const platformSeo = await readEdgePlatformSeoConfig(env);
+        return jsonResponse({ platformSeo });
+      } catch (err: unknown) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : 'Gagal memuat pengaturan SEO default platform.' },
+          502
+        );
+      }
+    }
+
+    if (subPath === 'super-admin/seo' && method === 'PUT') {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (auth.user.role !== 'Super Admin') {
+        return jsonResponse(
+          { error: 'Hanya Super Admin yang dapat mengubah pengaturan SEO default platform.' },
+          403
+        );
+      }
+      const body = await parseJsonBody(request);
+      try {
+        const platformSeo = await writeEdgePlatformSeoConfig(
+          env,
+          {
+            defaultOgImage: typeof body.defaultOgImage === 'string' ? body.defaultOgImage : '',
+            defaultTitleSuffix:
+              typeof body.defaultTitleSuffix === 'string' ? body.defaultTitleSuffix : '',
+          },
+          auth.user.name || auth.user.email || 'Super Admin'
+        );
+        return jsonResponse({ ok: true, platformSeo });
+      } catch (err: unknown) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan SEO default platform.' },
+          502
+        );
+      }
+    }
+
+    if (subPath === 'platform/document-templates' && method === 'GET') {
+      try {
+        const documentTemplates = await readEdgePlatformDocumentTemplatesConfig(env);
+        return jsonResponse({ documentTemplates });
+      } catch (err: unknown) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : 'Gagal memuat template dokumen platform.' },
+          502
+        );
+      }
+    }
+
+    if (subPath === 'super-admin/document-templates' && method === 'PUT') {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (auth.user.role !== 'Super Admin') {
+        return jsonResponse(
+          { error: 'Hanya Super Admin yang dapat mengubah template dokumen global platform.' },
+          403
+        );
+      }
+      const body = await parseJsonBody(request);
+      try {
+        const documentTemplates = await writeEdgePlatformDocumentTemplatesConfig(
+          env,
+          body,
+          auth.user.name || auth.user.email || 'Super Admin'
+        );
+        return jsonResponse({ ok: true, documentTemplates });
+      } catch (err: unknown) {
+        return jsonResponse(
+          {
+            error:
+              err instanceof Error ? err.message : 'Gagal menyimpan template dokumen global platform.',
+          },
+          502
+        );
+      }
+    }
+
     if (
       subPath.startsWith('super-admin/subscription-orders/') &&
       subPath.endsWith('/sign-contract') &&
@@ -5259,7 +5963,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         if (!target) return jsonResponse({ error: 'Kontrak order tidak ditemukan.' }, 404);
         const base = target.contractData;
         if (!base?.clientSignatureDataUrl) {
-          return jsonResponse({ error: 'Kontrak ini belum ditandatangani oleh Owner studio.' }, 400);
+          return jsonResponse({ error: 'Kontrak ini belum ditandatangani oleh Owner bisnis.' }, 400);
         }
         const providerSig =
           customProviderSig || base.providerSignatureDataUrl || billingCfg.providerSignatureDataUrl;
@@ -5305,7 +6009,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         const tid = sanitizeTenantId(key.slice('tenant:'.length));
         const base = await readEdgeTenantSubscriptionContract(env, tid);
         if (!base || !base.clientSignatureDataUrl) {
-          return jsonResponse({ error: 'Kontrak tenant belum ditandatangani oleh Owner studio.' }, 400);
+          return jsonResponse({ error: 'Kontrak tenant belum ditandatangani oleh Owner bisnis.' }, 400);
         }
         const providerSig =
           customProviderSig || base.providerSignatureDataUrl || billingCfg.providerSignatureDataUrl;
@@ -5361,7 +6065,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const nowIso = new Date().toISOString();
       const rejectionReason =
         (typeof body.reason === 'string' && body.reason.trim().slice(0, 500)) ||
-        'Tanda tangan atau data identitas perlu diperbaiki oleh Owner studio.';
+        'Tanda tangan atau data identitas perlu diperbaiki oleh Owner bisnis.';
 
       if (key.startsWith('order:')) {
         const orderId = key.slice('order:'.length);
@@ -5630,8 +6334,8 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           databaseConnected: false,
           tenantSuspended: true,
           tenant: tenantSummary,
-          databaseError: 'Studio ini sedang dinonaktifkan sementara oleh pengelola platform.',
-          appVersion: 'V1.0.9',
+          databaseError: 'Akun bisnis ini sedang dinonaktifkan sementara oleh pengelola platform.',
+          appVersion: 'V1.0.10',
           data: {},
         });
       }
@@ -5641,20 +6345,25 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           roleScope: isStaff ? 'staff' : isClient ? 'client' : 'public',
           databaseConnected: false,
           tenant: tenantSummary,
-          databaseError: 'SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY belum diatur di Secrets Cloudflare Pages.',
-          appVersion: 'V1.0.9',
+          databaseError:
+            authUser?.role === 'Super Admin'
+              ? 'SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY belum diatur di Secrets Cloudflare Pages.'
+              : 'Layanan sedang disiapkan. Silakan coba beberapa saat lagi.',
+          appVersion: 'V1.0.10',
           data: {},
         });
       }
 
-      const [db, integrations] = await Promise.all([
+      const [db, integrations, globalDocumentTemplates, platformSeo] = await Promise.all([
         pullAllFromSupabase(sb.url, sb.serviceKey, effectiveTenantId),
         readIntegrationConfig(env, effectiveTenantId),
+        readEdgePlatformDocumentTemplatesConfig(env),
+        readEdgePlatformSeoConfig(env),
       ]);
       const appVersion =
         Array.isArray(integrations.changelogs) && integrations.changelogs[0]?.version
           ? String(integrations.changelogs[0].version).trim()
-          : 'V1.0.9';
+          : 'V1.0.10';
       const allBookings = Array.isArray(db.bookings)
         ? (db.bookings as Array<Record<string, unknown>>)
         : [];
@@ -5674,6 +6383,9 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           databaseConnected: true,
           tenant: tenantSummary,
           appVersion,
+          globalDocumentTemplates,
+          platformSeo,
+          tenantDocumentTemplatesOverride: integrations.documentTemplatesOverride,
           data: db,
           integrations: isSuperAdminCaller
             ? integrations
@@ -5732,6 +6444,9 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         databaseConnected: true,
         tenant: tenantSummary,
         appVersion,
+        globalDocumentTemplates,
+        platformSeo,
+        tenantDocumentTemplatesOverride: integrations.documentTemplatesOverride,
         data: {
           packages: db.packages,
           portfolio: db.portfolio,
@@ -5940,7 +6655,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const domainTenant = await resolveDomainTenantEdge(request, env, url);
       if (domainTenant.status === 'suspended') {
         return jsonResponse(
-          { error: 'Layanan pemesanan untuk studio ini sedang dinonaktifkan sementara.' },
+          { error: 'Layanan pemesanan untuk bisnis ini sedang dinonaktifkan sementara.' },
           403
         );
       }
@@ -6118,9 +6833,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         createdAt: new Date().toISOString(),
       };
 
-      await sbUpsert(sb.url, sb.serviceKey, 'mua_bookings', [mapBookingToRow(sanitizedBooking, tid)]);
-
-      const [integrations, configRows, fonnteResolved] = await Promise.all([
+      const [integrations, configRows, packageRows, fonnteResolved] = await Promise.all([
         readIntegrationConfig(env, tid),
         sbSelect(
           sb.url,
@@ -6128,8 +6841,62 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           'mua_atelier_config',
           `id=eq.${encodeURIComponent(tid)}&select=*`
         ).catch(() => []),
+        sbSelect(
+          sb.url,
+          sb.serviceKey,
+          'mua_packages',
+          `tenant_id=eq.${encodeURIComponent(tid)}&select=id,price`
+        ).catch(() => []),
         resolveEffectiveFonnteToken(env, tid),
       ]);
+
+      // Server-side catalog price floor so clients cannot spoof package prices to Rp 0
+      const packagePriceMap = new Map<string, number>();
+      for (const pkg of packageRows) {
+        const pkgId = String(pkg.id || '').trim();
+        const pkgPrice = Number(pkg.price);
+        if (pkgId && Number.isFinite(pkgPrice) && pkgPrice > 0) {
+          packagePriceMap.set(pkgId, Math.round(pkgPrice));
+        }
+      }
+
+      if (Array.isArray(sanitizedBooking.cartItems) && sanitizedBooking.cartItems.length > 0) {
+        const validatedItems = (sanitizedBooking.cartItems as Array<Record<string, unknown>>).map(
+          (item) => {
+            const pkgId = String(item.packageId || '').trim();
+            const catalogPrice = packagePriceMap.get(pkgId);
+            const qty = Math.max(1, Math.min(99, Number(item.quantity) || 1));
+            const unitPrice =
+              catalogPrice !== undefined
+                ? Math.max(catalogPrice, Math.round(Number(item.unitPrice) || 0))
+                : Math.max(0, Math.round(Number(item.unitPrice) || 0));
+            return {
+              ...item,
+              unitPrice,
+              quantity: qty,
+              subtotal: Math.max(Math.round(Number(item.subtotal) || 0), unitPrice * qty),
+            };
+          }
+        );
+        sanitizedBooking.cartItems = validatedItems;
+        const validatedCartSum = validatedItems.reduce(
+          (sum, it) => sum + (Number(it.subtotal) || 0),
+          0
+        );
+        sanitizedBooking.subtotalPrice = Math.max(
+          Number(sanitizedBooking.subtotalPrice) || 0,
+          validatedCartSum
+        );
+      } else if (sanitizedBooking.serviceId) {
+        const basePkgPrice = packagePriceMap.get(String(sanitizedBooking.serviceId).trim());
+        if (basePkgPrice !== undefined) {
+          sanitizedBooking.subtotalPrice = Math.max(
+            Number(sanitizedBooking.subtotalPrice) || 0,
+            basePkgPrice
+          );
+        }
+      }
+
       const configRow = configRows[0] || {};
       const integrationCfg =
         configRow.integration_config && typeof configRow.integration_config === 'object'
@@ -6140,10 +6907,82 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           ? (integrationCfg.catalogMeta as Record<string, unknown>)
           : {};
 
-      if (sanitizedBooking.promoId && Array.isArray(catalogMeta.promotions)) {
+      const effectiveSubtotal = Math.max(
+        Number(sanitizedBooking.subtotalPrice) || 0,
+        Number(sanitizedBooking.totalPrice) || 0
+      );
+
+      // Server-side promo validation: only accept active, unexpired, within-quota promos
+      let validatedPromoId: string | undefined;
+      let validatedPromoCode: string | undefined;
+      let validatedDiscount = 0;
+      const requestedPromoId = String(sanitizedBooking.promoId || '').trim();
+      const requestedPromoCode = String(sanitizedBooking.promoCode || '').trim().toUpperCase();
+      const todayIso = new Date().toISOString().slice(0, 10);
+
+      if ((requestedPromoId || requestedPromoCode) && Array.isArray(catalogMeta.promotions)) {
+        const matchedPromo = (catalogMeta.promotions as Array<Record<string, unknown>>).find((p) => {
+          if (!p || typeof p !== 'object' || p.isActive === false) return false;
+          const idMatch = requestedPromoId && String(p.id || '') === requestedPromoId;
+          const codeMatch =
+            requestedPromoCode &&
+            p.code &&
+            String(p.code).trim().toUpperCase() === requestedPromoCode;
+          return Boolean(idMatch || codeMatch);
+        });
+
+        if (matchedPromo) {
+          const validFrom = String(matchedPromo.validFrom || '').trim();
+          const validUntil = String(matchedPromo.validUntil || '').trim();
+          const usageLimit = Number(matchedPromo.usageLimit) || 0;
+          const usageCount = Number(matchedPromo.usageCount) || 0;
+          const minSpend = Number(matchedPromo.minSpend) || 0;
+          const withinDates =
+            (!validFrom || todayIso >= validFrom) && (!validUntil || todayIso <= validUntil);
+          const withinQuota = usageLimit <= 0 || usageCount < usageLimit;
+          const meetsMinSpend = minSpend <= 0 || effectiveSubtotal >= minSpend;
+
+          if (withinDates && withinQuota && meetsMinSpend) {
+            const discountValue = Math.max(0, Number(matchedPromo.discountValue) || 0);
+            const maxDiscount = Number(matchedPromo.maxDiscount) || 0;
+            let computedMaxDiscount =
+              matchedPromo.discountType === 'percentage'
+                ? Math.round((effectiveSubtotal * Math.min(100, discountValue)) / 100)
+                : Math.round(discountValue);
+            if (maxDiscount > 0) {
+              computedMaxDiscount = Math.min(computedMaxDiscount, Math.round(maxDiscount));
+            }
+            computedMaxDiscount = Math.min(computedMaxDiscount, effectiveSubtotal);
+            const requestedDiscount = Math.max(0, Math.round(Number(sanitizedBooking.discount) || 0));
+            validatedDiscount =
+              requestedDiscount > 0
+                ? Math.min(requestedDiscount, computedMaxDiscount)
+                : computedMaxDiscount;
+            validatedPromoId = String(matchedPromo.id || '').trim() || undefined;
+            validatedPromoCode = matchedPromo.code
+              ? String(matchedPromo.code).trim().toUpperCase()
+              : undefined;
+          }
+        }
+      }
+
+      sanitizedBooking.promoId = validatedPromoId;
+      sanitizedBooking.promoCode = validatedPromoCode;
+      sanitizedBooking.discount = validatedDiscount;
+      if (effectiveSubtotal > 0) {
+        const minAllowedTotal = Math.max(0, effectiveSubtotal - validatedDiscount);
+        sanitizedBooking.totalPrice = Math.max(
+          Math.round(Number(sanitizedBooking.totalPrice) || 0),
+          minAllowedTotal
+        );
+      }
+
+      await sbUpsert(sb.url, sb.serviceKey, 'mua_bookings', [mapBookingToRow(sanitizedBooking, tid)]);
+
+      if (validatedPromoId && Array.isArray(catalogMeta.promotions)) {
         const nextPromotions = (catalogMeta.promotions as Array<Record<string, unknown>>).map(
           (p) =>
-            p.id === sanitizedBooking.promoId
+            p.id === validatedPromoId
               ? { ...p, usageCount: (Number(p.usageCount) || 0) + 1 }
               : p
         );
@@ -6228,7 +7067,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (!sb) return jsonResponse({ error: 'Database pesanan belum terhubung.' }, 503);
       const domainTenant = await resolveDomainTenantEdge(request, env, url);
       if (domainTenant.status === 'suspended') {
-        return jsonResponse({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' }, 403);
+        return jsonResponse({ error: 'Layanan bisnis ini sedang dinonaktifkan sementara.' }, 403);
       }
       const tid = domainTenant.id;
       const body = await parseJsonBody(request);
@@ -6318,7 +7157,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const ext = getAllowedPublicMimeExtension(contentType);
       if (!ext || contentType !== 'image/webp') {
         return jsonResponse(
-          { error: 'Setiap gambar yang diunggah wajib dikonversi ke format WebP terlebih dahulu sebelum disimpan ke R2.' },
+          { error: 'Format gambar tidak didukung atau gagal diproses.' },
           400
         );
       }
@@ -6336,14 +7175,14 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       }
       if (!isValidWebpBinary(bytes)) {
         return jsonResponse(
-          { error: 'File yang dikirim bukan binary WebP yang valid. Pastikan gambar dikonversi ke WebP sebelum diunggah ke R2.' },
+          { error: 'File yang dikirim bukan gambar yang valid.' },
           400
         );
       }
 
       const domainTenant = await resolveDomainTenantEdge(request, env, url);
       if (domainTenant.status === 'suspended') {
-        return jsonResponse({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' }, 403);
+        return jsonResponse({ error: 'Layanan bisnis ini sedang dinonaktifkan sementara.' }, 403);
       }
       const tid = domainTenant.id;
       const bookingRows = await sbSelect(
@@ -6388,7 +7227,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           return jsonResponse(
             {
               error:
-                'Storage R2 belum terhubung di Cloudflare Pages. Hubungkan binding R2_BUCKET atau atur kredensial R2 di Secrets.',
+                'Layanan penyimpanan media belum tersedia saat ini.',
             },
             503
           );
@@ -6405,7 +7244,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         });
         if (!uploadRes.ok) {
           return jsonResponse(
-            { error: `Gagal mengunggah bukti transfer ke R2 (HTTP ${uploadRes.status}).` },
+            { error: 'Gagal mengunggah bukti transfer. Silakan coba lagi.' },
             502
           );
         }
@@ -6445,7 +7284,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (!sb) return jsonResponse({ error: 'Database pesanan belum terhubung.' }, 503);
       const domainTenant = await resolveDomainTenantEdge(request, env, url);
       if (domainTenant.status === 'suspended') {
-        return jsonResponse({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' }, 403);
+        return jsonResponse({ error: 'Layanan bisnis ini sedang dinonaktifkan sementara.' }, 403);
       }
       const tid = domainTenant.id;
       const body = await parseJsonBody(request);
@@ -6484,6 +7323,12 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (!matched) {
         return jsonResponse({ error: 'Pesanan tidak ditemukan atau nomor WhatsApp tidak cocok.' }, 404);
       }
+      if (String(matched.status || '') === 'cancelled') {
+        return jsonResponse(
+          { error: 'Pesanan ini sudah dibatalkan sehingga tidak dapat menerima bukti pembayaran.' },
+          400
+        );
+      }
 
       const accounts = cashRows.map(mapRowToCashAccount);
       const requestedAccId = String(body.accountId || '').trim();
@@ -6510,6 +7355,12 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const totalPrice = Math.max(0, Number(matched.totalPrice) || 0);
       const dpPaid = Math.max(Number(matched.dpPaid) || 0, verifiedPaidFromTxs);
       const remaining = Math.max(0, totalPrice - dpPaid);
+      if (totalPrice > 0 && remaining <= 0) {
+        return jsonResponse(
+          { error: 'Pesanan ini sudah lunas dan tidak memerlukan pembayaran tambahan.' },
+          400
+        );
+      }
       const rawAmount = Math.round(Number(body.amount) || 0);
 
       if (dpPaid === 0 && remaining > 0) {
@@ -6623,7 +7474,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || '')
         );
         if (ownerPhone) {
-          const atelierName = String(profileVal.atelierName || domainTenant.name || 'Studio');
+          const atelierName = String(profileVal.atelierName || domainTenant.name || 'Bisnis');
           const formattedAmount = `Rp ${amount.toLocaleString('id-ID')}`;
           const waMsg = [
             `*Notifikasi Bukti Pembayaran Baru* — ${atelierName}`,
@@ -6673,7 +7524,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
     if (subPath === 'public/media/upload' && method === 'POST') {
       const domainTenant = await resolveDomainTenantEdge(request, env, url);
       if (domainTenant.status === 'suspended') {
-        return jsonResponse({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' }, 403);
+        return jsonResponse({ error: 'Layanan bisnis ini sedang dinonaktifkan sementara.' }, 403);
       }
       const tid = domainTenant.id;
       const body = await parseJsonBody(request);
@@ -6684,7 +7535,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const ext = getAllowedPublicMimeExtension(contentType);
       if (!ext || contentType !== 'image/webp') {
         return jsonResponse(
-          { error: 'Setiap gambar yang diunggah wajib dikonversi ke format WebP terlebih dahulu sebelum disimpan ke R2.' },
+          { error: 'Format gambar tidak didukung atau gagal diproses.' },
           400
         );
       }
@@ -6702,7 +7553,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       }
       if (!isValidWebpBinary(bytes)) {
         return jsonResponse(
-          { error: 'File yang dikirim bukan binary WebP yang valid. Pastikan gambar dikonversi ke WebP sebelum diunggah ke R2.' },
+          { error: 'File yang dikirim bukan gambar yang valid.' },
           400
         );
       }
@@ -6739,7 +7590,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         return jsonResponse(
           {
             error:
-              'Storage Cloudflare R2 belum terhubung di Cloudflare Pages. Hubungkan binding R2_BUCKET atau atur kredensial R2 di Secrets.',
+              'Layanan penyimpanan media belum tersedia saat ini.',
           },
           503
         );
@@ -6758,7 +7609,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
 
       if (!uploadRes.ok) {
         return jsonResponse(
-          { error: `Gagal mengunggah gambar ke Cloudflare R2 (HTTP ${uploadRes.status}).` },
+          { error: 'Gagal mengunggah gambar. Silakan coba lagi.' },
           502
         );
       }
@@ -6781,7 +7632,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (!sb) return jsonResponse({ error: 'Database server belum dikonfigurasi.' }, 503);
       const domainTenant = await resolveDomainTenantEdge(request, env, url);
       if (domainTenant.status === 'suspended') {
-        return jsonResponse({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' }, 403);
+        return jsonResponse({ error: 'Layanan bisnis ini sedang dinonaktifkan sementara.' }, 403);
       }
       const tid = domainTenant.id;
       const body = await parseJsonBody(request);
@@ -6908,6 +7759,10 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           messageTemplates:
             body.messageTemplates && typeof body.messageTemplates === 'object'
               ? (body.messageTemplates as Partial<MessageTemplatesMap>)
+              : undefined,
+          documentTemplatesOverride:
+            body.documentTemplatesOverride && typeof body.documentTemplatesOverride === 'object'
+              ? (body.documentTemplatesOverride as EdgeTenantDocumentTemplatesOverride)
               : undefined,
           changelogs:
             Array.isArray(body.changelogs) && isSuperAdmin
@@ -7154,7 +8009,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           configRows[0]?.profile && typeof configRows[0].profile === 'object'
             ? (configRows[0].profile as Record<string, unknown>)
             : {};
-        const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+        const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Bisnis');
         const ownerPhone = normalizeServerPhone(
           String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || '')
         );
@@ -7185,7 +8040,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
               remainingAfter > 0
                 ? `Sisa Tagihan: Rp ${remainingAfter.toLocaleString('id-ID')}`
                 : 'Sisa Tagihan: *Rp 0 (Lunas)*',
-              blNewlyIssued ? '\nJadwal acara Anda kini telah resmi masuk ke Booking List studio kami.' : null,
+              blNewlyIssued ? '\nJadwal acara Anda kini telah resmi masuk ke Booking List kami.' : null,
               '',
               'Terima kasih atas kepercayaannya!',
             ]
@@ -7356,7 +8211,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         let ownerNotified = false;
         try {
           const profileVal = configRows[0]?.profile && typeof configRows[0].profile === 'object' ? (configRows[0].profile as Record<string, unknown>) : {};
-          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Bisnis');
           const ownerPhone = normalizeServerPhone(String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || ''));
           if (ownerPhone) {
             const blCode = String(target.blCode || target.soCode || target.bookingCode || '-');
@@ -7479,7 +8334,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (sendWhatsApp) {
         try {
           const profileVal = configRows[0]?.profile && typeof configRows[0].profile === 'object' ? (configRows[0].profile as Record<string, unknown>) : {};
-          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Bisnis');
           const ownerPhone = normalizeServerPhone(String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || ''));
           const clientPhone = normalizeServerPhone(String(target.clientPhone || ''));
           const soCode = String(target.soCode || target.bookingCode || '-');
@@ -7718,7 +8573,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (sendWhatsApp) {
         try {
           const profileVal = configRows[0]?.profile && typeof configRows[0].profile === 'object' ? (configRows[0].profile as Record<string, unknown>) : {};
-          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Bisnis');
           const ownerPhone = normalizeServerPhone(String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || ''));
           const clientPhone = normalizeServerPhone(String(target.clientPhone || ''));
           const soCode = String(target.soCode || target.bookingCode || '-');
@@ -7955,7 +8810,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const ext = getAllowedMimeExtension(contentType);
       if (!ext || contentType !== 'image/webp') {
         return jsonResponse(
-          { error: 'Setiap gambar yang diunggah wajib dikonversi ke format WebP terlebih dahulu sebelum disimpan ke R2.' },
+          { error: 'Format gambar tidak didukung atau gagal diproses.' },
           400
         );
       }
@@ -7973,7 +8828,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       }
       if (!isValidWebpBinary(bytes)) {
         return jsonResponse(
-          { error: 'File yang dikirim bukan binary WebP yang valid. Pastikan gambar dikonversi ke WebP sebelum diunggah ke R2.' },
+          { error: 'File yang dikirim bukan gambar yang valid.' },
           400
         );
       }
@@ -8011,7 +8866,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         return jsonResponse(
           {
             error:
-              'Storage R2 belum terhubung di Cloudflare Pages. Hubungkan binding R2_BUCKET atau atur kredensial R2 di Secrets.',
+              'Layanan penyimpanan media belum tersedia. Hubungi Super Admin untuk mengaktifkan penyimpanan.',
           },
           503
         );
@@ -8029,7 +8884,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       });
 
       if (!uploadRes.ok) {
-        return jsonResponse({ error: `Gagal mengunggah ke R2 (HTTP ${uploadRes.status}).` }, 502);
+        return jsonResponse({ error: 'Gagal mengunggah gambar. Silakan coba lagi.' }, 502);
       }
 
       return jsonResponse(
@@ -8089,7 +8944,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const accessKeyId = String(env.R2_ACCESS_KEY_ID || '').trim();
       const secretAccessKey = String(env.R2_SECRET_ACCESS_KEY || '').trim();
       if (!accountId || !bucketName || !accessKeyId || !secretAccessKey) {
-        return jsonResponse({ error: 'Media R2 belum dikonfigurasi.' }, 404);
+        return jsonResponse({ error: 'Layanan media belum tersedia.' }, 404);
       }
 
       const result = await executeR2SignedRequest({
@@ -8100,7 +8955,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         accessKeyId,
         secretAccessKey,
       });
-      if (!result.ok) return jsonResponse({ error: 'Media tidak ditemukan di R2.' }, 404);
+      if (!result.ok) return jsonResponse({ error: 'Gambar tidak ditemukan.' }, 404);
       const headers = new Headers({
         'Content-Type': result.contentType,
         'X-Content-Type-Options': 'nosniff',
@@ -8116,7 +8971,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const auth = await resolveAuthUser(request, env, url);
       if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
       if (!['Super Admin', 'Owner', 'Admin'].includes(auth.user.role)) {
-        return jsonResponse({ error: 'Anda tidak memiliki hak akses untuk menghapus media R2.' }, 403);
+        return jsonResponse({ error: 'Anda tidak memiliki hak akses untuk menghapus media ini.' }, 403);
       }
 
       const rest = subPath.slice('media/r2/'.length).split('/');
@@ -8136,7 +8991,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
 
       const effectiveTid = auth.effectiveTenantId || 'default';
       if (auth.user.role !== 'Super Admin' && targetTid !== effectiveTid) {
-        return jsonResponse({ error: 'Anda tidak memiliki akses ke media studio lain.' }, 403);
+        return jsonResponse({ error: 'Anda tidak memiliki akses ke media tenant lain.' }, 403);
       }
 
       const folder = sanitizeFolder(folderRaw);
@@ -8157,7 +9012,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const accessKeyId = String(env.R2_ACCESS_KEY_ID || '').trim();
       const secretAccessKey = String(env.R2_SECRET_ACCESS_KEY || '').trim();
       if (!accountId || !bucketName || !accessKeyId || !secretAccessKey) {
-        return jsonResponse({ error: 'Storage R2 belum dikonfigurasi.' }, 503);
+        return jsonResponse({ error: 'Layanan penyimpanan media belum tersedia.' }, 503);
       }
 
       const delRes = await executeR2SignedRequest({
@@ -8169,7 +9024,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         secretAccessKey,
       });
       if (!delRes.ok && delRes.status !== 204 && delRes.status !== 404) {
-        return jsonResponse({ error: `Gagal menghapus objek R2 (HTTP ${delRes.status}).` }, 502);
+        return jsonResponse({ error: 'Gagal menghapus media. Silakan coba lagi.' }, 502);
       }
       return jsonResponse({ ok: true, key: objectKey });
     }

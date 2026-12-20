@@ -16,6 +16,7 @@ import { EXTRA_MAKEUP_FEE_PER_PERSON } from '../lib/bookingCategories';
 import { formatDistanceKm } from '../lib/wilayah';
 import { readAndCompressImage } from '../lib/imageUpload';
 import { sortByNewestCodeOrDate } from '../lib/documentCodes';
+import { getSafeHref } from '../lib/safeUrl';
 import {
   lookupPublicOrder,
   uploadPublicOrderReceipt,
@@ -229,7 +230,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
     try {
       const webpDataUrl = await readAndCompressImage(file, 1400, 0.85, true);
       if (!webpDataUrl.startsWith('data:image/webp;base64,')) {
-        throw new Error('Gambar bukti transfer wajib terkonversi ke WebP sebelum diunggah.');
+        throw new Error('Format gambar bukti transfer tidak valid atau gagal diproses.');
       }
 
       const targetCode = activeBooking.soCode || activeBooking.bookingCode;
@@ -448,7 +449,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
         label: 'Jadwal Terkonfirmasi',
         detail: isConfirmed
           ? `Booking ${activeBooking.blCode || 'Terkonfirmasi'}`
-          : 'Menunggu verifikasi tim studio',
+          : 'Menunggu verifikasi tim administrasi',
         done: isConfirmed,
       },
       {
@@ -713,11 +714,11 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                             Ref: {activeBooking.refundReceiptCode}
                           </span>
                         )}
-                        {activeBooking.refundReceiptUrl && (
+                        {getSafeHref(activeBooking.refundReceiptUrl) && (
                           <a
-                            href={activeBooking.refundReceiptUrl}
+                            href={getSafeHref(activeBooking.refundReceiptUrl)}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="font-semibold underline text-rose-900 hover:text-rose-950"
                           >
                             Lihat Bukti Refund
@@ -931,7 +932,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                         {bankOnly.length > 0 && (
                           <div className="space-y-2">
                             <span className="text-[11px] font-semibold text-stone-600 block">
-                              Rekening Bank Resmi Studio:
+                              Rekening Bank Resmi:
                             </span>
                             {bankOnly.map((b) => (
                               <div
@@ -970,7 +971,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                         {qrisOnly.length > 0 && (
                           <div className="space-y-2">
                             <span className="text-[11px] font-semibold text-stone-600 block">
-                              QRIS Resmi Studio:
+                              QRIS Resmi:
                             </span>
                             {qrisOnly.map((q) => (
                               <div
@@ -1193,7 +1194,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                       <Upload className="w-3.5 h-3.5 shrink-0" />
                       <span>
                         {isUploading
-                          ? 'Mengunggah ke WebP...'
+                          ? 'Mengunggah bukti bayar...'
                           : stagedReceiptUrl
                           ? 'Ganti Foto Bukti Bayar'
                           : 'Upload Bukti Bayar'}
@@ -1288,9 +1289,9 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                                 <span>
                                   {formatIndonesianDate(item.date)} · {item.method}
                                 </span>
-                                {item.receiptUrl && (
+                                {getSafeHref(item.receiptUrl) && (
                                   <a
-                                    href={item.receiptUrl}
+                                    href={getSafeHref(item.receiptUrl)}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="font-semibold text-stone-800 underline hover:text-stone-950"
@@ -1370,7 +1371,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                           <p className="text-sm font-semibold text-stone-900">
                             {activeBooking.serviceName}
                           </p>
-                          <p className="text-stone-500 mt-0.5">Paket Layanan Studio</p>
+                          <p className="text-stone-500 mt-0.5">Paket Layanan</p>
                         </div>
                         <span className="financial-amount text-sm font-semibold text-stone-900">
                           {formatRupiah(
@@ -1511,11 +1512,11 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                       <span className="text-stone-900 leading-relaxed block">
                         {activeBooking.eventLocation}
                       </span>
-                      {activeBooking.eventLocationMapsUrl && (
+                      {getSafeHref(activeBooking.eventLocationMapsUrl) && (
                         <a
-                          href={activeBooking.eventLocationMapsUrl}
+                          href={getSafeHref(activeBooking.eventLocationMapsUrl)}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="text-amber-800 hover:underline font-medium inline-block mt-0.5"
                         >
                           Buka Link Google Maps
@@ -1573,7 +1574,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                         Detail Teknis Dekorasi / Acara:
                       </span>
                       <p>
-                        {activeBooking.decorEventType || 'Acara Studio'}
+                        {activeBooking.decorEventType || 'Acara / Layanan'}
                         {activeBooking.decorWidthMeters
                           ? ` · Lebar Area ${activeBooking.decorWidthMeters} m`
                           : ''}
@@ -1732,9 +1733,9 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                               >
                                 {formatRupiah(item.amount)}
                               </span>
-                              {item.receiptUrl && (
+                              {getSafeHref(item.receiptUrl) && (
                                 <a
-                                  href={item.receiptUrl}
+                                  href={getSafeHref(item.receiptUrl)}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="text-[11px] font-semibold text-stone-700 underline hover:text-stone-950"

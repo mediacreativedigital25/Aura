@@ -15,10 +15,13 @@ import {
   Info,
   ChevronDown,
   ChevronUp,
+  FileText,
+  Plus,
 } from 'lucide-react';
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { WilayahSelector } from '../common/WilayahSelector';
 import { generateGoogleMapsUrl } from '../../lib/wilayah';
+import { getSafeHref } from '../../lib/safeUrl';
 import { useConfirm } from '../common/ConfirmDialog';
 
 interface StudioProfileEditorProps {
@@ -42,6 +45,7 @@ interface ProfileDraft {
   dpPercentage: number;
   portraitImage: string;
   heroImage: string;
+  termsAndConditions: string[];
 }
 
 interface AddressDraft {
@@ -68,6 +72,9 @@ const pickProfileDraft = (p: MUAProfile): ProfileDraft => ({
   dpPercentage: p.dpPercentage ?? 30,
   portraitImage: p.portraitImage || '',
   heroImage: p.heroImage || '',
+  termsAndConditions: Array.isArray(p.termsAndConditions)
+    ? p.termsAndConditions.map((t) => String(t || ''))
+    : [],
 });
 
 const pickAddressDraft = (p: MUAProfile): AddressDraft => ({
@@ -115,6 +122,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
     profile.dpPercentage,
     profile.portraitImage,
     profile.heroImage,
+    JSON.stringify(profile.termsAndConditions || []),
   ]);
 
   // Sinkronkan hanya bagian alamat saat field alamat berubah, tanpa menghapus draf profil yang belum disimpan
@@ -144,9 +152,13 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
   const handleSaveProfileTab = () => {
     setValidationError('');
     if (!profileDraft.atelierName.trim() || !profileDraft.artistName.trim()) {
-      setValidationError('Nama Studio / Atelier dan Nama Lead MUA wajib diisi.');
+      setValidationError('Nama Bisnis / Brand dan Nama Pemilik / Lead wajib diisi.');
       return;
     }
+
+    const cleanedTerms = profileDraft.termsAndConditions
+      .map((item) => item.trim())
+      .filter(Boolean);
 
     onSaveProfile({
       ...profile,
@@ -162,15 +174,16 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
       dpPercentage: Math.min(100, Math.max(10, Number(profileDraft.dpPercentage) || 30)),
       portraitImage: profileDraft.portraitImage,
       heroImage: profileDraft.heroImage,
+      termsAndConditions: cleanedTerms,
     });
-    setProfileNotice('Perubahan Profil Studio berhasil disimpan.');
+    setProfileNotice('Perubahan Profil Bisnis berhasil disimpan.');
     setTimeout(() => setProfileNotice(''), 4000);
   };
 
   const handleResetProfileTab = async () => {
     const ok = await confirm({
-      title: 'Reset Draf Profil Studio?',
-      description: 'Perubahan yang belum disimpan pada tab Profil Studio akan dibuang dan dikembalikan ke data tersimpan.',
+      title: 'Reset Draf Profil Bisnis?',
+      description: 'Perubahan yang belum disimpan pada tab Profil Bisnis akan dibuang dan dikembalikan ke data tersimpan.',
       variant: 'warning',
       confirmLabel: 'Ya, Reset',
       cancelLabel: 'Tidak',
@@ -179,7 +192,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
     setProfileDraft(pickProfileDraft(profile));
     setValidationError('');
     setUploadError('');
-    setProfileNotice('Draf Profil Studio dikembalikan ke data tersimpan.');
+    setProfileNotice('Draf Profil Bisnis dikembalikan ke data tersimpan.');
     setTimeout(() => setProfileNotice(''), 3000);
   };
 
@@ -201,7 +214,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
       longitude: addressDraft.longitude.trim() || undefined,
       mapsUrl: addressDraft.mapsUrl.trim() || undefined,
     });
-    setAddressNotice('Perubahan Alamat & Lokasi Studio berhasil disimpan.');
+    setAddressNotice('Perubahan Alamat & Lokasi Bisnis berhasil disimpan.');
     setTimeout(() => setAddressNotice(''), 4000);
   };
 
@@ -294,11 +307,11 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
             }`}
           >
             <Building2 className="w-4 h-4" />
-            <span>Profil Studio</span>
+            <span>Profil Bisnis</span>
             {isProfileDirty && (
               <span
                 className="w-2 h-2 rounded-full bg-[#FAAD14]"
-                title="Ada perubahan Profil Studio yang belum disimpan"
+                title="Ada perubahan Profil Bisnis yang belum disimpan"
               />
             )}
           </button>
@@ -363,7 +376,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#F0F0F0]">
             <div>
               <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
-                Pengaturan Profil &amp; Branding Studio
+                Pengaturan Profil &amp; Branding Bisnis
               </h4>
               <p className="text-[11px] text-[#8C8C8C] mt-0.5">
                 {isProfileDirty
@@ -387,7 +400,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                 className="h-9 px-4 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs"
               >
                 <Save className="w-3.5 h-3.5 text-white" />
-                <span>Simpan Profil Studio</span>
+                <span>Simpan Profil Bisnis</span>
               </button>
             </div>
           </div>
@@ -396,12 +409,12 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
           <div className="space-y-4">
             <h5 className="font-sans text-sm font-semibold text-[#262626] pb-2 border-b border-[#E6EBF1] flex items-center gap-2">
               <Building2 className="w-4 h-4 text-[#1677FF]" />
-              <span>Identitas &amp; Logo Brand Studio</span>
+              <span>Identitas &amp; Logo Brand Bisnis</span>
             </h5>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className={labelClass}>Nama Studio / Atelier *</label>
+                <label className={labelClass}>Nama Bisnis / Brand *</label>
                 <input
                   type="text"
                   value={profileDraft.atelierName}
@@ -410,7 +423,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                 />
               </div>
               <div>
-                <label className={labelClass}>Nama Lead MUA / Pemilik *</label>
+                <label className={labelClass}>Nama Pemilik / Penanggung Jawab *</label>
                 <input
                   type="text"
                   value={profileDraft.artistName}
@@ -421,7 +434,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
             </div>
 
             <div>
-              <label className={labelClass}>Tagline Studio</label>
+              <label className={labelClass}>Tagline Bisnis</label>
               <input
                 type="text"
                 value={profileDraft.tagline}
@@ -431,7 +444,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
             </div>
 
             <div>
-              <label className={labelClass}>Bio / Deskripsi Singkat Studio</label>
+              <label className={labelClass}>Bio / Deskripsi Singkat Bisnis</label>
               <textarea
                 rows={3}
                 value={profileDraft.bio}
@@ -448,7 +461,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                     Logo Brand (Navbar, Footer, Dashboard &amp; Faktur)
                   </span>
                   <span className="text-[11px] text-[#8C8C8C]">
-                    Mendukung PNG transparan, SVG, JPG, atau WebP. Otomatis dikonversi ke WebP (maks lebar 480 px) &amp; tersimpan ke Cloudflare R2.
+                    Mendukung gambar PNG transparan atau JPG. Otomatis dioptimalkan &amp; disimpan ke penyimpanan media cloud.
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -542,7 +555,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                           className="h-7 sm:h-8 w-auto max-w-20 sm:max-w-28 object-contain shrink-0 rounded"
                         />
                         <span className="font-serif text-base text-stone-900 truncate">
-                          {profileDraft.atelierName || 'Nama Studio'}
+                          {profileDraft.atelierName || 'Nama Bisnis'}
                         </span>
                       </div>
                     </div>
@@ -558,7 +571,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                           className="h-8 w-auto max-w-14 object-contain shrink-0 rounded-lg border border-[#E6EBF1] bg-[#FAFAFA] p-0.5"
                         />
                         <span className="font-semibold text-xs text-slate-900 truncate">
-                          {profileDraft.atelierName || 'Nama Studio'}
+                          {profileDraft.atelierName || 'Nama Bisnis'}
                         </span>
                       </div>
                     </div>
@@ -574,7 +587,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                           className="h-10 w-auto max-w-36 object-contain shrink-0 rounded-md bg-white/95 p-1"
                         />
                         <span className="font-serif text-sm text-white truncate">
-                          {profileDraft.atelierName || 'Nama Studio'}
+                          {profileDraft.atelierName || 'Nama Bisnis'}
                         </span>
                       </div>
                     </div>
@@ -642,7 +655,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                       <span className="font-semibold text-[#262626] block mb-0.5">
                         Format, Padding &amp; Warna
                       </span>
-                      Pakai <strong>PNG / SVG transparan</strong> tanpa ruang kosong berlebih di pinggir gambar. Gunakan warna <strong>gelap atau berwarna</strong> (hindari putih polos) karena mayoritas area berlatar terang.
+                      Pakai <strong>PNG transparan</strong> tanpa ruang kosong berlebih di pinggir gambar. Gunakan warna <strong>gelap atau berwarna</strong> (hindari putih polos) karena mayoritas area berlatar terang.
                     </div>
                   </div>
                 </div>
@@ -720,6 +733,154 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
             </div>
           </div>
 
+          {/* Syarat & Ketentuan Layanan (Invoice & Checkout) */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E6EBF1]">
+              <div>
+                <h5 className="font-sans text-sm font-semibold text-[#262626] flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-[#1677FF]" />
+                  <span>Syarat &amp; Ketentuan Layanan (Invoice &amp; Checkout)</span>
+                </h5>
+                <p className="text-[11px] text-[#8C8C8C] mt-0.5">
+                  Tampil dinamis pada blok <strong>Ketentuan Layanan</strong> di Invoice Klien dan halaman Checkout reservasi.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const dp = Math.min(100, Math.max(10, Number(profileDraft.dpPercentage) || 30));
+                    setProfileDraft((prev) => ({
+                      ...prev,
+                      termsAndConditions: [
+                        `Booking tanggal dianggap sah setelah pembayaran Uang Muka (DP) minimal ${dp}% dan terkonfirmasi di sistem.`,
+                        'Pelunasan wajib dilakukan selambat-lambatnya H-3 sebelum jadwal acara dimulai.',
+                        'Reschedule diperkenankan maksimal 1x hingga H-14 sebelum acara sesuai ketersediaan jadwal.',
+                        'Pencatatan transaksi dan faktur resmi hanya berlaku melalui sistem administrasi bisnis.',
+                      ],
+                    }));
+                  }}
+                  className="h-8 px-3 text-[11px] font-medium text-[#595959] hover:text-[#1677FF] bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg transition-colors"
+                >
+                  Muat Template Default
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setProfileDraft((prev) => ({
+                      ...prev,
+                      termsAndConditions: [...prev.termsAndConditions, ''],
+                    }))
+                  }
+                  className="h-8 px-3 text-[11px] font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Poin</span>
+                </button>
+              </div>
+            </div>
+
+            {profileDraft.termsAndConditions.length === 0 ? (
+              <div className="p-4 rounded-xl bg-[#FAFAFA] border border-dashed border-[#D9D9D9] text-center space-y-2">
+                <p className="text-xs text-[#595959]">
+                  Belum ada poin ketentuan khusus. Saat kosong, sistem menggunakan ketentuan standar layanan pada Invoice &amp; Checkout.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setProfileDraft((prev) => ({
+                        ...prev,
+                        termsAndConditions: [''],
+                      }))
+                    }
+                    className="h-8 px-3 text-xs font-medium text-[#1677FF] bg-[#E6F4FF] hover:bg-[#BAE0FF] rounded-lg transition-colors inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Buat Poin Pertama</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {profileDraft.termsAndConditions.map((term, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-start gap-2 p-2.5 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]"
+                  >
+                    <span className="w-6 h-8 flex items-center justify-center text-xs font-mono font-semibold text-[#8C8C8C] shrink-0 tabular-nums">
+                      {idx + 1}.
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={term}
+                      placeholder="Contoh: Pelunasan wajib dilakukan maksimal H-3 sebelum hari acara."
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setProfileDraft((prev) => {
+                          const next = [...prev.termsAndConditions];
+                          next[idx] = val;
+                          return { ...prev, termsAndConditions: next };
+                        });
+                      }}
+                      className={`${inputClass} flex-1 resize-y min-h-[38px]`}
+                    />
+                    <div className="flex flex-col gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() =>
+                          setProfileDraft((prev) => {
+                            if (idx === 0) return prev;
+                            const next = [...prev.termsAndConditions];
+                            [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                            return { ...prev, termsAndConditions: next };
+                          })
+                        }
+                        className="w-7 h-6 rounded border border-[#E6EBF1] bg-white hover:border-[#1677FF] hover:text-[#1677FF] disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center text-[#595959]"
+                        title="Geser ke atas"
+                        aria-label="Geser poin ke atas"
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === profileDraft.termsAndConditions.length - 1}
+                        onClick={() =>
+                          setProfileDraft((prev) => {
+                            if (idx >= prev.termsAndConditions.length - 1) return prev;
+                            const next = [...prev.termsAndConditions];
+                            [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                            return { ...prev, termsAndConditions: next };
+                          })
+                        }
+                        className="w-7 h-6 rounded border border-[#E6EBF1] bg-white hover:border-[#1677FF] hover:text-[#1677FF] disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center text-[#595959]"
+                        title="Geser ke bawah"
+                        aria-label="Geser poin ke bawah"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setProfileDraft((prev) => ({
+                          ...prev,
+                          termsAndConditions: prev.termsAndConditions.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="w-8 h-8 rounded-lg border border-[#E6EBF1] bg-white hover:bg-[#FFF1F0] hover:border-[#FFA39E] text-[#8C8C8C] hover:text-[#CF1322] flex items-center justify-center shrink-0 transition-colors"
+                      title="Hapus poin ketentuan"
+                      aria-label="Hapus poin ketentuan"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Foto Profil & Hero Utama */}
           <div>
             <h5 className="font-sans text-sm font-semibold text-[#262626] mb-3 pb-2 border-b border-[#E6EBF1] flex items-center gap-2">
@@ -731,7 +892,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
               <div className="p-3.5 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1] space-y-2.5">
                 <div>
                   <label className="block text-xs font-semibold text-[#262626]">
-                    Foto Portrait MUA / Studio
+                    Foto Profil Brand / Tim Utama
                   </label>
                   <p className="text-[10.5px] text-[#8C8C8C] mt-0.5">
                     Rasio 1:1 (ideal 400×400 px). Tampil bulat 36–40 px pada kartu profil hero; pastikan wajah di tengah.
@@ -813,7 +974,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#F0F0F0]">
             <div>
               <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
-                Pengaturan Alamat &amp; Lokasi Studio
+                Pengaturan Alamat &amp; Lokasi Operasional
               </h4>
               <p className="text-[11px] text-[#8C8C8C] mt-0.5">
                 {isAddressDirty
@@ -837,7 +998,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                 className="h-9 px-4 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs"
               >
                 <Save className="w-3.5 h-3.5 text-white" />
-                <span>Simpan Alamat Studio</span>
+                <span>Simpan Alamat Bisnis</span>
               </button>
             </div>
           </div>
@@ -988,11 +1149,11 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                       onChange={(e) => setAddressDraft({ ...addressDraft, mapsUrl: e.target.value })}
                       className={`${inputClass} font-sans flex-1`}
                     />
-                    {addressDraft.mapsUrl && (
+                    {getSafeHref(addressDraft.mapsUrl, { allowImageDataUrl: false, allowMedia: false }) && (
                       <a
-                        href={addressDraft.mapsUrl}
+                        href={getSafeHref(addressDraft.mapsUrl, { allowImageDataUrl: false, allowMedia: false })}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         title="Buka di Google Maps"
                         className="p-2 text-[#8C8C8C] hover:text-[#1677FF] border border-[#E6EBF1] rounded-lg hover:bg-[#FAFAFA] shrink-0"
                       >

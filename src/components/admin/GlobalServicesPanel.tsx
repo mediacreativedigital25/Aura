@@ -5,6 +5,13 @@ import { PlatformSubscriptionPanel } from './PlatformSubscriptionPanel';
 import { SubscriptionOrdersPanel } from './SubscriptionOrdersPanel';
 import { useConfirm } from '../common/ConfirmDialog';
 import {
+  AdminFilterToolbar,
+  ADMIN_SELECT_CLS,
+  AdminPaginationFooter,
+  PageSizeOption,
+  paginateList,
+} from './AdminFilterToolbar';
+import {
   ArrowLeft,
   Layers,
   Plus,
@@ -78,6 +85,9 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
   const [subView, setSubView] = useState<'catalog' | 'tenants' | 'orders'>('catalog');
   const [services, setServices] = useState<GlobalServiceItem[]>([]);
   const [cycleFilter, setCycleFilter] = useState<'all' | 'dual' | BillingCycle>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(10);
+  const [page, setPage] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -175,7 +185,7 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
     setFormYearlyMin(1);
     setFormDesc('');
     setFormFeaturesText(
-      'Custom Domain Studio Sendiri\nToken WhatsApp Fonnte Studio + Fallback\nCloudflare R2 Storage Media'
+      'Domain Kustom Sendiri\nNotifikasi WhatsApp Bisnis Otomatis\nPenyimpanan Media Aman'
     );
     setFormIsPopular(false);
     setFormIsActive(true);
@@ -348,11 +358,31 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
 
   const filteredServices = services.filter((s) => {
     const sum = computeServicePricingSummary(s);
-    if (cycleFilter === 'all') return true;
-    if (cycleFilter === 'dual') return sum.hasDualPricing;
-    if (cycleFilter === 'monthly') return sum.monthlyPrice > 0;
-    return sum.yearlyPrice > 0;
+    const matchesCycle =
+      cycleFilter === 'all'
+        ? true
+        : cycleFilter === 'dual'
+        ? sum.hasDualPricing
+        : cycleFilter === 'monthly'
+        ? sum.monthlyPrice > 0
+        : sum.yearlyPrice > 0;
+    if (!matchesCycle) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.name.toLowerCase().includes(q) ||
+      (s.code || '').toLowerCase().includes(q) ||
+      (s.description || '').toLowerCase().includes(q)
+    );
   });
+
+  const {
+    pagedItems: pagedServices,
+    totalPages,
+    currentPage,
+    startIdx,
+    endIdx,
+  } = paginateList(filteredServices, pageSize, page);
 
   const dualCount = services.filter((s) => computeServicePricingSummary(s).hasDualPricing).length;
   const monthlyCapableCount = services.filter(
@@ -392,7 +422,7 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
           }`}
         >
           <CreditCard className="w-3.5 h-3.5" />
-          <span>Langganan Aktif Studio Tenant</span>
+          <span>Langganan Aktif Tenant</span>
         </button>
 
         <button
@@ -451,7 +481,7 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
                 <input
                   type="text"
                   required
-                  placeholder="Contoh: Paket Pro Studio"
+                  placeholder="Contoh: Paket Pro Bisnis"
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-lg text-slate-800 focus:outline-none focus:border-[#1677FF]"
@@ -666,7 +696,7 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
                 <label className="block font-semibold text-slate-700 mb-1">Deskripsi Singkat</label>
                 <textarea
                   rows={4}
-                  placeholder="Ringkasan manfaat paket langganan untuk studio tenant..."
+                  placeholder="Ringkasan manfaat paket langganan untuk tenant bisnis..."
                   value={formDesc}
                   onChange={(e) => setFormDesc(e.target.value)}
                   className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-lg text-slate-800 focus:outline-none focus:border-[#1677FF]"
@@ -679,7 +709,7 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
                 </label>
                 <textarea
                   rows={4}
-                  placeholder="Custom Domain Studio&#10;WhatsApp Fonnte Sendiri&#10;Cloudflare R2 Storage"
+                  placeholder="Domain Kustom Sendiri&#10;Notifikasi WhatsApp Bisnis Otomatis&#10;Penyimpanan Media Aman"
                   value={formFeaturesText}
                   onChange={(e) => setFormFeaturesText(e.target.value)}
                   className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-lg text-slate-800 focus:outline-none focus:border-[#1677FF]"
@@ -729,38 +759,63 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
         </div>
       ) : (
         <>
-          {/* Header */}
-          <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-slate-900 font-semibold text-base">
-                <Layers className="w-4 h-4 text-[#1677FF]" />
-                <span>Layanan &amp; Skema Harga untuk Tenant</span>
-              </div>
-              <p className="text-xs text-slate-600">
-                Atur tarif bulanan serta opsi pembayaran per tahun sekaligus beserta persentase &amp; nominal penghematan agar tenant lebih mudah membandingkan di menu Upgrade &amp; Paket.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={loadServices}
-                disabled={isLoading}
-                className="h-9 px-3 text-xs text-slate-700 bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg inline-flex items-center gap-1.5 transition-colors"
+          <AdminFilterToolbar
+            searchValue={searchQuery}
+            onSearchChange={(val) => {
+              setSearchQuery(val);
+              setPage(1);
+            }}
+            searchPlaceholder="Cari nama paket layanan, kode tier, atau deskripsi..."
+            filters={
+              <select
+                value={cycleFilter}
+                onChange={(e) => {
+                  setCycleFilter(e.target.value as 'all' | 'dual' | BillingCycle);
+                  setPage(1);
+                }}
+                className={ADMIN_SELECT_CLS}
+                aria-label="Filter Skema Harga Layanan"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                <span>Muat Ulang</span>
-              </button>
-              <button
-                type="button"
-                onClick={openCreateEditor}
-                className="h-9 px-4 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg inline-flex items-center gap-1.5 transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah Paket Layanan</span>
-              </button>
-            </div>
-          </div>
+                <option value="all">Semua Skema ({services.length})</option>
+                <option value="dual">Bulanan + Tahunan Hemat ({dualCount})</option>
+                <option value="monthly">Dukungan Bulanan ({monthlyCapableCount})</option>
+                <option value="yearly">Dukungan Tahunan ({yearlyCapableCount})</option>
+              </select>
+            }
+            pageSize={pageSize}
+            onPageSizeChange={(sz) => {
+              setPageSize(sz);
+              setPage(1);
+            }}
+            hasActiveFilters={Boolean(searchQuery.trim() || cycleFilter !== 'all')}
+            onReset={() => {
+              setSearchQuery('');
+              setCycleFilter('all');
+              setPage(1);
+            }}
+            actions={
+              <>
+                <button
+                  type="button"
+                  onClick={openCreateEditor}
+                  className="h-9 px-4 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg inline-flex items-center gap-1.5 transition-colors shadow-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Paket Layanan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={loadServices}
+                  disabled={isLoading}
+                  className="h-9 px-3 text-xs text-slate-700 bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                  <span>Muat Ulang</span>
+                </button>
+              </>
+            }
+            actionsRight={<span>{filteredServices.length} paket layanan</span>}
+          />
 
           {banner && (
             <div
@@ -788,33 +843,6 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
             </div>
           )}
 
-          {/* Billing cycle filter bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-[#E6EBF1]">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              {(
-                [
-                  { id: 'all', label: `Semua Layanan (${services.length})` },
-                  { id: 'dual', label: `Skema Bulanan + Tahunan Hemat (${dualCount})` },
-                  { id: 'monthly', label: `Dukungan Bulanan (${monthlyCapableCount})` },
-                  { id: 'yearly', label: `Dukungan Tahunan (${yearlyCapableCount})` },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setCycleFilter(tab.id)}
-                  className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
-                    cycleFilter === tab.id
-                      ? 'bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF]'
-                      : 'bg-[#FAFAFA] text-slate-600 border border-transparent hover:bg-slate-100'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
           {/* Table */}
           <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
@@ -830,7 +858,7 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F0F0F0]">
-                  {filteredServices.map((item) => {
+                  {pagedServices.map((item) => {
                     const summary = computeServicePricingSummary(item);
                     return (
                       <tr key={item.id} className="hover:bg-[#FAFAFA] transition-colors align-top">
@@ -971,6 +999,14 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
                 </tbody>
               </table>
             </div>
+            <AdminPaginationFooter
+              totalItems={filteredServices.length}
+              startIdx={startIdx}
+              endIdx={endIdx}
+              currentPage={currentPage}
+              totalPages={totalPages}
+              onPageChange={setPage}
+            />
           </div>
         </>
       )}

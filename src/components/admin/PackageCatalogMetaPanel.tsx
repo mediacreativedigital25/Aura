@@ -426,7 +426,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
 
               <div>
                 <label className="block font-semibold text-[#595959] mb-1">
-                  Kode Referensi (Slug)
+                  Kode Referensi
                 </label>
                 <input
                   type="text"

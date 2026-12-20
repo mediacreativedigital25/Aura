@@ -524,7 +524,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
       setUploadNotice(
         err instanceof Error
           ? `${err.message} Anda tetap dapat melanjutkan konfirmasi dengan mengisi Nama Pengirim.`
-          : 'Upload gambar ke R2 belum tersedia. Anda tetap dapat mengisi Nama Pengirim.'
+          : 'Unggah gambar sedang tidak tersedia. Anda tetap dapat mengisi Nama Pengirim.'
       );
     } finally {
       setIsUploadingReceipt(false);
@@ -952,7 +952,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
                   </div>
                   <div className="text-sm font-bold text-slate-900">{selectedPlan.name}</div>
                   <div className="text-[11px] text-slate-600">
-                    Studio: <strong>{currentTenant?.name || 'Studio Aktif'}</strong> &bull; Minimal
+                    Bisnis / Tenant: <strong>{currentTenant?.name || 'Tenant Aktif'}</strong> &bull; Minimal
                     pembelian: <strong>{minDur} {unitLabel}</strong>
                   </div>
                 </div>
@@ -1108,7 +1108,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
                       Rp {newCheckoutCalc.dpAmount.toLocaleString('id-ID')}
                     </div>
                     <p className="text-[11px] text-slate-600 leading-relaxed">
-                      Setelah DP dikonfirmasi Super Admin, studio masuk sesi <strong>Trial {trialDays} Hari</strong>. Masa aktif penuh {newCheckoutCalc.durationCount} {unitLabel} berjalan setelah pelunasan dikonfirmasi.
+                      Setelah DP dikonfirmasi Super Admin, tenant masuk sesi <strong>Trial {trialDays} Hari</strong>. Masa aktif penuh {newCheckoutCalc.durationCount} {unitLabel} berjalan setelah pelunasan dikonfirmasi.
                     </p>
                   </button>
 
@@ -1416,7 +1416,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
                     type="text"
                     value={paymentSenderName}
                     onChange={(e) => setPaymentSenderName(e.target.value)}
-                    placeholder="Contoh: PT Studio Cantik / Budi"
+                    placeholder="Contoh: PT Karya Kreasi / Budi"
                     className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-slate-800 focus:outline-none focus:border-[#1677FF]"
                   />
                 </div>
@@ -1488,7 +1488,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
                   type="text"
                   value={paymentNotes}
                   onChange={(e) => setPaymentNotes(e.target.value)}
-                  placeholder="Contoh: Transfer DP 30% atau Pelunasan langganan studio"
+                  placeholder="Contoh: Transfer DP 30% atau Pelunasan langganan"
                   className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-slate-800 focus:outline-none focus:border-[#1677FF]"
                 />
               </div>
@@ -1633,7 +1633,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
             <div className="font-semibold">Informasi Aktivasi &amp; Masa Trial</div>
             <p className="text-[11px] leading-relaxed">
               {activeOrderForWizard.paymentPlan === 'dp' && activeOrderForWizard.paidAmount === 0
-                ? `Setelah DP ${activeOrderForWizard.dpPercentage || dpPercentage}% dikonfirmasi Super Admin, studio Anda langsung memperoleh akses Trial ${activeOrderForWizard.trialDays || trialDays} Hari sebelum pelunasan. Setelah pelunasan dikonfirmasi, masa aktif penuh berjalan sejak tanggal aktivasi.`
+                ? `Setelah DP ${activeOrderForWizard.dpPercentage || dpPercentage}% dikonfirmasi Super Admin, akun bisnis Anda langsung memperoleh akses Trial ${activeOrderForWizard.trialDays || trialDays} Hari sebelum pelunasan. Setelah pelunasan dikonfirmasi, masa aktif penuh berjalan sejak tanggal aktivasi.`
                 : 'Setelah Super Admin memverifikasi bukti transfer, masa aktif paket penuh langsung diaktifkan otomatis terhitung dari tanggal layanan dikonfirmasi aktif.'}
             </p>
           </div>
@@ -1710,7 +1710,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
             <div className="flex items-center gap-2">
               <Receipt className="w-4 h-4 text-[#1677FF]" />
               <h2 className="text-base font-bold text-slate-900">
-                Tagihan Langganan Studio
+                Tagihan Langganan Platform
               </h2>
             </div>
             <p className="text-xs text-slate-600 mt-1">
@@ -2263,7 +2263,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
             {/* KPI Strip */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
               <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
-                <div className="text-[11px] font-medium text-slate-500">Total Kontrak Studio</div>
+                <div className="text-[11px] font-medium text-slate-500">Total Kontrak Tenant</div>
                 <div className="text-lg font-bold font-mono text-slate-900 mt-0.5">
                   {contractEntries.length}
                 </div>
@@ -2352,7 +2352,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
                               ? `${entry.order.serviceName} (${entry.order.durationCount || 1} ${getCycleUnitLabel(
                                   entry.order.billingCycle
                                 )})`
-                              : 'Kontrak Kerja Sama Studio'}
+                              : 'Kontrak Kerja Sama Platform'}
                           </div>
                           {entry.order && (
                             <div className="text-[11px] text-slate-500 mt-0.5">
@@ -2603,7 +2603,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
             <p className="text-xs text-slate-600">
               {isLockedArchive
                 ? 'Dokumen ini telah ditandatangani secara digital dan tersimpan sebagai arsip tetap.'
-                : `Silakan lengkapi identitas dan bubuhkan tanda tangan digital Owner studio untuk diajukan ke verifikasi Super Admin.`}
+                : `Silakan lengkapi identitas dan bubuhkan tanda tangan digital Owner bisnis untuk diajukan ke verifikasi Super Admin.`}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -2819,7 +2819,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
                 <strong>Memperluas pemasaran.</strong> Website dapat diakses kapan saja melalui internet untuk menjangkau calon pelanggan lebih luas.
               </li>
               <li>
-                <strong>Menampilkan portofolio.</strong> Hasil pekerjaan dan layanan terbaik studio dapat ditampilkan dalam galeri digital yang menarik.
+                <strong>Menampilkan portofolio.</strong> Hasil pekerjaan dan layanan terbaik bisnis Anda dapat ditampilkan dalam galeri digital yang menarik.
               </li>
             </ul>
           </section>
@@ -2834,13 +2834,13 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
                 <div className="font-bold text-[#0F766E]">A. Company Profile</div>
                 <ul className="list-disc pl-4 mt-1 space-y-0.5 text-slate-600">
                   <li>Halaman utama dengan desain profesional.</li>
-                  <li>Profil, keunggulan usaha, kontak, dan media sosial studio.</li>
+                  <li>Profil, keunggulan usaha, kontak, dan media sosial bisnis.</li>
                 </ul>
               </div>
               <div>
                 <div className="font-bold text-[#0F766E]">B. Katalog Layanan</div>
                 <ul className="list-disc pl-4 mt-1 space-y-0.5 text-slate-600">
-                  <li>Daftar paket layanan studio lengkap.</li>
+                  <li>Daftar paket layanan bisnis lengkap.</li>
                   <li>Informasi harga, detail, foto, dan deskripsi tiap paket.</li>
                 </ul>
               </div>
@@ -2978,7 +2978,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
             {contractOrder && (
               <div className="p-4 rounded-lg bg-[#F8FAFC] border border-[#CBD5E1] grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <div className="text-[11px] text-slate-500">Kontrak Aktif Studio</div>
+                  <div className="text-[11px] text-slate-500">Kontrak Aktif</div>
                   <div className="font-bold text-slate-900 mt-0.5">
                     {contractOrder.serviceName} ({contractOrder.durationCount || 1}{' '}
                     {getCycleUnitLabel(contractOrder.billingCycle)})
@@ -3016,7 +3016,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
                 Klien dapat membayar uang muka (Down Payment/DP) minimal <strong>{dpPercentage}%</strong> dari total nilai paket sebelum pengaturan domain/sistem dilakukan.
               </li>
               <li>
-                Setelah DP terkonfirmasi, studio memasuki sesi <strong>Trial {trialDays} Hari</strong> sementara sisa pembayaran wajib dilunasi agar layanan penuh teraktifkan sesuai masa kontrak.
+                Setelah DP terkonfirmasi, tenant memasuki sesi <strong>Trial {trialDays} Hari</strong> sementara sisa pembayaran wajib dilunasi agar layanan penuh teraktifkan sesuai masa kontrak.
               </li>
               <li>
                 Masa aktif paket penuh dihitung sejak tanggal pelunasan (atau pembayaran lunas 100%) resmi dikonfirmasi aktif.
@@ -3329,7 +3329,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
                         </>
                       ) : (
                         <div className="h-24 w-full border-b border-slate-400 flex items-end justify-center pb-2 text-slate-400 italic text-[11px]">
-                          Menunggu tanda tangan digital Owner studio
+                          Menunggu tanda tangan digital Owner bisnis
                         </div>
                       )}
                     </div>
@@ -3430,7 +3430,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
       activeServiceDetails?.features && activeServiceDetails.features.length > 0
         ? activeServiceDetails.features
         : [
-            'Website studio profesional & katalog layanan lengkap',
+            'Website bisnis profesional & katalog layanan lengkap',
             'Sistem booking online, Sales Order & Invoice otomatis',
             'Galeri portofolio, kalender jadwal & laporan keuangan',
             'Integrasi WhatsApp & domain/hosting standar selama masa aktif',
@@ -3444,7 +3444,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
             <div className="flex flex-wrap items-center gap-2">
               <Building2 className="w-4 h-4 text-[#1677FF]" />
               <span className="font-bold text-base text-slate-900">
-                {currentTenant?.name || 'Studio Aktif'}
+                {currentTenant?.name || 'Tenant Aktif'}
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF]">
                 {subMeta?.serviceName || activeServiceDetails?.name || `Paket ${activePlanCode.toUpperCase()}`}
@@ -3469,7 +3469,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
             </div>
 
             <p className="text-xs text-slate-500">
-              Ringkasan paket platform yang sedang aktif pada studio Anda beserta rincian masa berlaku, domain, dan fasilitas layanan.
+              Ringkasan paket platform yang sedang aktif pada bisnis Anda beserta rincian masa berlaku, domain, dan fasilitas layanan.
             </p>
           </div>
 
@@ -3524,7 +3524,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
                   {isTrialExpired
                     ? 'Sesi Trial Langganan Telah Berakhir'
                     : isTrialStatus
-                    ? `Studio Berada pada Sesi Trial ${trialDays} Hari (DP Terkonfirmasi)`
+                    ? `Tenant Berada pada Sesi Trial ${trialDays} Hari (DP Terkonfirmasi)`
                     : remainingInfo.isExpired
                     ? 'Masa Aktif Paket Langganan Telah Berakhir'
                     : `Masa Aktif Layanan Segera Berakhir (${remainingInfo.label})`}
@@ -3539,7 +3539,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
                       agar masa aktif paket penuh langsung berjalan.
                     </>
                   ) : (
-                    'Segera lakukan perpanjangan melalui menu Upgrade & Paket agar website studio tetap aktif tanpa gangguan.'
+                    'Segera lakukan perpanjangan melalui menu Upgrade & Paket agar website bisnis tetap aktif tanpa gangguan.'
                   )}
                 </p>
               </div>
@@ -3646,10 +3646,10 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
               <span>Domain &amp; Identitas Sistem</span>
             </div>
             <div className="font-semibold text-sm text-slate-900 truncate" title={currentTenant?.primaryDomain || currentTenant?.slug}>
-              {currentTenant?.primaryDomain || `${currentTenant?.slug || 'studio'}.aura-atelier.id`}
+              {currentTenant?.primaryDomain || `${currentTenant?.slug || 'bisnis'}.aura-atelier.id`}
             </div>
             <div className="text-[11px] text-slate-500">
-              Kode Studio: <strong className="font-mono text-slate-700">{currentTenant?.slug || '-'}</strong>
+              Kode Tenant: <strong className="font-mono text-slate-700">{currentTenant?.slug || '-'}</strong>
             </div>
             {latestActiveOrder && (
               <div className="text-[11px] text-slate-500">

@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useMUAStore } from './lib/store';
+import { getAuthUser } from './lib/authSession';
+import { resolveTenantSeoMeta, buildTenantJsonLd } from './lib/seo';
 import { ServicePackage, Booking } from './types/mua';
 import { Navbar } from './components/Navbar';
 import { Hero } from './components/Hero';
@@ -35,6 +37,9 @@ function isDashboardLocation(): boolean {
   const path = window.location.pathname.toLowerCase();
   const hash = window.location.hash.toLowerCase();
   return (
+    path.startsWith('/auth/login') ||
+    hash.startsWith('#/auth/login') ||
+    hash === '#auth/login' ||
     path.startsWith('/dashboard') ||
     path.startsWith('/admin') ||
     hash.startsWith('#/dashboard') ||
@@ -107,6 +112,7 @@ export default function App() {
     profile,
     settings,
     homepageConfig,
+    platformSeo,
     cashAccounts,
     paymentTransactions,
     promotions,
@@ -120,15 +126,6 @@ export default function App() {
     store,
   } = useMUAStore();
 
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const brandName = (profile?.atelierName || tenant?.name || 'Aura Atelier').trim();
-    const tagline = (profile?.tagline || 'Studio Rias & Booking Privat').trim();
-    document.title = tenantSuspended
-      ? `${brandName} — Layanan Nonaktif Sementara`
-      : `${brandName} — ${tagline}`;
-  }, [profile?.atelierName, profile?.tagline, tenant?.name, tenantSuspended]);
-
   // Page-level view state: 'public' (/), 'dashboard' (/dashboard/), 'checkout' (#checkout), or 'order' (#cek-pesanan / #pesanan/:code)
   const [currentView, setCurrentView] = useState<
     'public' | 'dashboard' | 'checkout' | 'order'
@@ -138,6 +135,88 @@ export default function App() {
     if (getOrderRouteInfo().isOrderView) return 'order';
     return 'public';
   });
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const origin = window.location.origin;
+    const pathname = window.location.pathname || '/';
+    const brandName = (profile?.atelierName || tenant?.name || 'Aura Atelier').trim();
+    const pageTitleOverride = tenantSuspended
+      ? `${brandName} — Layanan Nonaktif Sementara`
+      : currentView === 'checkout'
+        ? `Checkout Reservasi – ${brandName}`
+        : currentView === 'order'
+          ? `Cek Pesanan – ${brandName}`
+          : undefined;
+
+    const meta = resolveTenantSeoMeta({
+      profile,
+      homepageConfig,
+      platformSeo,
+      tenantName: tenant?.name,
+      origin,
+      pathname,
+      pageTitleOverride,
+    });
+
+    document.title = meta.title;
+
+    const setMetaTag = (attr: 'name' | 'property', key: string, content: string) => {
+      let el = document.head.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
+      if (!content) {
+        if (el) el.remove();
+        return;
+      }
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+
+    const effectiveRobots =
+      currentView === 'public' && !tenantSuspended ? meta.robots : 'noindex, nofollow';
+
+    setMetaTag('name', 'description', meta.description);
+    setMetaTag('name', 'keywords', meta.keywords);
+    setMetaTag('name', 'robots', effectiveRobots);
+    setMetaTag('property', 'og:type', 'website');
+    setMetaTag('property', 'og:locale', meta.locale);
+    setMetaTag('property', 'og:site_name', meta.siteName);
+    setMetaTag('property', 'og:title', meta.title);
+    setMetaTag('property', 'og:description', meta.description);
+    setMetaTag('property', 'og:url', meta.canonicalUrl);
+    setMetaTag('property', 'og:image', meta.ogImage);
+    setMetaTag('property', 'og:image:alt', meta.ogImage ? meta.title : '');
+    setMetaTag('name', 'twitter:card', meta.ogImage ? 'summary_large_image' : 'summary');
+    setMetaTag('name', 'twitter:title', meta.title);
+    setMetaTag('name', 'twitter:description', meta.description);
+    setMetaTag('name', 'twitter:image', meta.ogImage);
+
+    let canonicalEl = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (!canonicalEl) {
+      canonicalEl = document.createElement('link');
+      canonicalEl.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonicalEl);
+    }
+    canonicalEl.setAttribute('href', meta.canonicalUrl);
+
+    const existingLd = document.getElementById('app-json-ld');
+    if (effectiveRobots.startsWith('index')) {
+      const jsonLd = buildTenantJsonLd({ meta, profile, homepageConfig, origin });
+      let scriptEl = existingLd as HTMLScriptElement | null;
+      if (!scriptEl) {
+        scriptEl = document.createElement('script');
+        scriptEl.id = 'app-json-ld';
+        scriptEl.type = 'application/ld+json';
+        document.head.appendChild(scriptEl);
+      }
+      scriptEl.textContent = JSON.stringify(jsonLd);
+    } else if (existingLd) {
+      existingLd.remove();
+    }
+  }, [profile, homepageConfig, platformSeo, tenant?.name, tenantSuspended, currentView]);
 
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
   const [selectedCatalogDate, setSelectedCatalogDate] = useState<string>('');
@@ -175,7 +254,8 @@ export default function App() {
   }, []);
 
   const navigateToDashboard = () => {
-    const nextUrl = withCurrentQuery('/dashboard/');
+    const targetPath = getAuthUser() ? '/dashboard/' : '/auth/login';
+    const nextUrl = withCurrentQuery(targetPath);
     if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
       window.history.pushState({}, '', nextUrl);
     }
@@ -350,10 +430,10 @@ export default function App() {
           </div>
           <div className="space-y-2">
             <h1 className="text-xl font-semibold text-stone-900">
-              {tenant.name || 'Studio'} Sedang Dinonaktifkan
+              {tenant.name || 'Bisnis'} Sedang Dinonaktifkan
             </h1>
             <p className="text-sm text-stone-600 leading-relaxed">
-              Akses halaman reservasi untuk studio <span className="font-mono text-stone-800">{tenant.slug}</span> sementara tidak tersedia. Silakan hubungi pengelola studio atau administrator platform.
+              Akses halaman reservasi untuk bisnis <span className="font-mono text-stone-800">{tenant.slug}</span> sementara tidak tersedia. Silakan hubungi pengelola bisnis atau administrator platform.
             </p>
           </div>
           <div className="pt-2 flex items-center justify-center gap-3">

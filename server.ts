@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import {
   getSupabaseCreds,
@@ -41,6 +42,8 @@ import {
   normalizeDomainsList,
   listTenantsFromDb,
   resolveTenantByRequest,
+  resolveTenantMatchByRequest,
+  type TenantMatchResult,
   mapTenantRecordToRow,
   resolveEffectiveFonnteToken,
   readPlatformServices,
@@ -49,6 +52,10 @@ import {
   subscribeTenantToService,
   readPlatformBillingConfig,
   writePlatformBillingConfig,
+  readPlatformDocumentTemplatesConfig,
+  writePlatformDocumentTemplatesConfig,
+  readPlatformSeoConfig,
+  writePlatformSeoConfig,
   readSubscriptionOrders,
   createSubscriptionCheckoutOrder,
   submitSubscriptionOrderPayment,
@@ -69,7 +76,20 @@ import {
   DEFAULT_MESSAGE_TEMPLATES,
   renderMessageTemplate,
 } from './src/lib/messageTemplates.ts';
-import type { MessageTemplatesMap, ChangelogEntry } from './src/types/mua.ts';
+import {
+  resolveTenantSeoMeta,
+  buildTenantJsonLd,
+  injectSeoIntoHtml,
+  buildRobotsTxt,
+  buildSitemapXml,
+  type SeoInputProfile,
+  type SeoInputHomepage,
+} from './src/lib/seo.ts';
+import type {
+  MessageTemplatesMap,
+  ChangelogEntry,
+  TenantDocumentTemplatesOverride,
+} from './src/types/mua.ts';
 
 type UserRole = 'Super Admin' | 'Owner' | 'Admin' | 'Client';
 
@@ -162,6 +182,13 @@ const PUBLIC_WINDOW_MS = 15 * 60 * 1000;
 
 function checkPublicRateLimit(ip: string): boolean {
   const now = Date.now();
+  if (publicSubmissionAttempts.size > 2000) {
+    for (const [key, val] of publicSubmissionAttempts.entries()) {
+      if (val.resetAt <= now) {
+        publicSubmissionAttempts.delete(key);
+      }
+    }
+  }
   const entry = publicSubmissionAttempts.get(ip);
   if (!entry || entry.resetAt <= now) {
     publicSubmissionAttempts.set(ip, { count: 1, resetAt: now + PUBLIC_WINDOW_MS });
@@ -449,19 +476,14 @@ function setSessionCookie(req: Request, res: Response, token: string): void {
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
 
-function clearSessionCookie(req: Request, res: Response): void {
-  const https = isHttpsRequest(req);
-  const crossSite = https && isCrossSiteRequest(req);
-  const attrs = [
-    `${SESSION_COOKIE_NAME}=`,
-    'Path=/',
-    'HttpOnly',
-    'Max-Age=0',
-    https ? 'Secure' : '',
-    crossSite ? 'SameSite=None' : 'SameSite=Lax',
-    crossSite ? 'Partitioned' : '',
-  ].filter(Boolean);
-  res.setHeader('Set-Cookie', attrs.join('; '));
+function clearSessionCookie(_req: Request, res: Response): void {
+  const base = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+  res.setHeader('Set-Cookie', [
+    `${base}; SameSite=Lax`,
+    `${base}; Secure; SameSite=Lax`,
+    `${base}; Secure; SameSite=None`,
+    `${base}; Secure; SameSite=None; Partitioned`,
+  ]);
 }
 
 function extractTokenFromRequest(req: Request): { token: string | null; viaCookie: boolean } {
@@ -515,14 +537,19 @@ function getHeaderFirst(req: Request, name: string): string {
   return Array.isArray(raw) ? String(raw[0] || '') : String(raw || '');
 }
 
-async function resolveDomainTenant(req: Request): Promise<TenantServerRecord> {
+async function resolveDomainTenantMatch(req: Request): Promise<TenantMatchResult> {
   const host = getHeaderFirst(req, 'x-forwarded-host') || String(req.headers.host || '');
   const slugOverride =
     (req.query?.tenant ? String(req.query.tenant) : '') || getHeaderFirst(req, 'x-tenant-slug');
-  return resolveTenantByRequest({
+  return resolveTenantMatchByRequest({
     host,
     slugOverride: slugOverride || undefined,
   });
+}
+
+async function resolveDomainTenant(req: Request): Promise<TenantServerRecord> {
+  const match = await resolveDomainTenantMatch(req);
+  return match.tenant;
 }
 
 function toPublicTenantSummary(t: TenantServerRecord) {
@@ -546,8 +573,12 @@ async function resolveEffectiveTenant(
   effectiveTenant: TenantServerRecord;
   effectiveTenantId: string;
   userMatchesDomain: boolean;
+  domainMatch: TenantMatchResult;
+  tenantExists: boolean;
+  conflictingTenantHeader: boolean;
 }> {
-  const domainTenant = await resolveDomainTenant(req);
+  const domainMatch = await resolveDomainTenantMatch(req);
+  const domainTenant = domainMatch.tenant;
   const tenants = await listTenantsFromDb();
   const requestedTenantIdHeader = getHeaderFirst(req, 'x-tenant-id').trim();
   const explicitSlug =
@@ -564,6 +595,9 @@ async function resolveEffectiveTenant(
           effectiveTenant: target,
           effectiveTenantId: target.id,
           userMatchesDomain: true,
+          domainMatch,
+          tenantExists: true,
+          conflictingTenantHeader: false,
         };
       }
     }
@@ -572,27 +606,43 @@ async function resolveEffectiveTenant(
       effectiveTenant: domainTenant,
       effectiveTenantId: domainTenant.id,
       userMatchesDomain: true,
+      domainMatch,
+      tenantExists: true,
+      conflictingTenantHeader: false,
     };
   }
 
   if (authUser) {
     const userTid = sanitizeTenantId(authUser.tenantId);
+    const matchedTenant = tenants.find((t) => t.id === userTid);
+    const tenantExists = Boolean(matchedTenant) || userTid === 'default';
     const userTenant =
-      tenants.find((t) => t.id === userTid) ||
+      matchedTenant ||
       ({
         ...DEFAULT_TENANT_RECORD,
         id: userTid,
         slug: userTid,
       } as TenantServerRecord);
 
-    // If explicitly browsing another tenant's domain or ?tenant= slug, keep public site scoped to domainTenant
-    const hasExplicitNonDefaultDomain = domainTenant.id !== 'default' || Boolean(explicitSlug);
-    const matchesDomain = !hasExplicitNonDefaultDomain || domainTenant.id === userTid;
+    const conflictingTenantHeader = Boolean(
+      requestedTenantIdHeader && sanitizeTenantId(requestedTenantIdHeader) !== userTid
+    );
+
+    const matchesDomain =
+      tenantExists &&
+      domainMatch.isRegistered &&
+      !domainMatch.isUnknownSlug &&
+      !conflictingTenantHeader &&
+      (domainTenant.id === userTid || (!explicitSlug && domainMatch.matchKind === 'platform_default' && userTid === 'default'));
+
     return {
       domainTenant,
       effectiveTenant: matchesDomain ? userTenant : domainTenant,
       effectiveTenantId: matchesDomain ? userTid : domainTenant.id,
       userMatchesDomain: matchesDomain,
+      domainMatch,
+      tenantExists,
+      conflictingTenantHeader,
     };
   }
 
@@ -601,6 +651,9 @@ async function resolveEffectiveTenant(
     effectiveTenant: domainTenant,
     effectiveTenantId: domainTenant.id,
     userMatchesDomain: false,
+    domainMatch,
+    tenantExists: domainMatch.isRegistered,
+    conflictingTenantHeader: false,
   };
 }
 
@@ -633,12 +686,40 @@ async function requireAuth(
       return;
     }
 
-    const { effectiveTenant, effectiveTenantId } = await resolveEffectiveTenant(req, user);
-    if (user.role !== 'Super Admin' && effectiveTenant.status === 'suspended') {
-      res.status(403).json({
-        error: 'Studio ini sedang dinonaktifkan sementara oleh pengelola platform.',
-      });
-      return;
+    const {
+      effectiveTenant,
+      effectiveTenantId,
+      userMatchesDomain,
+      domainMatch,
+      tenantExists,
+      conflictingTenantHeader,
+    } = await resolveEffectiveTenant(req, user);
+    if (user.role !== 'Super Admin') {
+      if (!domainMatch.isRegistered) {
+        res.status(403).json({
+          error:
+            'Domain atau tenant ini belum terdaftar. Hanya Super Admin yang dapat mengakses.',
+        });
+        return;
+      }
+      if (!tenantExists) {
+        res.status(403).json({
+          error: 'Akun Anda tidak lagi terdaftar pada tenant aktif.',
+        });
+        return;
+      }
+      if (conflictingTenantHeader || !userMatchesDomain) {
+        res.status(403).json({
+          error: 'Akun Anda tidak terdaftar untuk mengakses domain atau tenant ini.',
+        });
+        return;
+      }
+      if (effectiveTenant.status === 'suspended') {
+        res.status(403).json({
+          error: 'Akun bisnis ini sedang dinonaktifkan sementara oleh pengelola platform.',
+        });
+        return;
+      }
     }
 
     req.authUser = user;
@@ -716,24 +797,48 @@ async function startServer() {
     }
 
     try {
-      const domainTenant = await resolveDomainTenant(req);
+      const domainMatch = await resolveDomainTenantMatch(req);
+      const domainTenant = domainMatch.tenant;
       const allUsers = await readUsersFromDb();
-      // Super Admin may authenticate across any studio domain; other roles are bound to domainTenant
-      const user =
-        allUsers.find(
-          (u) =>
-            u.role === 'Super Admin' &&
-            (u.email.toLowerCase() === identifier ||
-              u.username.toLowerCase() === identifier)
-        ) ||
-        allUsers.find(
-          (u) =>
-            sanitizeTenantId(u.tenantId) === domainTenant.id &&
-            (u.email.toLowerCase() === identifier ||
-              u.username.toLowerCase() === identifier)
-        );
 
-      if (!user || !verifyPassword(password, user.passwordHash)) {
+      // Super Admin may authenticate across any domain/tenant (including unregistered domains)
+      const superAdminUser = allUsers.find(
+        (u) =>
+          u.role === 'Super Admin' &&
+          (u.email.toLowerCase() === identifier ||
+            u.username.toLowerCase() === identifier)
+      );
+      if (superAdminUser && verifyPassword(password, superAdminUser.passwordHash)) {
+        clearAuthAttempts(clientIp);
+        const token = createAuthToken(superAdminUser);
+        setSessionCookie(req, res, token);
+        res.json({
+          token,
+          user: sanitizeUser(superAdminUser),
+        });
+        return;
+      }
+
+      // Reject non-Super Admin login on unregistered domains or unknown ?tenant= slugs
+      if (!domainMatch.isRegistered) {
+        recordFailedAuthAttempt(clientIp);
+        res.status(403).json({
+          error: domainMatch.isUnknownSlug
+            ? 'Tenant yang dituju tidak ditemukan. Hanya Super Admin yang dapat masuk.'
+            : 'Domain ini belum terdaftar pada tenant mana pun. Hanya Super Admin yang dapat masuk.',
+        });
+        return;
+      }
+
+      const tenantUser = allUsers.find(
+        (u) =>
+          u.role !== 'Super Admin' &&
+          sanitizeTenantId(u.tenantId) === domainTenant.id &&
+          (u.email.toLowerCase() === identifier ||
+            u.username.toLowerCase() === identifier)
+      );
+
+      if (!tenantUser || !verifyPassword(password, tenantUser.passwordHash)) {
         recordFailedAuthAttempt(clientIp);
         res.status(401).json({
           error: 'Username/Email atau password salah.',
@@ -741,23 +846,29 @@ async function startServer() {
         return;
       }
 
-      if (user.role !== 'Super Admin') {
-        const tenants = await listTenantsFromDb();
-        const userTenant = tenants.find((t) => t.id === sanitizeTenantId(user.tenantId));
-        if (userTenant && userTenant.status === 'suspended') {
-          res.status(403).json({
-            error: 'Studio ini sedang dinonaktifkan sementara oleh pengelola platform.',
-          });
-          return;
-        }
+      const tenants = await listTenantsFromDb();
+      const userTid = sanitizeTenantId(tenantUser.tenantId);
+      const userTenant = tenants.find((t) => t.id === userTid);
+      if (!userTenant && userTid !== 'default') {
+        recordFailedAuthAttempt(clientIp);
+        res.status(403).json({
+          error: 'Akun Anda tidak lagi terdaftar pada tenant aktif.',
+        });
+        return;
+      }
+      if (userTenant && userTenant.status === 'suspended') {
+        res.status(403).json({
+          error: 'Akun bisnis ini sedang dinonaktifkan sementara oleh pengelola platform.',
+        });
+        return;
       }
 
       clearAuthAttempts(clientIp);
-      const token = createAuthToken(user);
+      const token = createAuthToken(tenantUser);
       setSessionCookie(req, res, token);
       res.json({
         token,
-        user: sanitizeUser(user),
+        user: sanitizeUser(tenantUser),
       });
     } catch (err: unknown) {
       res.status(502).json({
@@ -810,10 +921,34 @@ async function startServer() {
     }
 
     try {
-      const domainTenant = await resolveDomainTenant(req);
+      const domainMatch = await resolveDomainTenantMatch(req);
+      if (!domainMatch.isRegistered) {
+        res.status(403).json({
+          error: 'Domain atau tenant ini belum terdaftar. Pendaftaran tidak diizinkan.',
+        });
+        return;
+      }
+      const domainTenant = domainMatch.tenant;
       if (domainTenant.status === 'suspended') {
         res.status(403).json({
-          error: 'Pendaftaran pada studio ini sedang dinonaktifkan sementara.',
+          error: 'Pendaftaran pada layanan ini sedang dinonaktifkan sementara.',
+        });
+        return;
+      }
+
+      const configRows = await selectSupabaseTable(
+        creds.url,
+        creds.serviceKey,
+        'mua_atelier_config',
+        `id=eq.${encodeURIComponent(domainTenant.id)}&select=homepage_config`
+      ).catch(() => []);
+      const hpCfg =
+        configRows[0]?.homepage_config && typeof configRows[0].homepage_config === 'object'
+          ? (configRows[0].homepage_config as Record<string, unknown>)
+          : {};
+      if (hpCfg.showClientAuth !== true) {
+        res.status(403).json({
+          error: 'Pendaftaran akun client sedang dinonaktifkan.',
         });
         return;
       }
@@ -857,11 +992,13 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
       user: sanitizeUser(req.authUser!),
       token: req.authToken,
@@ -1097,11 +1234,11 @@ async function startServer() {
 
         const tenantUsers = await readUsersFromDb(targetTid);
         if (tenantUsers.some((u) => u.email.toLowerCase() === email)) {
-          res.status(409).json({ error: 'Email tersebut sudah terdaftar di studio ini.' });
+          res.status(409).json({ error: 'Email tersebut sudah terdaftar di tenant ini.' });
           return;
         }
         if (tenantUsers.some((u) => u.username.toLowerCase() === username)) {
-          res.status(409).json({ error: 'Username tersebut sudah digunakan di studio ini.' });
+          res.status(409).json({ error: 'Username tersebut sudah digunakan di tenant ini.' });
           return;
         }
 
@@ -1440,7 +1577,7 @@ async function startServer() {
         .slice(0, 48);
 
       if (name.length < 2) {
-        res.status(400).json({ error: 'Nama studio tenant minimal 2 karakter.' });
+        res.status(400).json({ error: 'Nama tenant / bisnis minimal 2 karakter.' });
         return;
       }
       if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(rawSlug) || rawSlug === 'default') {
@@ -1455,7 +1592,7 @@ async function startServer() {
         ? normalizeDomainHost(String(req.body.primaryDomain))
         : '';
       if (req.body?.primaryDomain && !primaryDomainInput) {
-        res.status(400).json({ error: 'Format primary domain tidak valid (contoh: studioanda.com).' });
+        res.status(400).json({ error: 'Format primary domain tidak valid (contoh: bisnisanda.com).' });
         return;
       }
       if (primaryDomainInput && !domains.includes(primaryDomainInput)) {
@@ -1508,7 +1645,7 @@ async function startServer() {
       try {
         const existing = await listTenantsFromDb();
         if (existing.some((t) => t.id === rawSlug || t.slug === rawSlug)) {
-          res.status(409).json({ error: `Slug studio "${rawSlug}" sudah digunakan.` });
+          res.status(409).json({ error: `Slug tenant "${rawSlug}" sudah digunakan.` });
           return;
         }
         if (requestedTenantCode) {
@@ -1517,7 +1654,7 @@ async function startServer() {
           );
           if (codeConflict) {
             res.status(409).json({
-              error: `Kode tenant "${requestedTenantCode}" sudah dipakai oleh studio "${codeConflict.name}".`,
+              error: `Kode tenant "${requestedTenantCode}" sudah dipakai oleh tenant "${codeConflict.name}".`,
             });
             return;
           }
@@ -1526,7 +1663,7 @@ async function startServer() {
           const conflictTenant = existing.find((t) => t.domains.includes(d) || t.primaryDomain === d);
           if (conflictTenant) {
             res.status(409).json({
-              error: `Domain "${d}" sudah terhubung ke studio "${conflictTenant.name}".`,
+              error: `Domain "${d}" sudah terhubung ke tenant "${conflictTenant.name}".`,
             });
             return;
           }
@@ -1564,7 +1701,7 @@ async function startServer() {
             tenant_id: newTenant.id,
             profile: {
               atelierName: newTenant.name,
-              tagline: 'Studio Rias & Dekorasi',
+              tagline: 'Layanan Rias & Dekorasi Profesional',
               email: ownerEmail || '',
             },
             homepage_config: {},
@@ -1631,7 +1768,7 @@ async function startServer() {
             ? String(req.body.name).trim().slice(0, 120)
             : target.name;
         if (nextName.length < 2) {
-          res.status(400).json({ error: 'Nama studio minimal 2 karakter.' });
+          res.status(400).json({ error: 'Nama bisnis minimal 2 karakter.' });
           return;
         }
 
@@ -1655,7 +1792,7 @@ async function startServer() {
           );
           if (conflictTenant) {
             res.status(409).json({
-              error: `Domain "${d}" sudah dipakai oleh studio "${conflictTenant.name}".`,
+              error: `Domain "${d}" sudah dipakai oleh tenant "${conflictTenant.name}".`,
             });
             return;
           }
@@ -1675,7 +1812,7 @@ async function startServer() {
           );
           if (codeConflict) {
             res.status(409).json({
-              error: `Kode tenant "${requestedCode}" sudah dipakai oleh studio "${codeConflict.name}".`,
+              error: `Kode tenant "${requestedCode}" sudah dipakai oleh tenant "${codeConflict.name}".`,
             });
             return;
           }
@@ -2079,6 +2216,79 @@ async function startServer() {
     }
   );
 
+  app.get(
+    '/api/super-admin/seo',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        const platformSeo = await readPlatformSeoConfig();
+        res.json({ platformSeo });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal memuat pengaturan SEO default platform.',
+        });
+      }
+    }
+  );
+
+  app.put(
+    '/api/super-admin/seo',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const platformSeo = await writePlatformSeoConfig(
+          {
+            defaultOgImage:
+              typeof req.body?.defaultOgImage === 'string' ? req.body.defaultOgImage : '',
+            defaultTitleSuffix:
+              typeof req.body?.defaultTitleSuffix === 'string' ? req.body.defaultTitleSuffix : '',
+          },
+          req.authUser?.name || req.authUser?.email || 'Super Admin'
+        );
+        res.json({ ok: true, platformSeo });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan SEO default platform.',
+        });
+      }
+    }
+  );
+
+  app.get('/api/platform/document-templates', async (_req: Request, res: Response) => {
+    try {
+      const documentTemplates = await readPlatformDocumentTemplatesConfig();
+      res.json({ documentTemplates });
+    } catch (err: unknown) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Gagal memuat template dokumen platform.',
+      });
+    }
+  });
+
+  app.put(
+    '/api/super-admin/document-templates',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const documentTemplates = await writePlatformDocumentTemplatesConfig(
+          req.body,
+          req.authUser?.name || req.authUser?.email || 'Super Admin'
+        );
+        res.json({ ok: true, documentTemplates });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Gagal menyimpan template dokumen global platform.',
+        });
+      }
+    }
+  );
+
   app.post(
     '/api/super-admin/subscription-orders/:id/sign-contract',
     requireAuth,
@@ -2234,8 +2444,8 @@ async function startServer() {
         databaseConnected: false,
         tenantSuspended: true,
         tenant: tenantSummary,
-        databaseError: 'Studio ini sedang dinonaktifkan sementara oleh pengelola platform.',
-        appVersion: 'V1.0.9',
+        databaseError: 'Akun bisnis ini sedang dinonaktifkan sementara oleh pengelola platform.',
+        appVersion: 'V1.0.10',
         data: {},
       });
       return;
@@ -2244,14 +2454,22 @@ async function startServer() {
     const isSuperAdminCaller = authUser?.role === 'Super Admin';
     const creds = getSupabaseCreds();
     if (!creds) {
-      const rawCfg = isStaff ? await readIntegrationConfig(effectiveTenantId) : null;
+      const [rawCfg, globalDocumentTemplates, platformSeo] = await Promise.all([
+        readIntegrationConfig(effectiveTenantId),
+        readPlatformDocumentTemplatesConfig(),
+        readPlatformSeoConfig(),
+      ]);
       res.json({
         roleScope: isStaff ? 'staff' : isClient ? 'client' : 'public',
         databaseConnected: false,
         tenant: tenantSummary,
-        databaseError:
-          'Database Supabase belum terhubung di server (SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY belum diatur).',
-        appVersion: 'V1.0.9',
+        databaseError: isSuperAdminCaller
+          ? 'Database Supabase belum terhubung di server (SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY belum diatur).'
+          : 'Layanan sedang disiapkan. Silakan coba beberapa saat lagi.',
+        appVersion: 'V1.0.10',
+        globalDocumentTemplates,
+        platformSeo,
+        tenantDocumentTemplatesOverride: rawCfg.documentTemplatesOverride,
         data: {},
         ...(isStaff && rawCfg
           ? {
@@ -2270,9 +2488,11 @@ async function startServer() {
     }
 
     try {
-      const [db, integrations] = await Promise.all([
+      const [db, integrations, globalDocumentTemplates, platformSeo] = await Promise.all([
         pullStoreFromSupabase(creds.url, creds.serviceKey, effectiveTenantId),
         readIntegrationConfig(effectiveTenantId),
+        readPlatformDocumentTemplatesConfig(),
+        readPlatformSeoConfig(),
       ]);
 
       const allBookings = Array.isArray(db.bookings)
@@ -2294,7 +2514,7 @@ async function startServer() {
       const appVersion =
         Array.isArray(integrations.changelogs) && integrations.changelogs[0]?.version
           ? String(integrations.changelogs[0].version).trim()
-          : 'V1.0.9';
+          : 'V1.0.10';
 
       if (isStaff) {
         res.json({
@@ -2302,6 +2522,9 @@ async function startServer() {
           databaseConnected: true,
           tenant: tenantSummary,
           appVersion,
+          globalDocumentTemplates,
+          platformSeo,
+          tenantDocumentTemplatesOverride: integrations.documentTemplatesOverride,
           data: db,
           integrations: {
             supabaseUrl: isSuperAdminCaller ? integrations.supabaseUrl : '',
@@ -2314,6 +2537,7 @@ async function startServer() {
             autoSendReminderH3: integrations.autoSendReminderH3,
             autoSendReminderH1: integrations.autoSendReminderH1,
             messageTemplates: integrations.messageTemplates,
+            documentTemplatesOverride: integrations.documentTemplatesOverride,
             changelogs: integrations.changelogs,
             hasTenantFonnteToken: integrations.hasTenantFonnteToken,
             tenantFonnteTokenMasked: integrations.tenantFonnteTokenMasked,
@@ -2367,6 +2591,9 @@ async function startServer() {
         databaseConnected: true,
         tenant: tenantSummary,
         appVersion,
+        globalDocumentTemplates,
+        platformSeo,
+        tenantDocumentTemplatesOverride: integrations.documentTemplatesOverride,
         data: {
           packages: db.packages || [],
           portfolio: db.portfolio || [],
@@ -2410,7 +2637,9 @@ async function startServer() {
       if (!creds) {
         res.status(503).json({
           error:
-            'Database Supabase belum terhubung di server (SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY belum diatur). Perubahan tidak dapat disimpan.',
+            req.authUser?.role === 'Super Admin'
+              ? 'Database Supabase belum terhubung di server (SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY belum diatur). Perubahan tidak dapat disimpan.'
+              : 'Layanan penyimpanan data sedang tidak tersedia. Perubahan tidak dapat disimpan.',
         });
         return;
       }
@@ -2610,9 +2839,9 @@ async function startServer() {
       } catch (err: unknown) {
         res.status(502).json({
           error:
-            err instanceof Error
+            req.authUser?.role === 'Super Admin' && err instanceof Error
               ? err.message
-              : 'Gagal menyimpan perubahan langsung ke database Supabase.',
+              : 'Gagal menyimpan perubahan ke database.',
         });
       }
     }
@@ -2647,13 +2876,13 @@ async function startServer() {
           expenses: [],
         };
         await pushStoreToSupabase(creds.url, creds.serviceKey, emptyDb, tid);
-        res.json({ ok: true, message: 'Seluruh data tabel Supabase untuk studio ini berhasil dikosongkan.' });
+        res.json({ ok: true, message: 'Seluruh data untuk bisnis ini berhasil dikosongkan.' });
       } catch (err: unknown) {
         res.status(502).json({
           error:
-            err instanceof Error
+            req.authUser?.role === 'Super Admin' && err instanceof Error
               ? err.message
-              : 'Gagal mengosongkan database Supabase.',
+              : 'Gagal mengosongkan database.',
         });
       }
     }
@@ -2673,7 +2902,7 @@ async function startServer() {
     if (!creds) {
       res.status(503).json({
         error:
-          'Database pemesanan belum terhubung di server. Silakan hubungi admin studio.',
+          'Database pemesanan belum terhubung di server. Silakan hubungi admin bisnis.',
       });
       return;
     }
@@ -2853,17 +3082,13 @@ async function startServer() {
 
     const domainTenant = await resolveDomainTenant(req);
     if (domainTenant.status === 'suspended') {
-      res.status(403).json({ error: 'Pemesanan pada studio ini sedang dinonaktifkan sementara.' });
+      res.status(403).json({ error: 'Pemesanan pada layanan ini sedang dinonaktifkan sementara.' });
       return;
     }
     const tid = domainTenant.id;
 
     try {
-      await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_bookings', [
-        mapBookingToRow(sanitizedBooking, tid),
-      ]);
-
-      const [integrations, configRows, resolvedFonnte] = await Promise.all([
+      const [integrations, configRows, packageRows, resolvedFonnte] = await Promise.all([
         readIntegrationConfig(tid),
         selectSupabaseTable(
           creds.url,
@@ -2871,8 +3096,61 @@ async function startServer() {
           'mua_atelier_config',
           `id=eq.${encodeURIComponent(tid)}&select=*`
         ).catch(() => []),
+        selectSupabaseTable(
+          creds.url,
+          creds.serviceKey,
+          'mua_packages',
+          `tenant_id=eq.${encodeURIComponent(tid)}&select=id,price`
+        ).catch(() => []),
         resolveEffectiveFonnteToken(tid),
       ]);
+
+      // Server-side catalog price floor so clients cannot spoof package prices to Rp 0
+      const packagePriceMap = new Map<string, number>();
+      for (const pkg of packageRows) {
+        const pkgId = String(pkg.id || '').trim();
+        const pkgPrice = Number(pkg.price);
+        if (pkgId && Number.isFinite(pkgPrice) && pkgPrice > 0) {
+          packagePriceMap.set(pkgId, Math.round(pkgPrice));
+        }
+      }
+
+      if (Array.isArray(sanitizedBooking.cartItems) && sanitizedBooking.cartItems.length > 0) {
+        const validatedItems = (sanitizedBooking.cartItems as Array<Record<string, unknown>>).map(
+          (item) => {
+            const pkgId = String(item.packageId || '').trim();
+            const catalogPrice = packagePriceMap.get(pkgId);
+            const qty = Math.max(1, Math.min(99, Number(item.quantity) || 1));
+            const unitPrice =
+              catalogPrice !== undefined
+                ? Math.max(catalogPrice, Math.round(Number(item.unitPrice) || 0))
+                : Math.max(0, Math.round(Number(item.unitPrice) || 0));
+            return {
+              ...item,
+              unitPrice,
+              quantity: qty,
+              subtotal: Math.max(Math.round(Number(item.subtotal) || 0), unitPrice * qty),
+            };
+          }
+        );
+        sanitizedBooking.cartItems = validatedItems;
+        const validatedCartSum = validatedItems.reduce(
+          (sum, it) => sum + (Number(it.subtotal) || 0),
+          0
+        );
+        sanitizedBooking.subtotalPrice = Math.max(
+          Number(sanitizedBooking.subtotalPrice) || 0,
+          validatedCartSum
+        );
+      } else if (sanitizedBooking.serviceId) {
+        const basePkgPrice = packagePriceMap.get(String(sanitizedBooking.serviceId).trim());
+        if (basePkgPrice !== undefined) {
+          sanitizedBooking.subtotalPrice = Math.max(
+            Number(sanitizedBooking.subtotalPrice) || 0,
+            basePkgPrice
+          );
+        }
+      }
 
       const configRow = configRows[0] || {};
       const integrationCfg =
@@ -2884,10 +3162,84 @@ async function startServer() {
           ? (integrationCfg.catalogMeta as Record<string, unknown>)
           : {};
 
-      if (sanitizedBooking.promoId && Array.isArray(catalogMeta.promotions)) {
+      const effectiveSubtotal = Math.max(
+        Number(sanitizedBooking.subtotalPrice) || 0,
+        Number(sanitizedBooking.totalPrice) || 0
+      );
+
+      // Server-side promo validation: only accept active, unexpired, within-quota promos
+      let validatedPromoId: string | undefined;
+      let validatedPromoCode: string | undefined;
+      let validatedDiscount = 0;
+      const requestedPromoId = String(sanitizedBooking.promoId || '').trim();
+      const requestedPromoCode = String(sanitizedBooking.promoCode || '').trim().toUpperCase();
+      const todayIso = new Date().toISOString().slice(0, 10);
+
+      if ((requestedPromoId || requestedPromoCode) && Array.isArray(catalogMeta.promotions)) {
+        const matchedPromo = (catalogMeta.promotions as Array<Record<string, unknown>>).find((p) => {
+          if (!p || typeof p !== 'object' || p.isActive === false) return false;
+          const idMatch = requestedPromoId && String(p.id || '') === requestedPromoId;
+          const codeMatch =
+            requestedPromoCode &&
+            p.code &&
+            String(p.code).trim().toUpperCase() === requestedPromoCode;
+          return Boolean(idMatch || codeMatch);
+        });
+
+        if (matchedPromo) {
+          const validFrom = String(matchedPromo.validFrom || '').trim();
+          const validUntil = String(matchedPromo.validUntil || '').trim();
+          const usageLimit = Number(matchedPromo.usageLimit) || 0;
+          const usageCount = Number(matchedPromo.usageCount) || 0;
+          const minSpend = Number(matchedPromo.minSpend) || 0;
+          const withinDates =
+            (!validFrom || todayIso >= validFrom) && (!validUntil || todayIso <= validUntil);
+          const withinQuota = usageLimit <= 0 || usageCount < usageLimit;
+          const meetsMinSpend = minSpend <= 0 || effectiveSubtotal >= minSpend;
+
+          if (withinDates && withinQuota && meetsMinSpend) {
+            const discountValue = Math.max(0, Number(matchedPromo.discountValue) || 0);
+            const maxDiscount = Number(matchedPromo.maxDiscount) || 0;
+            let computedMaxDiscount =
+              matchedPromo.discountType === 'percentage'
+                ? Math.round((effectiveSubtotal * Math.min(100, discountValue)) / 100)
+                : Math.round(discountValue);
+            if (maxDiscount > 0) {
+              computedMaxDiscount = Math.min(computedMaxDiscount, Math.round(maxDiscount));
+            }
+            computedMaxDiscount = Math.min(computedMaxDiscount, effectiveSubtotal);
+            const requestedDiscount = Math.max(0, Math.round(Number(sanitizedBooking.discount) || 0));
+            validatedDiscount =
+              requestedDiscount > 0
+                ? Math.min(requestedDiscount, computedMaxDiscount)
+                : computedMaxDiscount;
+            validatedPromoId = String(matchedPromo.id || '').trim() || undefined;
+            validatedPromoCode = matchedPromo.code
+              ? String(matchedPromo.code).trim().toUpperCase()
+              : undefined;
+          }
+        }
+      }
+
+      sanitizedBooking.promoId = validatedPromoId;
+      sanitizedBooking.promoCode = validatedPromoCode;
+      sanitizedBooking.discount = validatedDiscount;
+      if (effectiveSubtotal > 0) {
+        const minAllowedTotal = Math.max(0, effectiveSubtotal - validatedDiscount);
+        sanitizedBooking.totalPrice = Math.max(
+          Math.round(Number(sanitizedBooking.totalPrice) || 0),
+          minAllowedTotal
+        );
+      }
+
+      await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_bookings', [
+        mapBookingToRow(sanitizedBooking, tid),
+      ]);
+
+      if (validatedPromoId && Array.isArray(catalogMeta.promotions)) {
         const nextPromotions = (catalogMeta.promotions as Array<Record<string, unknown>>).map(
           (p) =>
-            p.id === sanitizedBooking.promoId
+            p.id === validatedPromoId
               ? { ...p, usageCount: (Number(p.usageCount) || 0) + 1 }
               : p
         );
@@ -2959,12 +3311,9 @@ async function startServer() {
         ok: true,
         autoConfirmationEnabled: Boolean(integrations.autoSendConfirmation && hasFonnteSecret),
       });
-    } catch (err: unknown) {
+    } catch {
       res.status(502).json({
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Gagal menyimpan pesanan langsung ke database Supabase.',
+        error: 'Gagal menyimpan pesanan ke server. Silakan coba lagi.',
       });
     }
   });
@@ -2994,7 +3343,7 @@ async function startServer() {
     try {
       const domainTenant = await resolveDomainTenant(req);
       if (domainTenant.status === 'suspended') {
-        res.status(403).json({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' });
+        res.status(403).json({ error: 'Layanan bisnis ini sedang dinonaktifkan sementara.' });
         return;
       }
       const tenantFilter = `tenant_id=eq.${encodeURIComponent(domainTenant.id)}&select=*`;
@@ -3095,7 +3444,7 @@ async function startServer() {
     const ext = getAllowedPublicMimeExtension(contentType);
     if (!ext || contentType !== 'image/webp') {
       res.status(400).json({
-        error: 'Setiap gambar yang diunggah wajib dikonversi ke format WebP terlebih dahulu sebelum disimpan ke R2.',
+        error: 'Format gambar tidak didukung atau gagal diproses.',
       });
       return;
     }
@@ -3116,7 +3465,7 @@ async function startServer() {
     }
     if (!isValidWebpBinary(buffer)) {
       res.status(400).json({
-        error: 'File yang dikirim bukan binary WebP yang valid. Pastikan gambar dikonversi ke WebP sebelum diunggah ke R2.',
+        error: 'File yang dikirim bukan gambar yang valid.',
       });
       return;
     }
@@ -3124,7 +3473,7 @@ async function startServer() {
     try {
       const domainTenant = await resolveDomainTenant(req);
       if (domainTenant.status === 'suspended') {
-        res.status(403).json({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' });
+        res.status(403).json({ error: 'Layanan bisnis ini sedang dinonaktifkan sementara.' });
         return;
       }
       const tid = domainTenant.id;
@@ -3162,7 +3511,7 @@ async function startServer() {
       if (!accountId || !bucketName || !accessKeyId || !secretAccessKey) {
         res.status(503).json({
           error:
-            'Storage Cloudflare R2 belum dikonfigurasi di server. Atur R2 Account ID, Bucket Name, dan Secrets R2.',
+            'Layanan penyimpanan media belum tersedia saat ini.',
         });
         return;
       }
@@ -3179,7 +3528,7 @@ async function startServer() {
       });
       if (!uploadRes.ok) {
         res.status(502).json({
-          error: `Gagal mengunggah bukti transfer ke Cloudflare R2 (HTTP ${uploadRes.status}).`,
+          error: 'Gagal mengunggah bukti transfer. Silakan coba lagi.',
         });
         return;
       }
@@ -3215,7 +3564,7 @@ async function startServer() {
       });
     } catch (err: unknown) {
       res.status(502).json({
-        error: err instanceof Error ? err.message : 'Gagal menyimpan bukti transfer ke R2 / database.',
+        error: err instanceof Error ? err.message : 'Gagal menyimpan bukti transfer. Silakan coba lagi.',
       });
     }
   });
@@ -3251,7 +3600,7 @@ async function startServer() {
     try {
       const domainTenant = await resolveDomainTenant(req);
       if (domainTenant.status === 'suspended') {
-        res.status(403).json({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' });
+        res.status(403).json({ error: 'Layanan bisnis ini sedang dinonaktifkan sementara.' });
         return;
       }
       const tid = domainTenant.id;
@@ -3283,6 +3632,12 @@ async function startServer() {
         res.status(404).json({ error: 'Pesanan tidak ditemukan atau nomor WhatsApp tidak cocok.' });
         return;
       }
+      if (String(matched.status || '') === 'cancelled') {
+        res.status(400).json({
+          error: 'Pesanan ini sudah dibatalkan sehingga tidak dapat menerima bukti pembayaran.',
+        });
+        return;
+      }
 
       const accounts = cashRows.map(mapRowToCashAccount);
       const requestedAccId = String(req.body?.accountId || '').trim();
@@ -3309,6 +3664,12 @@ async function startServer() {
       const totalPrice = Math.max(0, Number(matched.totalPrice) || 0);
       const dpPaid = Math.max(Number(matched.dpPaid) || 0, verifiedPaidFromTxs);
       const remaining = Math.max(0, totalPrice - dpPaid);
+      if (totalPrice > 0 && remaining <= 0) {
+        res.status(400).json({
+          error: 'Pesanan ini sudah lunas dan tidak memerlukan pembayaran tambahan.',
+        });
+        return;
+      }
       const rawAmount = Math.round(Number(req.body?.amount) || 0);
 
       if (dpPaid === 0 && remaining > 0) {
@@ -3423,7 +3784,7 @@ async function startServer() {
           String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || '')
         );
         if (ownerPhone) {
-          const atelierName = String(profileVal.atelierName || domainTenant.name || 'Studio');
+          const atelierName = String(profileVal.atelierName || domainTenant.name || 'Bisnis');
           const formattedAmount = `Rp ${amount.toLocaleString('id-ID')}`;
           const waMsg = [
             `*Notifikasi Bukti Pembayaran Baru* — ${atelierName}`,
@@ -3488,7 +3849,7 @@ async function startServer() {
     const ext = getAllowedPublicMimeExtension(contentType);
     if (!ext || contentType !== 'image/webp') {
       res.status(400).json({
-        error: 'Setiap gambar yang diunggah wajib dikonversi ke format WebP terlebih dahulu sebelum disimpan ke R2.',
+        error: 'Format gambar tidak didukung atau gagal diproses.',
       });
       return;
     }
@@ -3509,14 +3870,14 @@ async function startServer() {
     }
     if (!isValidWebpBinary(buffer)) {
       res.status(400).json({
-        error: 'File yang dikirim bukan binary WebP yang valid. Pastikan gambar dikonversi ke WebP sebelum diunggah ke R2.',
+        error: 'File yang dikirim bukan gambar yang valid.',
       });
       return;
     }
 
     const domainTenant = await resolveDomainTenant(req);
     if (domainTenant.status === 'suspended') {
-      res.status(403).json({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' });
+      res.status(403).json({ error: 'Layanan bisnis ini sedang dinonaktifkan sementara.' });
       return;
     }
     const tid = domainTenant.id;
@@ -3529,7 +3890,7 @@ async function startServer() {
     if (!accountId || !bucketName || !accessKeyId || !secretAccessKey) {
       res.status(503).json({
         error:
-          'Storage Cloudflare R2 belum terhubung di server. Hubungkan R2 Bucket & Secrets terlebih dahulu.',
+          'Layanan penyimpanan media belum tersedia saat ini.',
       });
       return;
     }
@@ -3551,7 +3912,7 @@ async function startServer() {
 
       if (!uploadRes.ok) {
         res.status(502).json({
-          error: `Gagal mengunggah gambar ke Cloudflare R2 (HTTP ${uploadRes.status}).`,
+          error: 'Gagal mengunggah gambar. Silakan coba lagi.',
         });
         return;
       }
@@ -3567,7 +3928,7 @@ async function startServer() {
       });
     } catch (err: unknown) {
       res.status(502).json({
-        error: err instanceof Error ? err.message : 'Gagal menghubungi Cloudflare R2.',
+        error: err instanceof Error ? err.message : 'Gagal mengunggah gambar. Silakan coba lagi.',
       });
     }
   });
@@ -3617,7 +3978,7 @@ async function startServer() {
     try {
       const domainTenant = await resolveDomainTenant(req);
       if (domainTenant.status === 'suspended') {
-        res.status(403).json({ error: 'Layanan studio ini sedang dinonaktifkan sementara.' });
+        res.status(403).json({ error: 'Layanan bisnis ini sedang dinonaktifkan sementara.' });
         return;
       }
       await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_reviews', [
@@ -3747,6 +4108,11 @@ async function startServer() {
             messageTemplates:
               req.body?.messageTemplates && typeof req.body.messageTemplates === 'object'
                 ? (req.body.messageTemplates as Partial<MessageTemplatesMap>)
+                : undefined,
+            documentTemplatesOverride:
+              req.body?.documentTemplatesOverride &&
+              typeof req.body.documentTemplatesOverride === 'object'
+                ? (req.body.documentTemplatesOverride as TenantDocumentTemplatesOverride)
                 : undefined,
             changelogs:
               Array.isArray(req.body?.changelogs) && isSuperAdmin
@@ -4018,7 +4384,7 @@ async function startServer() {
             configRows[0]?.profile && typeof configRows[0].profile === 'object'
               ? (configRows[0].profile as Record<string, unknown>)
               : {};
-          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+          const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Bisnis');
           const ownerPhone = normalizeServerPhone(
             String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || '')
           );
@@ -4049,7 +4415,7 @@ async function startServer() {
                 remainingAfter > 0
                   ? `Sisa Tagihan: Rp ${remainingAfter.toLocaleString('id-ID')}`
                   : 'Sisa Tagihan: *Rp 0 (Lunas)*',
-                blNewlyIssued ? '\nJadwal acara Anda kini telah resmi masuk ke Booking List studio kami.' : null,
+                blNewlyIssued ? '\nJadwal acara Anda kini telah resmi masuk ke Booking List kami.' : null,
                 '',
                 'Terima kasih atas kepercayaannya!',
               ]
@@ -4330,7 +4696,7 @@ async function startServer() {
           opts.configRows[0]?.profile && typeof opts.configRows[0].profile === 'object'
             ? (opts.configRows[0].profile as Record<string, unknown>)
             : {};
-        const atelierName = String(profileVal.atelierName || opts.tenantRows[0]?.name || 'Studio');
+        const atelierName = String(profileVal.atelierName || opts.tenantRows[0]?.name || 'Bisnis');
         const ownerPhone = normalizeServerPhone(
           String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || '')
         );
@@ -4523,7 +4889,7 @@ async function startServer() {
               configRows[0]?.profile && typeof configRows[0].profile === 'object'
                 ? (configRows[0].profile as Record<string, unknown>)
                 : {};
-            const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Studio');
+            const atelierName = String(profileVal.atelierName || tenantRows[0]?.name || 'Bisnis');
             const ownerPhone = normalizeServerPhone(
               String(profileVal.ownerNotificationPhone || profileVal.whatsappNumber || '')
             );
@@ -4948,7 +5314,7 @@ async function startServer() {
       const ext = getAllowedMimeExtension(contentType);
       if (!ext || contentType !== 'image/webp') {
         res.status(400).json({
-          error: 'Setiap gambar yang diunggah wajib dikonversi ke format WebP terlebih dahulu sebelum disimpan ke R2.',
+          error: 'Format gambar tidak didukung atau gagal diproses.',
         });
         return;
       }
@@ -4969,7 +5335,7 @@ async function startServer() {
       }
       if (!isValidWebpBinary(buffer)) {
         res.status(400).json({
-          error: 'File yang dikirim bukan binary WebP yang valid. Pastikan gambar dikonversi ke WebP sebelum diunggah ke R2.',
+          error: 'File yang dikirim bukan gambar yang valid.',
         });
         return;
       }
@@ -4987,7 +5353,7 @@ async function startServer() {
       if (!accountId || !bucketName || !accessKeyId || !secretAccessKey) {
         res.status(503).json({
           error:
-            'Storage Cloudflare R2 belum dikonfigurasi. Isi R2 Bucket Name, Account ID, serta set R2_ACCESS_KEY_ID & R2_SECRET_ACCESS_KEY di Secrets.',
+            'Layanan penyimpanan media belum tersedia. Hubungi Super Admin untuk mengaktifkan penyimpanan.',
         });
         return;
       }
@@ -5006,7 +5372,7 @@ async function startServer() {
 
         if (!uploadRes.ok) {
           res.status(502).json({
-            error: `Gagal mengunggah gambar ke Cloudflare R2 (HTTP ${uploadRes.status}).`,
+            error: 'Gagal mengunggah gambar. Silakan coba lagi.',
           });
           return;
         }
@@ -5023,9 +5389,9 @@ async function startServer() {
       } catch (err: unknown) {
         res.status(502).json({
           error:
-            err instanceof Error
+            req.authUser?.role === 'Super Admin' && err instanceof Error
               ? `Gagal menghubungi Cloudflare R2: ${err.message}`
-              : 'Gagal mengunggah gambar ke Cloudflare R2.',
+              : 'Gagal mengunggah gambar. Silakan coba lagi.',
         });
       }
     }
@@ -5052,7 +5418,7 @@ async function startServer() {
     const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY?.trim() || '';
 
     if (!accountId || !bucketName || !accessKeyId || !secretAccessKey) {
-      res.status(404).json({ error: 'Media R2 belum dikonfigurasi.' });
+      res.status(404).json({ error: 'Layanan media belum tersedia.' });
       return;
     }
 
@@ -5067,7 +5433,7 @@ async function startServer() {
       });
 
       if (!result.ok) {
-        res.status(404).json({ error: 'Media tidak ditemukan di R2.' });
+        res.status(404).json({ error: 'Gambar tidak ditemukan.' });
         return;
       }
 
@@ -5079,7 +5445,7 @@ async function startServer() {
       }
       res.send(result.bodyBuffer);
     } catch {
-      res.status(502).json({ error: 'Gagal mengambil media dari R2.' });
+      res.status(502).json({ error: 'Gagal memuat gambar.' });
     }
   }
 
@@ -5108,7 +5474,7 @@ async function startServer() {
     const targetTid = tenantPrefix ? sanitizeTenantId(tenantPrefix) : 'default';
 
     if (caller.role !== 'Super Admin' && targetTid !== effectiveTid) {
-      res.status(403).json({ error: 'Anda tidak memiliki akses ke media studio lain.' });
+      res.status(403).json({ error: 'Anda tidak memiliki akses ke media tenant lain.' });
       return;
     }
 
@@ -5119,7 +5485,7 @@ async function startServer() {
     const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY?.trim() || '';
 
     if (!accountId || !bucketName || !accessKeyId || !secretAccessKey) {
-      res.status(503).json({ error: 'Storage Cloudflare R2 belum dikonfigurasi.' });
+      res.status(503).json({ error: 'Layanan penyimpanan media belum tersedia.' });
       return;
     }
 
@@ -5137,13 +5503,13 @@ async function startServer() {
         secretAccessKey,
       });
       if (!result.ok && result.status !== 204 && result.status !== 404) {
-        res.status(502).json({ error: `Gagal menghapus objek R2 (HTTP ${result.status}).` });
+        res.status(502).json({ error: 'Gagal menghapus media. Silakan coba lagi.' });
         return;
       }
       res.json({ ok: true, key: objectKey });
     } catch (err: unknown) {
       res.status(502).json({
-        error: err instanceof Error ? err.message : 'Gagal menghapus objek di Cloudflare R2.',
+        error: err instanceof Error ? err.message : 'Gagal menghapus media. Silakan coba lagi.',
       });
     }
   }
@@ -5283,6 +5649,85 @@ async function startServer() {
     res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
   });
 
+  // Helper to resolve public origin for canonical URLs, OG image URLs, robots.txt & sitemap.xml
+  const resolveOriginFromRequest = (req: Request): string => {
+    const rawProto = getHeaderFirst(req, 'x-forwarded-proto').split(',')[0].trim();
+    const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : req.protocol || 'http';
+    const rawHost =
+      getHeaderFirst(req, 'x-forwarded-host').split(',')[0].trim() ||
+      String(req.headers.host || '').split(',')[0].trim();
+    if (rawHost && !/[\s/\\]/.test(rawHost)) {
+      return `${proto}://${rawHost}`;
+    }
+    return String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  };
+
+  const renderSeoHtmlForRequest = async (req: Request, rawHtml: string): Promise<string> => {
+    try {
+      const origin = resolveOriginFromRequest(req);
+      const pathname = req.path || '/';
+      const domainTenant = await resolveDomainTenant(req);
+      const platformSeo = await readPlatformSeoConfig();
+      let profile: SeoInputProfile | null = null;
+      let homepageConfig: SeoInputHomepage | null = null;
+
+      const creds = getSupabaseCreds();
+      if (creds) {
+        const rows = await selectSupabaseTable(
+          creds.url,
+          creds.serviceKey,
+          'mua_atelier_config',
+          `id=eq.${encodeURIComponent(domainTenant.id)}&select=profile,homepage_config`
+        ).catch(() => []);
+        const row = rows[0];
+        if (row && typeof row === 'object') {
+          if (row.profile && typeof row.profile === 'object') {
+            profile = row.profile as SeoInputProfile;
+          }
+          if (row.homepage_config && typeof row.homepage_config === 'object') {
+            homepageConfig = row.homepage_config as SeoInputHomepage;
+          }
+        }
+      }
+
+      const meta = resolveTenantSeoMeta({
+        profile,
+        homepageConfig,
+        platformSeo,
+        tenantName: domainTenant.name,
+        origin,
+        pathname,
+        pageTitleOverride:
+          domainTenant.status === 'suspended'
+            ? `${profile?.atelierName || domainTenant.name || 'Layanan'} — Nonaktif Sementara`
+            : undefined,
+      });
+      const jsonLd =
+        domainTenant.status === 'suspended'
+          ? []
+          : buildTenantJsonLd({ meta, profile, homepageConfig, origin });
+
+      return injectSeoIntoHtml(rawHtml, meta, jsonLd);
+    } catch {
+      return rawHtml;
+    }
+  };
+
+  // Dynamic robots.txt and sitemap.xml per domain
+  app.get('/robots.txt', (req: Request, res: Response) => {
+    const origin = resolveOriginFromRequest(req);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildRobotsTxt(origin));
+  });
+
+  app.get('/sitemap.xml', (req: Request, res: Response) => {
+    const origin = resolveOriginFromRequest(req);
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildSitemapXml(origin));
+  });
+
   // Frontend middleware / static serving
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
@@ -5291,12 +5736,45 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    app.use(async (req: Request, res: Response, next: NextFunction) => {
+      const accept = String(req.headers.accept || '');
+      const reqPath = req.path || '/';
+      const isHtmlNav =
+        req.method === 'GET' &&
+        accept.includes('text/html') &&
+        !reqPath.startsWith('/api/') &&
+        !reqPath.startsWith('/@') &&
+        !reqPath.startsWith('/src/') &&
+        !reqPath.startsWith('/node_modules/') &&
+        !/\.[a-zA-Z0-9]{1,8}$/.test(reqPath);
+      if (!isHtmlNav) {
+        next();
+        return;
+      }
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const template = fs.readFileSync(indexPath, 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, template);
+        const seoHtml = await renderSeoHtmlForRequest(req, transformed);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').end(seoHtml);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', async (req: Request, res: Response) => {
+      try {
+        const rawHtml = fs.readFileSync(indexHtmlPath, 'utf-8');
+        const seoHtml = await renderSeoHtmlForRequest(req, rawHtml);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(seoHtml);
+      } catch {
+        res.sendFile(indexHtmlPath);
+      }
     });
   }
 

@@ -101,7 +101,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
 
       if (saved === false) {
         setSubmitError(
-          'Gagal menyimpan ulasan ke database. Pastikan koneksi database aktif dan coba lagi.'
+          'Gagal menyimpan ulasan. Periksa koneksi internet Anda dan coba lagi.'
         );
         return;
       }
@@ -113,7 +113,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
       setBookingCode('');
       setTimeout(() => setSubmittedToast(false), 5000);
     } catch {
-      setSubmitError('Terjadi kesalahan saat mengirim ulasan ke database.');
+      setSubmitError('Terjadi kesalahan saat mengirim ulasan. Silakan coba lagi.');
     } finally {
       setIsSubmitting(false);
     }
@@ -235,7 +235,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
                   <div className="mt-2.5 pl-2.5 border-l-2 border-stone-200 text-[11px] text-stone-600">
                     <p className="font-medium text-stone-800 flex items-center gap-1 mb-0.5">
                       <Heart className="w-2.5 h-2.5 text-rose-500 fill-rose-500 shrink-0" />
-                      <span>Balasan Studio</span>
+                      <span>Tanggapan Resmi</span>
                     </p>
                     <p className={`italic leading-snug ${!isExpanded ? 'line-clamp-2' : ''}`}>
                       {rev.adminReply}

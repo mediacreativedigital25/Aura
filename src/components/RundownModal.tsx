@@ -102,18 +102,18 @@ export const RundownModal: React.FC<RundownModalProps> = ({
         id: `rd-${Date.now()}-4`,
         time: `${formatTime(startHour - 1, startMin + 45)} - ${formatTime(startHour, startMin)}`,
         activity: 'Rias Keluarga / Ibu Pengantin & Touch-Up Pendamping',
-        person: assignedAssistant || 'Asisten MUA Studio',
+        person: assignedAssistant || 'Asisten / Koordinator Lapangan',
       },
       {
         id: `rd-${Date.now()}-5`,
         time: `${formatTime(startHour, startMin)} - ${formatTime(startHour, startMin + 15)}`,
         activity: 'Final Touch-up, Setting Spray Locking, & Fitting Busana Pengantin',
-        person: 'Seluruh Tim Studio',
+        person: 'Seluruh Tim Pelaksana',
       },
     ];
 
     setRundownItems(items);
-    setSaveNotice('Rundown standar studio berhasil dibuat! Klik "Simpan Perubahan" untuk menyimpan.');
+    setSaveNotice('Rundown standar berhasil dibuat! Klik "Simpan Perubahan" untuk menyimpan.');
   };
 
   const handleAddItem = (e: React.FormEvent) => {
@@ -164,7 +164,7 @@ Layanan     : ${booking.serviceName}
 Hari/Tgl    : ${formatIndonesianDate(booking.eventDate)}
 Lokasi      : ${booking.eventLocation}
 Lead MUA    : ${profile.artistName}
-Asisten     : ${assignedAssistant || 'Tim Pendamping Studio'}
+Asisten     : ${assignedAssistant || 'Tim Pendamping'}
 ----------------------------------------
 *JADWAL WAKTU RIAS:*
 ${
@@ -344,7 +344,7 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
                 className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5"
               >
                 <Wand2 className="w-3.5 h-3.5" />
-                <span>Generate Rundown Standar Studio</span>
+                <span>Generate Rundown Standar</span>
               </button>
             </div>
           )}

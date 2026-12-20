@@ -19,7 +19,7 @@ export const PACKAGE_ADDONS_CATALOG: PackageAddon[] = [
   },
   {
     id: 'addon-mua-trial',
-    name: 'Sesi Trial Makeup di Studio (H-14)',
+    name: 'Sesi Trial Makeup / Konsultasi (H-14)',
     price: 750000,
     description: 'Uji coba look, bentuk alis & ketahanan complexion sebelum Hari-H.',
     division: 'makeup',

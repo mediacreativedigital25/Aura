@@ -3,8 +3,20 @@ import {
   DEFAULT_MESSAGE_TEMPLATES,
   MESSAGE_TEMPLATE_DEFINITIONS,
 } from './src/lib/messageTemplates.ts';
+import {
+  DEFAULT_GLOBAL_DOCUMENT_TEMPLATES,
+  sanitizeGlobalDocumentTemplatesConfig,
+  sanitizeTenantDocumentTemplatesOverride,
+} from './src/lib/documentTemplates.ts';
 import { sanitizeChangelogEntries } from './src/data/changelogData.ts';
-import type { ChangelogEntry, MessageTemplateKey, MessageTemplatesMap } from './src/types/mua.ts';
+import type {
+  ChangelogEntry,
+  GlobalDocumentTemplatesConfig,
+  MessageTemplateKey,
+  MessageTemplatesMap,
+  PlatformSeoConfig,
+  TenantDocumentTemplatesOverride,
+} from './src/types/mua.ts';
 
 export interface IntegrationRuntimeConfig {
   supabaseUrl: string;
@@ -17,6 +29,7 @@ export interface IntegrationRuntimeConfig {
   autoSendReminderH3: boolean;
   autoSendReminderH1: boolean;
   messageTemplates: MessageTemplatesMap;
+  documentTemplatesOverride: TenantDocumentTemplatesOverride;
   changelogs: ChangelogEntry[];
   hasTenantFonnteToken: boolean;
   tenantFonnteTokenMasked: string;
@@ -35,6 +48,7 @@ export interface IntegrationConfigWritePatch {
   autoSendReminderH3?: boolean;
   autoSendReminderH1?: boolean;
   messageTemplates?: Partial<MessageTemplatesMap>;
+  documentTemplatesOverride?: TenantDocumentTemplatesOverride;
   changelogs?: ChangelogEntry[];
   fonnteToken?: string;
   clearFonnteToken?: boolean;
@@ -384,6 +398,9 @@ export async function readIntegrationConfig(
     autoSendReminderH3: saved.autoSendReminderH3 ?? templates.reminder_h3.enabled,
     autoSendReminderH1: saved.autoSendReminderH1 ?? templates.reminder_h1.enabled,
     messageTemplates: templates,
+    documentTemplatesOverride: sanitizeTenantDocumentTemplatesOverride(
+      saved.documentTemplatesOverride
+    ),
     changelogs: sanitizeChangelogEntries(saved.changelogs),
     hasTenantFonnteToken: Boolean(rawTenantToken),
     tenantFonnteTokenMasked: maskSecretToken(rawTenantToken),
@@ -464,6 +481,13 @@ export async function writeIntegrationConfig(
     autoSendReminderH3: finalAutoH3,
     autoSendReminderH1: finalAutoH1,
     messageTemplates: mergedTemplates,
+    documentTemplatesOverride:
+      patch.documentTemplatesOverride !== undefined
+        ? {
+            ...sanitizeTenantDocumentTemplatesOverride(patch.documentTemplatesOverride),
+            updatedAt: new Date().toISOString(),
+          }
+        : current.documentTemplatesOverride,
     changelogs:
       patch.changelogs !== undefined
         ? sanitizeChangelogEntries(patch.changelogs)
@@ -802,7 +826,7 @@ export function mapTenantRowToRecord(row: Record<string, unknown>): TenantServer
     id: sanitizeTenantId(row.id),
     tenantCode: rowCode,
     slug: sanitizeTenantId(row.slug || row.id),
-    name: String(row.name || 'Studio MUA').trim(),
+    name: String(row.name || 'Mitra Bisnis').trim(),
     domains: normalizeDomainsList(row.domains),
     primaryDomain: row.primary_domain ? normalizeDomainHost(String(row.primary_domain)) || undefined : undefined,
     status: row.status === 'suspended' ? 'suspended' : 'active',
@@ -901,25 +925,117 @@ export async function listTenantsFromDb(): Promise<TenantServerRecord[]> {
   }
 }
 
-export async function resolveTenantByRequest(params: {
+export type TenantMatchKind =
+  | 'exact_id'
+  | 'exact_slug'
+  | 'exact_domain'
+  | 'subdomain'
+  | 'platform_default'
+  | 'unknown_slug'
+  | 'unregistered';
+
+export interface TenantMatchResult {
+  tenant: TenantServerRecord;
+  isRegistered: boolean;
+  isUnknownSlug: boolean;
+  matchKind: TenantMatchKind;
+}
+
+export function isTrustedPlatformHost(rawHost: string): boolean {
+  const cleanHost = String(rawHost || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/:\d+$/, '');
+  if (!cleanHost) return false;
+  if (
+    cleanHost === 'localhost' ||
+    cleanHost === '127.0.0.1' ||
+    cleanHost === '[::1]' ||
+    cleanHost === '::1'
+  ) {
+    return true;
+  }
+  if (cleanHost === PRIMARY_PLATFORM_DOMAIN || cleanHost === `www.${PRIMARY_PLATFORM_DOMAIN}`) {
+    return true;
+  }
+  if (cleanHost.endsWith('.run.app') || cleanHost.endsWith('.pages.dev')) {
+    return true;
+  }
+  const appUrlRaw = String(process.env.APP_URL || '').trim();
+  if (appUrlRaw) {
+    try {
+      const appHost = new URL(appUrlRaw).hostname.toLowerCase();
+      if (cleanHost === appHost || cleanHost === `www.${appHost}`) {
+        return true;
+      }
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+  return false;
+}
+
+export async function resolveTenantMatchByRequest(params: {
   host?: string;
   slugOverride?: string;
   tenantIdOverride?: string;
-}): Promise<TenantServerRecord> {
+}): Promise<TenantMatchResult> {
   const tenants = await listTenantsFromDb();
+  const defaultTenant = tenants.find((t) => t.id === 'default') || DEFAULT_TENANT_RECORD;
+
   if (params.tenantIdOverride) {
     const tid = sanitizeTenantId(params.tenantIdOverride);
     const matched = tenants.find((t) => t.id === tid);
-    if (matched) return matched;
-  }
-  if (params.slugOverride) {
-    const slug = sanitizeTenantId(params.slugOverride);
-    const matched = tenants.find((t) => t.slug === slug || t.id === slug);
-    if (matched) return matched;
+    if (matched) {
+      return {
+        tenant: matched,
+        isRegistered: true,
+        isUnknownSlug: false,
+        matchKind: 'exact_id',
+      };
+    }
+    return {
+      tenant: defaultTenant,
+      isRegistered: false,
+      isUnknownSlug: true,
+      matchKind: 'unknown_slug',
+    };
   }
 
-  const rawHost = String(params.host || '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
-  if (rawHost && rawHost !== 'localhost' && !rawHost.startsWith('127.0.0.1')) {
+  if (params.slugOverride) {
+    const slug = sanitizeTenantId(params.slugOverride);
+    if (!slug) {
+      return {
+        tenant: defaultTenant,
+        isRegistered: false,
+        isUnknownSlug: true,
+        matchKind: 'unknown_slug',
+      };
+    }
+    const matched = tenants.find((t) => t.slug === slug || t.id === slug);
+    if (matched) {
+      return {
+        tenant: matched,
+        isRegistered: true,
+        isUnknownSlug: false,
+        matchKind: 'exact_slug',
+      };
+    }
+    return {
+      tenant: defaultTenant,
+      isRegistered: false,
+      isUnknownSlug: true,
+      matchKind: 'unknown_slug',
+    };
+  }
+
+  const rawHost = String(params.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/:\d+$/, '');
+  if (rawHost && rawHost !== 'localhost' && !rawHost.startsWith('127.0.0.1') && rawHost !== '[::1]' && rawHost !== '::1') {
     const noWww = rawHost.startsWith('www.') ? rawHost.slice(4) : rawHost;
     const withWww = rawHost.startsWith('www.') ? rawHost : `www.${rawHost}`;
     const byDomain = tenants.find((t) => {
@@ -928,20 +1044,65 @@ export async function resolveTenantByRequest(params: {
       }
       return t.domains.some((d) => d === rawHost || d === noWww || d === withWww);
     });
-    if (byDomain) return byDomain;
+    if (byDomain) {
+      return {
+        tenant: byDomain,
+        isRegistered: true,
+        isUnknownSlug: false,
+        matchKind: 'exact_domain',
+      };
+    }
 
-    // Optional subdomain matching when host has >= 3 segments (e.g. studioa.auramua.id)
-    const parts = noWww.split('.').filter(Boolean);
-    if (parts.length >= 3) {
-      const subSlug = sanitizeTenantId(parts[0]);
-      if (subSlug && subSlug !== 'www' && subSlug !== 'app' && subSlug !== 'api' && subSlug !== 'aura') {
-        const bySub = tenants.find((t) => t.slug === subSlug && t.id !== 'default');
-        if (bySub) return bySub;
+    // Subdomain matching only for custom/platform domains (skip *.run.app / *.pages.dev preview hosts)
+    if (!rawHost.endsWith('.run.app') && !rawHost.endsWith('.pages.dev')) {
+      const parts = noWww.split('.').filter(Boolean);
+      if (parts.length >= 3) {
+        const subSlug = sanitizeTenantId(parts[0]);
+        if (
+          subSlug &&
+          subSlug !== 'www' &&
+          subSlug !== 'app' &&
+          subSlug !== 'api' &&
+          subSlug !== 'aura'
+        ) {
+          const bySub = tenants.find((t) => t.slug === subSlug && t.id !== 'default');
+          if (bySub) {
+            return {
+              tenant: bySub,
+              isRegistered: true,
+              isUnknownSlug: false,
+              matchKind: 'subdomain',
+            };
+          }
+        }
       }
     }
   }
 
-  return tenants.find((t) => t.id === 'default') || DEFAULT_TENANT_RECORD;
+  if (isTrustedPlatformHost(rawHost)) {
+    return {
+      tenant: defaultTenant,
+      isRegistered: true,
+      isUnknownSlug: false,
+      matchKind: 'platform_default',
+    };
+  }
+
+  return {
+    tenant: defaultTenant,
+    isRegistered: false,
+    isUnknownSlug: false,
+    matchKind: 'unregistered',
+  };
+}
+
+export async function resolveTenantByRequest(params: {
+  host?: string;
+  slugOverride?: string;
+  tenantIdOverride?: string;
+}): Promise<TenantServerRecord> {
+  const result = await resolveTenantMatchByRequest(params);
+  return result.tenant;
 }
 
 function getSupabaseHeaders(apiKey: string, prefer?: string): Record<string, string> {
@@ -1816,11 +1977,11 @@ export async function testFonnteServerDevice(tenantId = 'default'): Promise<{
       status: false,
       source,
       message:
-        'Token Fonnte belum diatur oleh studio maupun penyedia platform. Masukkan Token Fonnte Studio atau atur FONNTE_API_TOKEN di Secrets server.',
+        'Layanan WhatsApp otomatis belum diatur. Masukkan Token WhatsApp bisnis atau hubungi pengelola platform.',
     };
   }
 
-  const sourceLabel = source === 'tenant' ? 'Token Studio' : 'Token Default Penyedia';
+  const sourceLabel = source === 'tenant' ? 'Token Bisnis' : 'Token Default Platform';
   try {
     const res = await fetch('https://api.fonnte.com/device', {
       method: 'POST',
@@ -1847,7 +2008,7 @@ export async function testFonnteServerDevice(tenantId = 'default'): Promise<{
     return {
       status: false,
       source,
-      message: 'Gagal menghubungi server Fonnte.',
+      message: 'Gagal terhubung ke layanan WhatsApp otomatis.',
     };
   }
 }
@@ -1863,7 +2024,7 @@ export async function sendFonnteServerMessage(
       status: false,
       source,
       message:
-        'Token Fonnte studio maupun default penyedia belum aktif. Gunakan tombol WhatsApp Langsung.',
+        'Layanan WhatsApp otomatis belum aktif. Gunakan tombol WhatsApp Langsung.',
     };
   }
 
@@ -1890,15 +2051,15 @@ export async function sendFonnteServerMessage(
       message:
         data?.message ||
         (data?.status
-          ? `Pesan berhasil dikirim via Fonnte (${source === 'tenant' ? 'Token Studio' : 'Default Penyedia'}).`
-          : 'Gagal mengirim pesan melalui Fonnte.'),
+          ? `Pesan berhasil dikirim otomatis ke WhatsApp (${source === 'tenant' ? 'Nomor Bisnis' : 'Default Platform'}).`
+          : 'Gagal mengirim pesan WhatsApp otomatis.'),
       id: data?.id,
     };
   } catch (err: unknown) {
     return {
       status: false,
       source,
-      message: err instanceof Error ? err.message : 'Gagal menghubungi Fonnte.',
+      message: err instanceof Error ? err.message : 'Gagal terhubung ke layanan WhatsApp otomatis.',
     };
   }
 }
@@ -1952,12 +2113,12 @@ export const DEFAULT_PLATFORM_SERVICES: PlatformServicePlanRecord[] = [
     yearlyPrice: 1490000,
     yearlyMinDuration: 1,
     description:
-      'Paket untuk studio rias & dekorasi pemula dengan subdomain bawaan. Lebih hemat jika berlangganan tahunan sekaligus.',
+      'Paket untuk bisnis rias & dekorasi pemula dengan subdomain bawaan. Lebih hemat jika berlangganan tahunan sekaligus.',
     features: [
-      'Subdomain studio khusus (studio.domain)',
+      'Subdomain bisnis khusus (bisnis.domain)',
       'Manajemen Sales Order, Booking & Invoice PDF',
       'Kalender Jadwal & Katalog Layanan',
-      'Notifikasi WhatsApp Fonnte Default Penyedia',
+      'Notifikasi WhatsApp Otomatis Default Platform',
     ],
     isPopular: false,
     isActive: true,
@@ -1975,11 +2136,11 @@ export const DEFAULT_PLATFORM_SERVICES: PlatformServicePlanRecord[] = [
     yearlyPrice: 3500000,
     yearlyMinDuration: 1,
     description:
-      'Paket favorit dengan custom domain studio, token WhatsApp Fonnte sendiri, dan storage R2. Hemat 2 bulan dengan paket tahunan.',
+      'Paket favorit dengan domain kustom bisnis, WhatsApp otomatis sendiri, dan penyimpanan media cloud. Hemat 2 bulan dengan paket tahunan.',
     features: [
-      'Custom Domain Studio Sendiri (CNAME / Domain Pribadi)',
-      'Token WhatsApp Fonnte Studio Sendiri + Fallback Penyedia',
-      'Penyimpanan Portofolio & Bukti Transfer Cloudflare R2',
+      'Domain Kustom Bisnis Sendiri',
+      'Notifikasi WhatsApp Bisnis Sendiri + Default Platform',
+      'Penyimpanan Portofolio & Bukti Transfer Cloud',
       'Multi-Admin & Kontrol Role Tim',
       'Laporan Keuangan, Kas/Bank & Pengeluaran',
     ],
@@ -2002,7 +2163,7 @@ export const DEFAULT_PLATFORM_SERVICES: PlatformServicePlanRecord[] = [
       'Solusi lengkap skala enterprise & multi-tim untuk manajemen atelier wedding bervolume tinggi.',
     features: [
       'Unlimited Sales Order, Katalog Paket & Galeri Portofolio',
-      'Kapasitas Penuh Media Cloudflare R2 & Custom Public Domain',
+      'Kapasitas Penuh Penyimpanan Media & Domain Kustom',
       'Kustomisasi Penuh Homepage Builder & Template Pesan',
       'Dukungan Prioritas & Pendampingan Sistem 24/7',
     ],
@@ -2690,6 +2851,147 @@ export async function writePlatformBillingConfig(
   return next;
 }
 
+let runtimeGlobalDocumentTemplates: GlobalDocumentTemplatesConfig | null = null;
+
+export async function readPlatformDocumentTemplatesConfig(): Promise<GlobalDocumentTemplatesConfig> {
+  if (runtimeGlobalDocumentTemplates) return runtimeGlobalDocumentTemplates;
+  const { saved } = await readRawIntegrationState('default');
+  const rawRecord = saved as unknown as Record<string, unknown>;
+  if (
+    rawRecord.globalDocumentTemplates &&
+    typeof rawRecord.globalDocumentTemplates === 'object'
+  ) {
+    const parsed = sanitizeGlobalDocumentTemplatesConfig(rawRecord.globalDocumentTemplates);
+    runtimeGlobalDocumentTemplates = parsed;
+    return parsed;
+  }
+  return sanitizeGlobalDocumentTemplatesConfig(DEFAULT_GLOBAL_DOCUMENT_TEMPLATES);
+}
+
+export async function writePlatformDocumentTemplatesConfig(
+  input: unknown,
+  updatedBy?: string
+): Promise<GlobalDocumentTemplatesConfig> {
+  const sanitized = sanitizeGlobalDocumentTemplatesConfig(input);
+  const next: GlobalDocumentTemplatesConfig = {
+    ...sanitized,
+    updatedAt: new Date().toISOString(),
+    updatedBy: updatedBy ? String(updatedBy).trim().slice(0, 100) : sanitized.updatedBy,
+  };
+  runtimeGlobalDocumentTemplates = next;
+
+  const creds = getSupabaseCreds();
+  if (creds) {
+    const existingRows = await selectSupabaseTable(
+      creds.url,
+      creds.serviceKey,
+      'mua_atelier_config',
+      'id=eq.default&select=*'
+    ).catch(() => []);
+    const row = existingRows[0] || {};
+    const existingIntegrationCfg =
+      row.integration_config && typeof row.integration_config === 'object'
+        ? (row.integration_config as Record<string, unknown>)
+        : {};
+    await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_atelier_config', [
+      {
+        id: 'default',
+        tenant_id: 'default',
+        profile:
+          row.profile && typeof row.profile === 'object'
+            ? row.profile
+            : { atelierName: 'Aura Atelier Makeup' },
+        homepage_config:
+          row.homepage_config && typeof row.homepage_config === 'object' ? row.homepage_config : {},
+        integration_config: {
+          ...existingIntegrationCfg,
+          globalDocumentTemplates: next,
+        },
+        updated_at: new Date().toISOString(),
+      },
+    ]);
+  }
+  return next;
+}
+
+let runtimePlatformSeo: PlatformSeoConfig | null = null;
+
+export function sanitizePlatformSeoConfig(raw: unknown): PlatformSeoConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const rawImage = typeof obj.defaultOgImage === 'string' ? obj.defaultOgImage.trim() : '';
+  const safeImage =
+    rawImage && !/^data:/i.test(rawImage)
+      ? sanitizeSafeDisplayUrl(rawImage, { allowPdfDataUrl: false }) || ''
+      : '';
+  return {
+    defaultOgImage: safeImage,
+    defaultTitleSuffix:
+      typeof obj.defaultTitleSuffix === 'string'
+        ? obj.defaultTitleSuffix.trim().slice(0, 80)
+        : '',
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined,
+    updatedBy: typeof obj.updatedBy === 'string' ? obj.updatedBy : undefined,
+  };
+}
+
+export async function readPlatformSeoConfig(): Promise<PlatformSeoConfig> {
+  if (runtimePlatformSeo) return runtimePlatformSeo;
+  const { saved } = await readRawIntegrationState('default');
+  const rawRecord = saved as unknown as Record<string, unknown>;
+  if (rawRecord.platformSeo && typeof rawRecord.platformSeo === 'object') {
+    const parsed = sanitizePlatformSeoConfig(rawRecord.platformSeo);
+    runtimePlatformSeo = parsed;
+    return parsed;
+  }
+  return sanitizePlatformSeoConfig({});
+}
+
+export async function writePlatformSeoConfig(
+  input: unknown,
+  updatedBy?: string
+): Promise<PlatformSeoConfig> {
+  const sanitized = sanitizePlatformSeoConfig(input);
+  const next: PlatformSeoConfig = {
+    ...sanitized,
+    updatedAt: new Date().toISOString(),
+    updatedBy: updatedBy ? String(updatedBy).trim().slice(0, 100) : sanitized.updatedBy,
+  };
+  runtimePlatformSeo = next;
+
+  const creds = getSupabaseCreds();
+  if (creds) {
+    const existingRows = await selectSupabaseTable(
+      creds.url,
+      creds.serviceKey,
+      'mua_atelier_config',
+      'id=eq.default&select=*'
+    ).catch(() => []);
+    const row = existingRows[0] || {};
+    const existingIntegrationCfg =
+      row.integration_config && typeof row.integration_config === 'object'
+        ? (row.integration_config as Record<string, unknown>)
+        : {};
+    await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_atelier_config', [
+      {
+        id: 'default',
+        tenant_id: 'default',
+        profile:
+          row.profile && typeof row.profile === 'object'
+            ? row.profile
+            : { atelierName: 'Aura Atelier Makeup' },
+        homepage_config:
+          row.homepage_config && typeof row.homepage_config === 'object' ? row.homepage_config : {},
+        integration_config: {
+          ...existingIntegrationCfg,
+          platformSeo: next,
+        },
+        updated_at: new Date().toISOString(),
+      },
+    ]);
+  }
+  return next;
+}
+
 function sanitizePaymentHistory(raw: unknown): SubscriptionPaymentRecordItem[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -2796,7 +3098,7 @@ export async function readSubscriptionOrders(): Promise<TenantSubscriptionOrderR
           id: String(o.id || ''),
           invoiceCode: String(o.invoiceCode || ''),
           tenantId: sanitizeTenantId(o.tenantId),
-          tenantName: String(o.tenantName || 'Studio MUA'),
+          tenantName: String(o.tenantName || 'Mitra Bisnis'),
           tenantSlug: sanitizeTenantId(o.tenantSlug || o.tenantId),
           serviceId: String(o.serviceId || ''),
           serviceCode: String(o.serviceCode || 'pro'),
@@ -3390,7 +3692,7 @@ export async function signTenantSubscriptionContract(params: {
     throw new Error('Nama pemilik wajib diisi sebelum menandatangani kontrak.');
   }
   if (!businessName) {
-    throw new Error('Nama website / studio wajib diisi.');
+    throw new Error('Nama website / bisnis wajib diisi.');
   }
   if (!cleanSignature) {
     throw new Error('Gambar tanda tangan digital tidak valid atau terlalu besar.');
@@ -3658,7 +3960,7 @@ export async function verifySuperAdminContract(params: {
     }
     const base = target.contractData;
     if (!base?.clientSignatureDataUrl) {
-      throw new Error('Kontrak ini belum ditandatangani oleh Owner studio.');
+      throw new Error('Kontrak ini belum ditandatangani oleh Owner bisnis.');
     }
     const providerSig =
       customProviderSig || base.providerSignatureDataUrl || billingCfg.providerSignatureDataUrl;
@@ -3699,7 +4001,7 @@ export async function verifySuperAdminContract(params: {
     const tid = sanitizeTenantId(key.slice('tenant:'.length));
     const base = await readTenantSubscriptionContract(tid);
     if (!base || !base.clientSignatureDataUrl) {
-      throw new Error('Kontrak tenant belum ditandatangani oleh Owner studio.');
+      throw new Error('Kontrak tenant belum ditandatangani oleh Owner bisnis.');
     }
     const providerSig =
       customProviderSig || base.providerSignatureDataUrl || billingCfg.providerSignatureDataUrl;
@@ -3745,7 +4047,7 @@ export async function rejectSuperAdminContract(params: {
   const nowIso = new Date().toISOString();
   const rejectionReason =
     String(params.reason || '').trim().slice(0, 500) ||
-    'Tanda tangan atau data identitas perlu diperbaiki oleh Owner studio.';
+    'Tanda tangan atau data identitas perlu diperbaiki oleh Owner bisnis.';
 
   if (key.startsWith('order:')) {
     const orderId = key.slice('order:'.length);

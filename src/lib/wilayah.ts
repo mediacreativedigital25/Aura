@@ -51,7 +51,7 @@ async function fetchWithCache<T>(endpoint: string): Promise<T> {
   // 2. Fetch from API
   const response = await fetch(`${BASE_URL}${endpoint}`);
   if (!response.ok) {
-    throw new Error(`Gagal memuat data wilayah: HTTP ${response.status}`);
+    throw new Error('Gagal memuat data wilayah. Silakan coba lagi.');
   }
 
   const json = await response.json();

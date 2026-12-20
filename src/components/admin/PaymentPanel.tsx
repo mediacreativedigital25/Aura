@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Booking,
   CashBankAccount,
@@ -21,7 +21,7 @@ import {
   paginateList,
   PageSizeOption,
 } from './AdminFilterToolbar';
-import { isTxVerified, verifyPaymentTransaction } from '../../lib/store';
+import { isTxVerified, store, verifyPaymentTransaction } from '../../lib/store';
 import {
   getActiveDocumentTenantCode,
   normalizeTenantCode,
@@ -29,6 +29,8 @@ import {
   sortByNewestCodeOrDate,
   sortByNewestDateThenCode,
 } from '../../lib/documentCodes';
+import { getDocumentPaperMeta, triggerIsolatedDocumentPrint } from '../../lib/documentTemplates';
+import { DocumentPrintPortal, FinancialReportPaper } from '../common/PrintableDocumentTemplates';
 import { readAndCompressImage, uploadMediaAsset } from '../../lib/imageUpload';
 import { useConfirm } from '../common/ConfirmDialog';
 import {
@@ -130,6 +132,18 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   onSwitchToReceive,
 }) => {
   const confirm = useConfirm();
+  const [reportTemplate, setReportTemplate] = useState(
+    () => store.getEffectiveDocumentTemplate('financialReport').template
+  );
+
+  useEffect(() => {
+    const syncTpl = () => {
+      setReportTemplate(store.getEffectiveDocumentTemplate('financialReport').template);
+    };
+    window.addEventListener('aura_storage_updated', syncTpl);
+    return () => window.removeEventListener('aura_storage_updated', syncTpl);
+  }, []);
+
   // List Tagihan (Unpaid Bills) State
   const [billsSearch, setBillsSearch] = useState('');
   const [billsFilter, setBillsFilter] = useState<'all' | 'unpaid' | 'dp' | 'overdue'>('all');
@@ -1152,7 +1166,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                       <div className="flex justify-between gap-2">
                         <span className="text-[#8C8C8C]">Sumber Input</span>
                         <span className="text-[#595959] text-right">
-                          {reviewTargetTx.submittedBy === 'client' ? 'Client (Cek Pesanan)' : 'Admin Studio'}
+                          {reviewTargetTx.submittedBy === 'client' ? 'Client (Cek Pesanan)' : 'Admin Bisnis'}
                         </span>
                       </div>
                     </div>
@@ -2356,7 +2370,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                       )}
                       <div className="space-y-1.5 text-[11px] text-[#595959]">
                         <p className="leading-snug">
-                          Unggah foto atau screenshot kode QRIS resmi tenant (PNG/JPG/WEBP).
+                          Unggah foto atau tangkapan layar kode QRIS resmi bisnis (PNG/JPG).
                         </p>
                         <label className="px-3 py-1.5 bg-white hover:bg-[#E6F4FF] border border-[#91CAFF] text-[#1677FF] rounded-lg font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors">
                           <Upload className="w-3.5 h-3.5" />
@@ -2685,11 +2699,12 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
           <>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => triggerIsolatedDocumentPrint(reportTemplate.paperSize)}
               className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 shadow-xs transition-colors"
+              title={`Cetak laporan format ${getDocumentPaperMeta(reportTemplate.paperSize).label}`}
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>Cetak Laporan</span>
+              <span>Cetak Laporan ({getDocumentPaperMeta(reportTemplate.paperSize).label})</span>
             </button>
             <button
               type="button"
@@ -3065,6 +3080,34 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
           </div>
         </div>
       )}
+
+      <DocumentPrintPortal>
+        <FinancialReportPaper
+          template={reportTemplate}
+          profile={profile}
+          report={{
+            periodLabel: `${reportDateFrom ? formatIndonesianDate(reportDateFrom) : 'Awal'} — ${
+              reportDateTo ? formatIndonesianDate(reportDateTo) : 'Sekarang'
+            }`,
+            reportTitle:
+              reportView === 'receivables'
+                ? `Laporan Piutang Klien (${outstandingBookings.length})`
+                : reportView === 'accounts'
+                ? 'Rekapitulasi Saldo Per Akun Kas & Bank'
+                : reportView === 'services'
+                ? 'Rekap Penjualan Berdasarkan Paket Layanan'
+                : 'Laporan Arus Kas & Mutasi Pembayaran',
+            periodCashIn,
+            periodCashOut,
+            periodNetCashflow,
+            totalCashBankBalance,
+            totalReceivables,
+            totalSalesNetto,
+            transactions: filteredTxForReport,
+            outstandingBookings,
+          }}
+        />
+      </DocumentPrintPortal>
     </div>
   );
 };

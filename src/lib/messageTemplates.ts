@@ -41,19 +41,19 @@ export const TEMPLATE_VARIABLES: TemplateVariableDef[] = [
   { token: '{remainingPayment}', label: 'Sisa Tagihan', example: 'Rp 8.500.000' },
   { token: '{lastPaidAmount}', label: 'Nominal Bayar Terakhir', example: 'Rp 4.000.000' },
   { token: '{overdueDays}', label: 'Hari Terlambat', example: '7' },
-  { token: '{atelierName}', label: 'Nama Studio', example: 'Aura Atelier' },
+  { token: '{atelierName}', label: 'Nama Bisnis / Brand', example: 'Aura Atelier' },
   { token: '{artistName}', label: 'Nama Artist', example: 'Kak Aura' },
-  { token: '{whatsappNumber}', label: 'WhatsApp Studio', example: '6281234567890' },
-  { token: '{orderTrackingLink}', label: 'Link Cek Pesanan', example: 'https://studio.id/#pesanan/SO-2612-001' },
-  { token: '{tenantName}', label: 'Nama Studio / Tenant', example: 'Aura Atelier Studio' },
-  { token: '{tenantSlug}', label: 'Kode / Slug Tenant', example: 'aura-atelier' },
-  { token: '{domainUrl}', label: 'Domain Utama Studio', example: 'https://aura-atelier.aura-atelier.id' },
-  { token: '{loginUrl}', label: 'Link Login Dashboard', example: 'https://aura-atelier.aura-atelier.id/dashboard/' },
+  { token: '{whatsappNumber}', label: 'WhatsApp Bisnis', example: '6281234567890' },
+  { token: '{orderTrackingLink}', label: 'Link Cek Pesanan', example: 'https://bisnis.id/#pesanan/SO-2612-001' },
+  { token: '{tenantName}', label: 'Nama Bisnis / Tenant', example: 'Aura Atelier' },
+  { token: '{tenantSlug}', label: 'Kode Bisnis', example: 'aura-atelier' },
+  { token: '{domainUrl}', label: 'Domain Utama Bisnis', example: 'https://aura-atelier.aura-atelier.id' },
+  { token: '{loginUrl}', label: 'Link Login Dashboard', example: 'https://aura-atelier.aura-atelier.id/auth/login' },
   { token: '{ownerName}', label: 'Nama Owner', example: 'Mk. Nisa' },
   { token: '{ownerEmail}', label: 'Email / Username Owner', example: 'owner@aura-atelier.id' },
   { token: '{ownerPassword}', label: 'Password Sementara', example: 'Aura2026Secure!' },
   { token: '{userName}', label: 'Nama Pengguna / Admin / Client', example: 'Siti Aminah' },
-  { token: '{userEmail}', label: 'Email / Username Akun', example: 'admin@studio.id' },
+  { token: '{userEmail}', label: 'Email / Username Akun', example: 'admin@bisnis.id' },
   { token: '{userPassword}', label: 'Password Akun Baru', example: 'Admin2026Secure!' },
   { token: '{role}', label: 'Peran Akun', example: 'Admin' },
 ];
@@ -65,7 +65,7 @@ export const MESSAGE_TEMPLATE_DEFINITIONS: MessageTemplateDefinition[] = [
     categoryLabel: 'Pesanan & Pembayaran',
     label: 'Notifikasi Pesanan Dibuat',
     shortLabel: 'Pesanan Dibuat',
-    triggerDescription: 'Dikirim otomatis via Fonnte saat pesanan/checkout baru masuk ke sistem.',
+    triggerDescription: 'Dikirim otomatis ke WhatsApp saat pesanan/checkout baru masuk.',
     automationSupported: true,
     suggestedVariables: ['{clientName}', '{soCode}', '{serviceName}', '{eventDate}', '{totalPrice}', '{remainingPayment}', '{orderTrackingLink}'],
   },
@@ -85,7 +85,7 @@ export const MESSAGE_TEMPLATE_DEFINITIONS: MessageTemplateDefinition[] = [
     categoryLabel: 'Pesanan & Pembayaran',
     label: 'Pembayaran Diterima',
     shortLabel: 'Pembayaran',
-    triggerDescription: 'Dikirim otomatis saat pencatatan DP atau pelunasan berhasil diverifikasi di kas studio.',
+    triggerDescription: 'Dikirim otomatis saat pencatatan DP atau pelunasan berhasil diverifikasi di kas bisnis.',
     automationSupported: true,
     suggestedVariables: ['{clientName}', '{inCode}', '{lastPaidAmount}', '{dpPaid}', '{remainingPayment}', '{totalPrice}'],
   },
@@ -175,7 +175,7 @@ export const MESSAGE_TEMPLATE_DEFINITIONS: MessageTemplateDefinition[] = [
     categoryLabel: 'Pengingat Acara & Ulasan',
     label: 'Acara Selesai & Tindak Lanjut Ulasan',
     shortLabel: 'Selesai & Ulasan',
-    triggerDescription: 'Ucapan terima kasih pasca-acara dan ajakan membagikan ulasan pengalaman bersama studio.',
+    triggerDescription: 'Ucapan terima kasih pasca-acara dan ajakan membagikan ulasan pengalaman bersama kami.',
     automationSupported: true,
     suggestedVariables: ['{clientName}', '{serviceName}', '{atelierName}', '{artistName}', '{orderTrackingLink}'],
   },
@@ -185,7 +185,7 @@ export const MESSAGE_TEMPLATE_DEFINITIONS: MessageTemplateDefinition[] = [
     categoryLabel: 'Pesanan & Pembayaran',
     label: 'Notifikasi Kredensial & Akses Tenant Baru',
     shortLabel: 'Kredensial Tenant',
-    triggerDescription: 'Dikirim kepada Owner saat studio/tenant baru dan akun Owner berhasil dibuat.',
+    triggerDescription: 'Dikirim kepada Owner saat tenant/bisnis baru dan akun Owner berhasil dibuat.',
     automationSupported: false,
     suggestedVariables: ['{tenantName}', '{domainUrl}', '{loginUrl}', '{ownerName}', '{ownerEmail}', '{ownerPassword}'],
   },
@@ -206,10 +206,10 @@ export const DEFAULT_MESSAGE_TEMPLATES: MessageTemplatesMap = {
     enabled: true,
     content: `Halo Kak *{userName}*, 👋
 
-Selamat! Akun *{role}* Anda pada studio *{atelierName}* telah berhasil dibuat dan siap digunakan.
+Selamat! Akun *{role}* Anda pada *{atelierName}* telah berhasil dibuat dan siap digunakan.
 
 🌐 *INFORMASI AKSES DASHBOARD*
-• Nama Studio: *{atelierName}*
+• Nama Bisnis: *{atelierName}*
 • Login URL: *{loginUrl}*
 
 🔐 *KREDENSIAL AKUN {role}*
@@ -228,17 +228,17 @@ Terima kasih! 🚀`,
     enabled: true,
     content: `Halo Kak *{ownerName}*, 👋
 
-Selamat! Studio Anda di platform *Media Creative Digital* telah berhasil diaktivasi dan siap digunakan.
+Selamat! Akun bisnis Anda di platform *Media Creative Digital* telah berhasil diaktivasi dan siap digunakan.
 
-Berikut adalah informasi akses resmi untuk pengelolaan studio *{tenantName}*:
+Berikut adalah informasi akses resmi untuk pengelolaan bisnis *{tenantName}*:
 
-🌐 *INFORMASI AKSES STUDIO*
-• Nama Studio: *{tenantName}*
-• Domain Studio: *{domainUrl}*
+🌐 *INFORMASI AKSES BISNIS*
+• Nama Bisnis: *{tenantName}*
+• Domain Bisnis: *{domainUrl}*
 • Domain Login: *{loginUrl}*
 
 🔐 *KREDENSIAL AKUN OWNER*
-• Peran: *Owner Studio*
+• Peran: *Owner Bisnis*
 • Username / Email: *{ownerEmail}*
 • Password Sementara: *{ownerPassword}*
 
@@ -348,7 +348,7 @@ _{atelierName}_
 
 Halo Kak *{clientName}*, tagihan untuk pesanan #{inCode} (*{serviceName}*) sebesar *{remainingPayment}* saat ini telah melewati jatuh tempo *{overdueDays} hari*.
 
-Sesuai ketentuan studio, mohon konfirmasi penyelesaian atau kepastian jadwal selambat-lambatnya 2x24 jam agar slot tanggal *{eventDate}* tidak dialihkan secara otomatis.
+Sesuai ketentuan layanan, mohon konfirmasi penyelesaian atau kepastian jadwal selambat-lambatnya 2x24 jam agar slot tanggal *{eventDate}* tidak dialihkan secara otomatis.
 
 Silakan hubungi admin kami di wa.me/{whatsappNumber} untuk koordinasi lebih lanjut. Terima kasih.`,
   },
@@ -592,8 +592,8 @@ export function renderMessageTemplate(
     ? `${baseUrl}/#pesanan/${trackingCode}`
     : `#pesanan/${trackingCode}`;
 
-  const defaultDomain = baseUrl || 'https://studio.id';
-  const defaultLogin = baseUrl ? `${baseUrl}/dashboard/` : 'https://studio.id/dashboard/';
+  const defaultDomain = baseUrl || 'https://bisnis.id';
+  const defaultLogin = baseUrl ? `${baseUrl}/auth/login` : 'https://bisnis.id/auth/login';
 
   const replacements: Record<string, string> = {
     '{clientName}': booking.clientName || 'Kak Client',
@@ -601,7 +601,7 @@ export function renderMessageTemplate(
     '{blCode}': blCode,
     '{inCode}': inCode,
     '{bookingCode}': bookingCode,
-    '{serviceName}': booking.serviceName || 'Paket Studio',
+    '{serviceName}': booking.serviceName || 'Paket Layanan',
     '{eventDate}': formattedDate,
     '{eventTime}': booking.eventTime || '06:00',
     '{eventLocation}': booking.eventLocation || 'Lokasi Acara',
@@ -611,18 +611,18 @@ export function renderMessageTemplate(
     '{lastPaidAmount}': safeFormatRupiah(lastPaid),
     '{overdueDays}': String(overdueDays),
     '{atelierName}': profile.atelierName || 'Aura Atelier',
-    '{artistName}': profile.artistName || 'Tim Studio',
+    '{artistName}': profile.artistName || 'Tim Pelaksana',
     '{whatsappNumber}': profile.whatsappNumber || '6281234567890',
     '{orderTrackingLink}': orderTrackingLink,
-    '{tenantName}': extra?.tenantName || profile.atelierName || 'Studio MUA',
-    '{tenantSlug}': extra?.tenantSlug || 'studio',
+    '{tenantName}': extra?.tenantName || profile.atelierName || 'Mitra Bisnis',
+    '{tenantSlug}': extra?.tenantSlug || 'bisnis',
     '{domainUrl}': extra?.domainUrl || defaultDomain,
     '{loginUrl}': extra?.loginUrl || defaultLogin,
-    '{ownerName}': extra?.ownerName || 'Owner Studio',
-    '{ownerEmail}': extra?.ownerEmail || 'owner@studio.id',
+    '{ownerName}': extra?.ownerName || 'Owner Bisnis',
+    '{ownerEmail}': extra?.ownerEmail || 'owner@bisnis.id',
     '{ownerPassword}': extra?.ownerPassword || '********',
     '{userName}': extra?.userName || booking.clientName || 'Pengguna Baru',
-    '{userEmail}': extra?.userEmail || extra?.username || 'user@studio.id',
+    '{userEmail}': extra?.userEmail || extra?.username || 'user@bisnis.id',
     '{username}': extra?.username || 'user',
     '{userPassword}': extra?.userPassword || '********',
     '{role}': extra?.role || 'Admin',

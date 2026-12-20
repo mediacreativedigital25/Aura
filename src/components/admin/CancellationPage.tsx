@@ -382,7 +382,7 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
                     {
                       id: 'forfeit' as CancellationRefundPolicy,
                       title: 'Hangus (0% Refund)',
-                      desc: 'Dana tetap tercatat sebagai pendapatan kas studio.',
+                      desc: 'Dana tetap tercatat sebagai pendapatan kas bisnis.',
                     },
                     {
                       id: 'percent' as CancellationRefundPolicy,
@@ -493,7 +493,7 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
                   </div>
                   <div>
                     <span className="text-[10.5px] text-[#8C8C8C] block">
-                      Ditahan Studio (Hangus)
+                      Ditahan Bisnis (Hangus)
                     </span>
                     <strong className="text-base text-[#389E0D] tabular-nums">
                       {formatRupiah(preview.forfeitedAmount)}

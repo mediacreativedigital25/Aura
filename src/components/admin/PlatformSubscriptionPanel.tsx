@@ -6,14 +6,17 @@ import {
   RefreshCw,
   ShieldAlert,
   CheckCircle2,
-  Calendar,
   Building2,
-  DollarSign,
-  Search,
   X,
   Pencil,
-  Check,
 } from 'lucide-react';
+import {
+  AdminFilterToolbar,
+  ADMIN_SELECT_CLS,
+  AdminPaginationFooter,
+  PageSizeOption,
+  paginateList,
+} from './AdminFilterToolbar';
 
 interface PlatformSubscriptionPanelProps {
   authToken: string;
@@ -30,6 +33,8 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
   const [isLoading, setIsLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [planFilter, setPlanFilter] = useState<string>('all');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(10);
+  const [page, setPage] = useState(1);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Edit subscription modal
@@ -71,6 +76,14 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
     return t.name.toLowerCase().includes(q) || t.slug.toLowerCase().includes(q) || (t.ownerEmail || '').toLowerCase().includes(q);
   });
 
+  const {
+    pagedItems: pagedTenants,
+    totalPages,
+    currentPage,
+    startIdx,
+    endIdx,
+  } = paginateList(filteredTenants, pageSize, page);
+
   const totalMonthlyRevenue = tenants.reduce((sum, t) => {
     if (t.status !== 'active') return sum;
     const rate = PLAN_PRICING[t.plan] || PLAN_PRICING['pro'];
@@ -102,11 +115,11 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setBanner({ type: 'err', text: String(data?.error || 'Gagal memperbarui langganan studio.') });
+        setBanner({ type: 'err', text: String(data?.error || 'Gagal memperbarui langganan tenant.') });
         return;
       }
       setModalTenant(null);
-      setBanner({ type: 'ok', text: `Langganan studio "${modalTenant.name}" berhasil diperbarui.` });
+      setBanner({ type: 'ok', text: `Langganan tenant "${modalTenant.name}" berhasil diperbarui.` });
       await loadTenants();
     } catch {
       setBanner({ type: 'err', text: 'Terjadi kesalahan jaringan saat menyimpan langganan.' });
@@ -120,7 +133,7 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
       {/* Overview Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-xs space-y-1">
-          <div className="text-xs text-slate-500 font-medium">Total Studio Aktif</div>
+          <div className="text-xs text-slate-500 font-medium">Total Tenant Aktif</div>
           <div className="text-2xl font-bold text-slate-900 tabular-nums">
             {tenants.filter((t) => t.status === 'active').length}
           </div>
@@ -136,7 +149,7 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
         </div>
 
         <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-xs space-y-1">
-          <div className="text-xs text-slate-500 font-medium">Studio Berlangganan Enterprise</div>
+          <div className="text-xs text-slate-500 font-medium">Tenant Berlangganan Enterprise</div>
           <div className="text-2xl font-bold text-slate-900 tabular-nums">
             {tenants.filter((t) => t.plan === 'enterprise').length}
           </div>
@@ -144,28 +157,53 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
         </div>
       </div>
 
-      {/* Header & Controls */}
-      <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-slate-900 font-semibold text-base">
-            <CreditCard className="w-4 h-4 text-[#1677FF]" />
-            <span>Manajemen Langganan &amp; Billing Platform</span>
-          </div>
-          <p className="text-xs text-slate-600">
-            Kelola tier paket langganan (Starter, Pro, Enterprise), masa aktif, dan status tagihan tiap studio MUA.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={loadTenants}
-          disabled={isLoading}
-          className="h-9 px-3.5 text-xs text-slate-700 bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg inline-flex items-center gap-1.5 transition-colors shrink-0"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          <span>Muat Ulang</span>
-        </button>
-      </div>
+      <AdminFilterToolbar
+        searchValue={search}
+        onSearchChange={(val) => {
+          setSearch(val);
+          setPage(1);
+        }}
+        searchPlaceholder="Cari tenant berdasarkan nama bisnis, slug, atau email owner..."
+        filters={
+          <select
+            value={planFilter}
+            onChange={(e) => {
+              setPlanFilter(e.target.value);
+              setPage(1);
+            }}
+            className={ADMIN_SELECT_CLS}
+            aria-label="Filter Paket Langganan"
+          >
+            <option value="all">Semua Paket ({tenants.length})</option>
+            <option value="starter">Starter (Rp 150rb/bln)</option>
+            <option value="pro">Pro (Rp 350rb/bln)</option>
+            <option value="enterprise">Enterprise (Rp 750rb/bln)</option>
+          </select>
+        }
+        pageSize={pageSize}
+        onPageSizeChange={(sz) => {
+          setPageSize(sz);
+          setPage(1);
+        }}
+        hasActiveFilters={Boolean(search.trim() || planFilter !== 'all')}
+        onReset={() => {
+          setSearch('');
+          setPlanFilter('all');
+          setPage(1);
+        }}
+        actions={
+          <button
+            type="button"
+            onClick={loadTenants}
+            disabled={isLoading}
+            className="h-9 px-3.5 text-xs text-slate-700 bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg inline-flex items-center gap-1.5 transition-colors shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Muat Ulang</span>
+          </button>
+        }
+        actionsRight={<span>{filteredTenants.length} tenant</span>}
+      />
 
       {banner && (
         <div
@@ -189,41 +227,13 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
         </div>
       )}
 
-      {/* Search & Filter */}
-      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari studio berdasarkan nama atau email owner..."
-            className="w-full h-9 pl-9 pr-3 text-xs border border-[#E6EBF1] rounded-lg bg-[#FAFAFA] focus:bg-white focus:outline-none focus:border-[#1677FF] text-slate-800"
-          />
-        </div>
-
-        <div className="flex items-center gap-2 text-xs">
-          <select
-            value={planFilter}
-            onChange={(e) => setPlanFilter(e.target.value)}
-            className="h-9 px-3 border border-[#E6EBF1] rounded-lg bg-white text-slate-700 text-xs focus:outline-none focus:border-[#1677FF]"
-            aria-label="Filter Paket Langganan"
-          >
-            <option value="all">Semua Paket ({tenants.length})</option>
-            <option value="starter">Starter (Rp 150rb/bln)</option>
-            <option value="pro">Pro (Rp 350rb/bln)</option>
-            <option value="enterprise">Enterprise (Rp 750rb/bln)</option>
-          </select>
-        </div>
-      </div>
-
       {/* Table */}
       <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[13px] text-slate-800">
             <thead className="bg-[#FAFAFA] border-b border-[#E6EBF1] text-slate-500 font-bold uppercase tracking-wider text-[11px]">
               <tr>
-                <th className="p-3.5">Studio &amp; Owner</th>
+                <th className="p-3.5">Tenant &amp; Owner</th>
                 <th className="p-3.5">Paket SaaS</th>
                 <th className="p-3.5">Biaya / Bulan</th>
                 <th className="p-3.5">Status &amp; Masa Aktif</th>
@@ -231,7 +241,7 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F0F0F0]">
-              {filteredTenants.map((t) => {
+              {pagedTenants.map((t) => {
                 const monthlyRate = PLAN_PRICING[t.plan] || PLAN_PRICING['pro'];
                 return (
                   <tr key={t.id} className="hover:bg-[#FAFAFA] transition-colors">
@@ -297,13 +307,21 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
               {filteredTenants.length === 0 && !isLoading && (
                 <tr>
                   <td colSpan={5} className="p-8 text-center text-xs text-slate-400">
-                    Tidak ada studio tenant yang cocok dengan filter.
+                    Tidak ada tenant bisnis yang cocok dengan filter.
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
+        <AdminPaginationFooter
+          totalItems={filteredTenants.length}
+          startIdx={startIdx}
+          endIdx={endIdx}
+          currentPage={currentPage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+        />
       </div>
 
       {/* Edit Subscription Modal */}
@@ -328,7 +346,7 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
 
             <form onSubmit={handleSaveSubscription} className="p-6 space-y-4">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Paket SaaS Studio</label>
+                <label className="block font-semibold text-slate-700 mb-1">Paket SaaS Platform</label>
                 <select
                   value={editPlan}
                   onChange={(e) => setEditPlan(e.target.value)}
@@ -341,7 +359,7 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Status Studio</label>
+                <label className="block font-semibold text-slate-700 mb-1">Status Tenant</label>
                 <select
                   value={editStatus}
                   disabled={modalTenant.id === 'default'}

@@ -128,7 +128,7 @@ ${booking.notes ? `📝 *Catatan Khusus*: "${booking.notes}"\n` : ''}
 📌 *Langkah Selanjutnya*:
 Jadwal telah terkunci di kalender kami. Tim kami akan mengirimkan pengingat jadwal dan persiapan acara selambat-lambatnya pada H-3 sebelum acara.
 
-Ada pertanyaan atau perubahan alamat? Langsung balas pesan ini atau hubungi studio kami di WhatsApp: https://wa.me/${profile.whatsappNumber}
+Ada pertanyaan atau perubahan alamat? Langsung balas pesan ini atau hubungi tim kami di WhatsApp: https://wa.me/${profile.whatsappNumber}
 
 Salam hangat,
 *${profile.artistName}*
@@ -182,7 +182,7 @@ export async function sendFonnteMessage(
   if (!authToken) {
     return {
       status: false,
-      message: 'Sesi admin diperlukan untuk mengirim pesan otomatis via server Fonnte.',
+      message: 'Sesi admin diperlukan untuk mengirim pesan WhatsApp otomatis.',
     };
   }
 
@@ -199,7 +199,7 @@ export async function sendFonnteMessage(
     const data = await res.json();
     return {
       status: Boolean(data?.status),
-      message: data?.message || data?.error || 'Gagal mengirim pesan via Fonnte.',
+      message: data?.message || data?.error || 'Gagal mengirim pesan WhatsApp otomatis.',
       id: data?.id,
     };
   } catch (err: unknown) {
@@ -208,7 +208,7 @@ export async function sendFonnteMessage(
       message:
         err instanceof Error
           ? err.message
-          : 'Gagal menghubungi server gateway Fonnte.',
+          : 'Gagal terhubung ke layanan WhatsApp otomatis.',
     };
   }
 }
@@ -222,7 +222,7 @@ export async function testFonnteConnection(
   if (!authToken) {
     return {
       status: false,
-      message: 'Login Super Admin / Owner diperlukan untuk menguji perangkat Fonnte.',
+      message: 'Login Super Admin / Owner diperlukan untuk menguji koneksi WhatsApp.',
     };
   }
 
@@ -235,13 +235,13 @@ export async function testFonnteConnection(
     const data = await res.json();
     return {
       status: Boolean(data?.status),
-      message: data?.message || data?.error || 'Pengujian Fonnte selesai.',
+      message: data?.message || data?.error || 'Pengujian koneksi WhatsApp selesai.',
       device: data?.device,
     };
   } catch {
     return {
       status: false,
-      message: 'Gagal menghubungi server untuk menguji Fonnte.',
+      message: 'Gagal terhubung untuk menguji koneksi WhatsApp.',
     };
   }
 }

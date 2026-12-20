@@ -8,6 +8,13 @@ import { buildAuthHeaders } from '../../lib/authSession';
 import { useConfirm } from '../common/ConfirmDialog';
 import { DigitalSignaturePad } from '../common/DigitalSignaturePad';
 import {
+  AdminFilterToolbar,
+  ADMIN_SELECT_CLS,
+  AdminPaginationFooter,
+  PageSizeOption,
+  paginateList,
+} from './AdminFilterToolbar';
+import {
   ArrowLeft,
   Check,
   CheckCircle2,
@@ -20,7 +27,6 @@ import {
   PenTool,
   Printer,
   RefreshCw,
-  Search,
   ShieldAlert,
   ShieldCheck,
   X,
@@ -81,6 +87,8 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
   });
   const [filter, setFilter] = useState<ContractFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(10);
+  const [page, setPage] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [processingKey, setProcessingKey] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -282,6 +290,14 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
     );
   });
 
+  const {
+    pagedItems: pagedContracts,
+    totalPages,
+    currentPage,
+    startIdx,
+    endIdx,
+  } = paginateList(filteredContracts, pageSize, page);
+
   // --- FULL-PAGE CONTRACT DETAIL & VERIFICATION VIEW ---
   if (detailItem) {
     const vBadge = VERIFICATION_BADGES[detailItem.verificationStatus];
@@ -397,7 +413,7 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
                 {detailItem.contractNumber}
               </div>
               <div className="text-slate-600 mt-0.5">
-                Studio: <strong className="text-slate-900">{detailItem.tenantName}</strong> (
+                Tenant / Bisnis: <strong className="text-slate-900">{detailItem.tenantName}</strong> (
                 {detailItem.tenantSlug})
                 {detailItem.primaryDomain ? ` • ${detailItem.primaryDomain}` : ''}
               </div>
@@ -435,7 +451,7 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
             <div className="p-3.5 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1]">
               <div className="text-[11px] text-slate-500">Paket &amp; Invoice Terkait</div>
               <div className="font-bold text-slate-900 mt-0.5">
-                {detailItem.serviceName || 'Kontrak Kerja Sama Studio'}
+                {detailItem.serviceName || 'Kontrak Kerja Sama Platform'}
               </div>
               <div className="text-[11px] text-slate-600 mt-0.5 font-mono">
                 {detailItem.invoiceCode
@@ -462,7 +478,7 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
             <div className="p-4 rounded-xl border border-[#E6EBF1] bg-[#FAFAFA] space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="font-bold text-slate-700 uppercase text-[11px]">
-                  Pihak Klien (Owner Studio)
+                  Pihak Klien (Owner / Pemilik Bisnis)
                 </div>
                 {hasOwnerSignature && (
                   <span className="px-2 py-0.5 rounded bg-[#F6FFED] text-[#389E0D] border border-[#B7EB8F] text-[10.5px] font-semibold">
@@ -680,7 +696,7 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
               <span>List Kontrak Kerja Sama Tenant</span>
             </div>
             <p className="text-xs text-slate-600">
-              Kelola seluruh arsip kontrak studio, salin link tanda tangan khusus Owner, serta lakukan verifikasi dan pengesahan kontrak yang sudah ditandatangani.
+              Kelola seluruh arsip kontrak tenant, salin link tanda tangan khusus Owner, serta lakukan verifikasi dan pengesahan kontrak yang sudah ditandatangani.
             </p>
           </div>
 
@@ -746,50 +762,49 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
         </div>
       )}
 
-      {/* Filter & Search Bar */}
-      <div className="bg-white p-3.5 rounded-2xl border border-[#E6EBF1] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          {(
-            [
-              { id: 'all', label: `Semua (${contracts.length})` },
-              { id: 'pending_verification', label: `Menunggu Verifikasi (${pendingVerifyCount})` },
-              { id: 'verified', label: `Terverifikasi (${verifiedCount})` },
-              {
-                id: 'unsigned',
-                label: `Belum TTD (${contracts.filter((c) => c.verificationStatus === 'unsigned').length})`,
-              },
-              {
-                id: 'rejected',
-                label: `Ditolak (${contracts.filter((c) => c.verificationStatus === 'rejected').length})`,
-              },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilter(tab.id)}
-              className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
-                filter === tab.id
-                  ? 'bg-[#1677FF] text-white shadow-xs'
-                  : 'bg-[#FAFAFA] text-slate-600 border border-[#E6EBF1] hover:border-[#91CAFF] hover:text-[#1677FF]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="relative w-full lg:w-72">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari no. kontrak, studio, pemilik..."
-            className="w-full pl-8 pr-3 py-1.5 border border-[#E6EBF1] rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#1677FF]"
-          />
-        </div>
-      </div>
+      <AdminFilterToolbar
+        searchValue={searchQuery}
+        onSearchChange={(val) => {
+          setSearchQuery(val);
+          setPage(1);
+        }}
+        searchPlaceholder="Cari no. kontrak, bisnis/tenant, pemilik, atau invoice..."
+        filters={
+          <select
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value as ContractFilter);
+              setPage(1);
+            }}
+            className={ADMIN_SELECT_CLS}
+            aria-label="Filter Status Kontrak"
+          >
+            <option value="all">Semua ({contracts.length})</option>
+            <option value="pending_verification">
+              Menunggu Verifikasi ({pendingVerifyCount})
+            </option>
+            <option value="verified">Terverifikasi ({verifiedCount})</option>
+            <option value="unsigned">
+              Belum TTD ({contracts.filter((c) => c.verificationStatus === 'unsigned').length})
+            </option>
+            <option value="rejected">
+              Ditolak ({contracts.filter((c) => c.verificationStatus === 'rejected').length})
+            </option>
+          </select>
+        }
+        pageSize={pageSize}
+        onPageSizeChange={(sz) => {
+          setPageSize(sz);
+          setPage(1);
+        }}
+        hasActiveFilters={Boolean(searchQuery.trim() || filter !== 'all')}
+        onReset={() => {
+          setSearchQuery('');
+          setFilter('all');
+          setPage(1);
+        }}
+        actionsRight={<span>{filteredContracts.length} kontrak</span>}
+      />
 
       {/* Table */}
       <div className="bg-white rounded-2xl border border-[#E6EBF1] shadow-xs overflow-hidden">
@@ -799,7 +814,7 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
               <tr>
                 <th className="p-3.5 w-10">No</th>
                 <th className="p-3.5">Nomor Kontrak</th>
-                <th className="p-3.5">Studio &amp; Pemilik</th>
+                <th className="p-3.5">Tenant &amp; Pemilik</th>
                 <th className="p-3.5">Paket &amp; Invoice</th>
                 <th className="p-3.5">Tgl TTD Owner</th>
                 <th className="p-3.5">Status Verifikasi</th>
@@ -807,11 +822,11 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F0F0F0]">
-              {filteredContracts.map((item, idx) => {
+              {pagedContracts.map((item, idx) => {
                 const vBadge = VERIFICATION_BADGES[item.verificationStatus];
                 return (
                   <tr key={item.key} className="hover:bg-[#FAFAFA] align-top">
-                    <td className="p-3.5 text-xs font-mono text-slate-400">{idx + 1}</td>
+                    <td className="p-3.5 text-xs font-mono text-slate-400">{startIdx + idx}</td>
                     <td className="p-3.5 whitespace-nowrap">
                       <div className="font-mono font-bold text-[#0F2942] text-xs">
                         {item.contractNumber}
@@ -833,7 +848,7 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
                     </td>
                     <td className="p-3.5 text-xs">
                       <div className="font-medium text-slate-900">
-                        {item.serviceName || 'Kontrak Studio'}
+                        {item.serviceName || 'Kontrak Kerja Sama'}
                       </div>
                       <div className="text-[11px] text-slate-500 font-mono mt-0.5">
                         {item.invoiceCode
@@ -925,6 +940,14 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
             </tbody>
           </table>
         </div>
+        <AdminPaginationFooter
+          totalItems={filteredContracts.length}
+          startIdx={startIdx}
+          endIdx={endIdx}
+          currentPage={currentPage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+        />
       </div>
     </div>
   );

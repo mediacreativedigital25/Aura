@@ -2,38 +2,62 @@ import type { ChangelogCategory, ChangelogEntry, ChangelogItemType } from '../ty
 
 export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'chg-v1-0-10',
+    version: 'V1.0.10',
+    releaseDate: '2026-12-20',
+    title: 'Pemeriksaan Kualitas & Kesiapan Peluncuran',
+    summary:
+      'Pemeriksaan menyeluruh aplikasi, kestabilan sistem, dan kesiapan sebelum digunakan secara penuh.',
+    category: 'peningkatan',
+    author: 'Tim Pengembang',
+    items: [
+      {
+        type: 'added',
+        text: 'Pemeriksaan menyeluruh fitur, pemisahan data antar bisnis, dan kesiapan rilis.',
+      },
+      {
+        type: 'improved',
+        text: 'Optimasi kecepatan muat halaman dan kestabilan seluruh modul utama.',
+      },
+      {
+        type: 'fixed',
+        text: 'Penyempurnaan performa dan kenyamanan tampilan dashboard maupun halaman publik.',
+      },
+    ],
+  },
+  {
     id: 'chg-v1-0-9',
     version: 'V1.0.9',
     releaseDate: '2026-12-19',
-    title: 'Penguatan Isolasi Multi-Tenant & Audit Keamanan Produksi',
+    title: 'Penguatan Keamanan & Pemisahan Data Antar Bisnis',
     summary:
-      'Audit menyeluruh serta pengamanan isolasi data lintas tenant, penguncian akses database dan kredensial server, serta perapihan antarmuka agar siap deploy produksi.',
+      'Pengamanan menyeluruh agar data setiap bisnis selalu terpisah dengan aman, pembatasan akses pengaturan sistem, serta perapihan tampilan.',
     category: 'perbaikan',
     author: 'Tim Pengembang',
     items: [
       {
         type: 'fixed',
-        text: 'Reset menyeluruh state katalog, profil, halaman depan, dan setelan integrasi saat berpindah tenant agar data tenant sebelumnya tidak terbawa.',
+        text: 'Pembaruan otomatis katalog, profil, beranda, dan pengaturan saat berpindah bisnis agar data tidak tercampur.',
       },
       {
         type: 'fixed',
-        text: 'Penghapusan pewarisan konfigurasi runtime overlay dari tenant default ke tenant lain pada server Express.',
+        text: 'Setiap bisnis kini memiliki konfigurasi terpisah tanpa mewarisi pengaturan bisnis lain.',
       },
       {
         type: 'fixed',
-        text: 'Pencegahan tabrakan/overwrite ID lintas tenant saat sinkronisasi database, penggunaan ID unik sisi server pada pesanan dan ulasan publik, serta pembersihan data turunan saat tenant dihapus (akun Super Admin tetap aman).',
+        text: 'Pencegahan duplikasi data pesanan dan ulasan antar bisnis serta pembersihan data terkait saat bisnis dihapus.',
       },
       {
         type: 'improved',
-        text: 'Penutupan seluruh policy baca publik lintas tenant pada skrip SQL RLS Supabase agar akses data wajib melewati server.',
+        text: 'Penguatan perlindungan privasi data pelanggan agar hanya dapat diakses melalui izin yang sesuai.',
       },
       {
         type: 'improved',
-        text: 'Pembatasan endpoint pengelolaan Supabase (test/push/pull), tes R2, dan pengaturan infrastruktur khusus Super Admin, pengikatan SUPABASE_SERVICE_ROLE_KEY hanya ke SUPABASE_URL server, serta penghapusan fallback password default Super Admin.',
+        text: 'Pembatasan menu pengaturan infrastruktur dan koneksi sistem khusus untuk Super Admin.',
       },
       {
         type: 'improved',
-        text: 'Penggantian popup window.confirm pada hapus promosi dengan tombol konfirmasi dua-klik langsung di tabel.',
+        text: 'Penggantian dialog konfirmasi bawaan browser pada hapus promosi dengan konfirmasi langsung di tabel.',
       },
     ],
   },
@@ -57,7 +81,7 @@ export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
       },
       {
         type: 'added',
-        text: 'Dukungan upload gambar QRIS pada rekening pembayaran platform SaaS serta pemisahan invoice penjualan studio dari tagihan langganan SaaS.',
+        text: 'Dukungan upload gambar QRIS pada rekening pembayaran platform SaaS serta pemisahan invoice penjualan bisnis dari tagihan langganan SaaS.',
       },
       {
         type: 'improved',
@@ -71,7 +95,7 @@ export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
     releaseDate: '2026-12-18',
     title: 'Modul Pengeluaran (Expense Claims) & Workflow Persetujuan Role',
     summary:
-      'Penambahan fitur pencatatan klaim pengeluaran kas studio dengan nomor otomatis CE2026120001, upload bukti nota, serta alur persetujuan bertingkat Owner dan Admin.',
+      'Penambahan fitur pencatatan klaim pengeluaran kas operasional bisnis dengan nomor otomatis CE2026120001, upload bukti nota, serta alur persetujuan bertingkat Owner dan Admin.',
     category: 'fitur',
     author: 'Tim Pengembang',
     items: [
@@ -169,23 +193,23 @@ export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
     id: 'chg-v1-0-3',
     version: 'V1.0.3',
     releaseDate: '2026-12-07',
-    title: 'Otomasi Pesan WhatsApp Fonnte & Editor Template',
+    title: 'Otomasi Pesan WhatsApp & Editor Template',
     summary:
-      'Integrasi penuh gateway WhatsApp Fonnte dengan editor template pesan dan antrean pengingat jadwal serta tagihan jatuh tempo.',
+      'Pengiriman pesan WhatsApp otomatis lengkap dengan editor template pesan serta antrean pengingat jadwal dan tagihan jatuh tempo.',
     category: 'fitur',
     author: 'Tim Pengembang',
     items: [
       {
         type: 'added',
-        text: 'Editor Template Pesan WhatsApp dengan sisip variabel cepat ({clientName}, {eventDate}, {soCode}, dll.) dan pratinjau pesan secara langsung.',
+        text: 'Editor Template Pesan WhatsApp dengan sisip data otomatis ({clientName}, {eventDate}, {soCode}, dll.) dan pratinjau langsung.',
       },
       {
         type: 'added',
-        text: 'Antrean pengingat otomatis H-7, H-3, H-1, Hari-H, dan tagihan terlambat dengan pengiriman batch satu klik via Fonnte API.',
+        text: 'Antrean pengingat otomatis H-7, H-3, H-1, Hari-H, dan tagihan terlambat dengan kirim serentak satu klik.',
       },
       {
         type: 'improved',
-        text: 'Log riwayat pengiriman pengingat tercatat langsung pada detail masing-masing transaksi.',
+        text: 'Riwayat pengiriman pengingat tercatat langsung pada detail masing-masing transaksi.',
       },
     ],
   },
@@ -193,9 +217,9 @@ export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
     id: 'chg-v1-0-2',
     version: 'V1.0.2',
     releaseDate: '2026-12-03',
-    title: 'Integrasi Database Supabase, Cloudflare R2 & Modul Keuangan',
+    title: 'Penyimpanan Data Cloud & Modul Keuangan Lengkap',
     summary:
-      'Penyimpanan data persisten real-time menggunakan PostgreSQL Supabase dan penyimpanan media permanen ke Cloudflare R2.',
+      'Penyimpanan data real-time yang aman di cloud dan penyimpanan media permanen untuk seluruh gambar bisnis.',
     category: 'fitur',
     author: 'Tim Pengembang',
     items: [
@@ -205,11 +229,11 @@ export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
       },
       {
         type: 'added',
-        text: 'Upload aset gambar (logo, foto paket, portofolio, dan bukti transfer) langsung ke Cloudflare R2 Object Storage.',
+        text: 'Unggah gambar (logo, foto paket, portofolio, dan bukti transfer) tersimpan aman di penyimpanan cloud.',
       },
       {
         type: 'improved',
-        text: 'Keamanan autentikasi berbasis sesi server, manajemen role tim (Super Admin, Owner, Admin, Client), dan perlindungan RLS database.',
+        text: 'Keamanan login akun, pengaturan peran tim (Super Admin, Owner, Admin, Client), serta perlindungan akses data.',
       },
     ],
   },
@@ -217,9 +241,9 @@ export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
     id: 'chg-v1-0-1',
     version: 'V1.0.1',
     releaseDate: '2026-11-28',
-    title: 'Rilis Perdana Sistem Studio & Reservasi',
+    title: 'Rilis Perdana Sistem Reservasi & Manajemen Bisnis',
     summary:
-      'Peluncuran awal aplikasi terpadu untuk manajemen studio rias & dekorasi, halaman beranda publik, serta alur Sales Order hingga Invoice.',
+      'Peluncuran awal aplikasi terpadu untuk manajemen bisnis layanan, halaman beranda publik, serta alur Sales Order hingga Invoice.',
     category: 'fitur',
     author: 'Tim Pengembang',
     items: [
@@ -233,7 +257,7 @@ export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
       },
       {
         type: 'added',
-        text: 'Editor Homepage Studio untuk mengatur visibilitas, konten, dan gaya visual tiap section secara langsung.',
+        text: 'Editor Beranda untuk mengatur visibilitas, konten, dan gaya visual tiap section secara langsung.',
       },
     ],
   },

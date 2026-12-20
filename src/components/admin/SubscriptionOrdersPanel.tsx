@@ -10,6 +10,14 @@ import { readAndCompressImage, uploadMediaAsset } from '../../lib/imageUpload';
 import { useConfirm } from '../common/ConfirmDialog';
 import { DigitalSignaturePad } from '../common/DigitalSignaturePad';
 import { sortByNewestCodeOrDate } from '../../lib/documentCodes';
+import { getSafeHref } from '../../lib/safeUrl';
+import {
+  AdminFilterToolbar,
+  ADMIN_SELECT_CLS,
+  AdminPaginationFooter,
+  PageSizeOption,
+  paginateList,
+} from './AdminFilterToolbar';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -18,7 +26,6 @@ import {
   Receipt,
   RefreshCw,
   ShieldAlert,
-  Search,
   Building2,
   Calendar,
   Landmark,
@@ -99,6 +106,8 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
   });
   const [statusFilter, setStatusFilter] = useState<'all' | SubscriptionOrderStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(10);
+  const [page, setPage] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -186,7 +195,7 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
         ? `Konfirmasi DP & Aktifkan Trial ${trialDays} Hari?`
         : 'Konfirmasi Pelunasan & Aktifkan Layanan Penuh?',
       description: isDpApproval
-        ? `Setujui pembayaran DP untuk ${order.invoiceCode} (${order.tenantName})? Studio akan masuk sesi Trial ${trialDays} Hari sampai pelunasan sisa tagihan.`
+        ? `Setujui pembayaran DP untuk ${order.invoiceCode} (${order.tenantName})? Tenant akan masuk sesi Trial ${trialDays} Hari sampai pelunasan sisa tagihan.`
         : `Setujui pembayaran ${order.invoiceCode} (${order.tenantName}) dan aktifkan paket "${order.serviceName}" selama ${order.durationCount || 1} ${order.billingCycle === 'yearly' ? 'tahun' : 'bulan'} penuh sejak hari ini?`,
       variant: 'primary',
       confirmLabel: 'Ya, Konfirmasi',
@@ -227,7 +236,7 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
       setBanner({
         type: 'ok',
         text: isDpApproval
-          ? `Pembayaran DP ${order.invoiceCode} terkonfirmasi. Studio "${order.tenantName}" memasuki sesi Trial ${trialDays} Hari hingga pelunasan.`
+          ? `Pembayaran DP ${order.invoiceCode} terkonfirmasi. Tenant "${order.tenantName}" memasuki sesi Trial ${trialDays} Hari hingga pelunasan.`
           : `Pembayaran lunas ${order.invoiceCode} terkonfirmasi. Layanan "${order.serviceName}" aktif penuh untuk "${order.tenantName}".`,
       });
     } catch {
@@ -449,6 +458,14 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
     (o) => o.invoiceCode
   );
 
+  const {
+    pagedItems: pagedOrders,
+    totalPages,
+    currentPage,
+    startIdx,
+    endIdx,
+  } = paginateList(filteredOrders, pageSize, page);
+
   // --- FULL-PAGE DETAIL & VERIFICATION VIEW (NO POPUP) ---
   if (detailOrder) {
     const badge = STATUS_BADGES[detailOrder.status];
@@ -514,7 +531,7 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
                 {detailOrder.invoiceCode}
               </div>
               <div className="text-slate-500 mt-0.5">
-                Studio: <strong className="text-slate-900">{detailOrder.tenantName}</strong> ({detailOrder.tenantSlug})
+                Tenant / Bisnis: <strong className="text-slate-900">{detailOrder.tenantName}</strong> ({detailOrder.tenantSlug})
               </div>
             </div>
             <div className="text-left sm:text-right">
@@ -612,9 +629,9 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
                         {pay.paymentBankName ? ` (${pay.paymentBankName})` : ''}
                       </td>
                       <td className="p-3">
-                        {pay.paymentReceiptUrl ? (
+                        {getSafeHref(pay.paymentReceiptUrl) ? (
                           <a
-                            href={pay.paymentReceiptUrl}
+                            href={getSafeHref(pay.paymentReceiptUrl)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="text-[#1677FF] font-semibold hover:underline inline-flex items-center gap-1"
@@ -873,7 +890,7 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
               <span>Checkout &amp; Konfirmasi Pembayaran Tenant</span>
             </div>
             <p className="text-xs text-slate-600">
-              Verifikasi pembayaran DP maupun Pelunasan dari tenant. Saat DP dikonfirmasi, studio otomatis masuk masa Trial {billingConfig.trialDays || 3} Hari sampai pelunasan lunas aktif penuh.
+              Verifikasi pembayaran DP maupun Pelunasan dari tenant. Saat DP dikonfirmasi, tenant otomatis masuk masa Trial {billingConfig.trialDays || 3} Hari sampai pelunasan lunas aktif penuh.
             </p>
           </div>
 
@@ -1214,51 +1231,48 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
         </div>
       )}
 
-      {/* Filter & Search Toolbar */}
-      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          {(
-            [
-              { id: 'all', label: `Semua (${orders.length})` },
-              { id: 'waiting_confirmation', label: `Menunggu Konfirmasi (${waitingCount})` },
-              { id: 'trial_active', label: `Trial DP (${trialCount})` },
-              {
-                id: 'pending_payment',
-                label: `Belum Bayar (${orders.filter((o) => o.status === 'pending_payment').length})`,
-              },
-              { id: 'confirmed', label: `Aktif Lunas (${confirmedCount})` },
-              {
-                id: 'rejected',
-                label: `Ditolak (${orders.filter((o) => o.status === 'rejected').length})`,
-              },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
-                statusFilter === tab.id
-                  ? 'bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF]'
-                  : 'bg-[#FAFAFA] text-slate-600 border border-transparent hover:bg-slate-100'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="relative w-full md:w-72">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari Invoice, Studio, Pengirim..."
-            className="w-full h-9 pl-8 pr-3 text-xs border border-[#E6EBF1] rounded-lg focus:outline-none focus:border-[#1677FF]"
-          />
-        </div>
-      </div>
+      <AdminFilterToolbar
+        searchValue={searchQuery}
+        onSearchChange={(val) => {
+          setSearchQuery(val);
+          setPage(1);
+        }}
+        searchPlaceholder="Cari Invoice, Tenant/Bisnis, Layanan, atau Pengirim..."
+        filters={
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as 'all' | SubscriptionOrderStatus);
+              setPage(1);
+            }}
+            className={ADMIN_SELECT_CLS}
+            aria-label="Filter Status Tagihan Tenant"
+          >
+            <option value="all">Semua Status ({orders.length})</option>
+            <option value="waiting_confirmation">Menunggu Konfirmasi ({waitingCount})</option>
+            <option value="trial_active">Trial DP ({trialCount})</option>
+            <option value="pending_payment">
+              Belum Bayar ({orders.filter((o) => o.status === 'pending_payment').length})
+            </option>
+            <option value="confirmed">Aktif Lunas ({confirmedCount})</option>
+            <option value="rejected">
+              Ditolak ({orders.filter((o) => o.status === 'rejected').length})
+            </option>
+          </select>
+        }
+        pageSize={pageSize}
+        onPageSizeChange={(sz) => {
+          setPageSize(sz);
+          setPage(1);
+        }}
+        hasActiveFilters={Boolean(searchQuery.trim() || statusFilter !== 'all')}
+        onReset={() => {
+          setSearchQuery('');
+          setStatusFilter('all');
+          setPage(1);
+        }}
+        actionsRight={<span>{filteredOrders.length} transaksi</span>}
+      />
 
       {/* Orders Table */}
       <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
@@ -1267,7 +1281,7 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
             <thead className="bg-[#FAFAFA] border-b border-[#E6EBF1] text-slate-500 font-bold uppercase tracking-wider text-[11px]">
               <tr>
                 <th className="p-3.5">Invoice &amp; Tanggal</th>
-                <th className="p-3.5">Studio Tenant</th>
+                <th className="p-3.5">Tenant / Bisnis</th>
                 <th className="p-3.5">Paket &amp; Durasi</th>
                 <th className="p-3.5">Tagihan &amp; Terbayar</th>
                 <th className="p-3.5">Status</th>
@@ -1275,7 +1289,7 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F0F0F0]">
-              {filteredOrders.map((order) => {
+              {pagedOrders.map((order) => {
                 const badge = STATUS_BADGES[order.status];
                 const paidAmount = order.paidAmount ?? (order.status === 'confirmed' ? order.amount : 0);
                 const remainingAmount = order.remainingAmount ?? Math.max(0, order.amount - paidAmount);
@@ -1387,6 +1401,14 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
             </tbody>
           </table>
         </div>
+        <AdminPaginationFooter
+          totalItems={filteredOrders.length}
+          startIdx={startIdx}
+          endIdx={endIdx}
+          currentPage={currentPage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+        />
       </div>
     </div>
   );

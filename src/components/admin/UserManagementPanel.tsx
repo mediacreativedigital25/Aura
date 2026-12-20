@@ -623,7 +623,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
             <div className="flex-1 space-y-2 text-center sm:text-left">
               <h4 className="font-semibold text-[#262626] text-sm">Foto Profil Atelier</h4>
               <p className="text-xs text-[#8C8C8C] leading-relaxed">
-                Unggah foto terbaik Anda (format PNG, JPG, atau WEBP maks 5MB). Foto ini akan tampil pada header dashboard dan log aktivitas sistem.
+                Unggah foto terbaik Anda (format PNG atau JPG maks 5MB). Foto ini akan tampil pada header dashboard dan log aktivitas sistem.
               </p>
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
                 <label
@@ -1392,7 +1392,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                     Role: {createdUserCredentialData.user.role}
                   </div>
                   <div className="text-slate-600 truncate">
-                    Login: {typeof window !== 'undefined' ? window.location.origin : ''}/?tenant={createdUserCredentialData.user.tenantId || 'default'}/dashboard/
+                    Login: {typeof window !== 'undefined' ? window.location.origin : ''}/auth/login?tenant={createdUserCredentialData.user.tenantId || 'default'}
                   </div>
                 </div>
                 <div className="p-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg space-y-1">
@@ -1422,7 +1422,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                         username: createdUserCredentialData.user.username,
                         userPassword: createdUserCredentialData.password,
                         role: createdUserCredentialData.user.role,
-                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdUserCredentialData.user.tenantId || 'default'}/dashboard/`,
+                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/auth/login?tenant=${encodeURIComponent(createdUserCredentialData.user.tenantId || 'default')}`,
                       }
                     )}
                   </div>
@@ -1443,7 +1443,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                         username: createdUserCredentialData.user.username,
                         userPassword: createdUserCredentialData.password,
                         role: createdUserCredentialData.user.role,
-                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdUserCredentialData.user.tenantId || 'default'}/dashboard/`,
+                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/auth/login?tenant=${encodeURIComponent(createdUserCredentialData.user.tenantId || 'default')}`,
                       }
                     );
                     navigator.clipboard.writeText(text);
@@ -1469,7 +1469,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                           username: createdUserCredentialData.user.username,
                           userPassword: createdUserCredentialData.password,
                           role: createdUserCredentialData.user.role,
-                          loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdUserCredentialData.user.tenantId || 'default'}/dashboard/`,
+                          loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/auth/login?tenant=${encodeURIComponent(createdUserCredentialData.user.tenantId || 'default')}`,
                         }
                       )
                     )}`}

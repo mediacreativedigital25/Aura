@@ -2,6 +2,7 @@ import React from 'react';
 import { MUAProfile, HomepageConfig } from '../types/mua';
 import { INITIAL_HOMEPAGE_CONFIG } from '../data/initialData';
 import { resolveSectionStyles } from '../lib/homepageStyles';
+import { getSafeHref } from '../lib/safeUrl';
 import { MapPin, Phone, Instagram, Clock, Lock, ExternalLink, ShieldCheck } from 'lucide-react';
 
 interface FooterProps {
@@ -179,7 +180,7 @@ export const Footer: React.FC<FooterProps> = ({
               style={styles.headingStyle.color ? { color: styles.headingStyle.color } : undefined}
               className="text-xs font-semibold text-white uppercase tracking-wider"
             >
-              Studio &amp; Kontak Privat
+              Informasi &amp; Kontak Resmi
             </h4>
             <ul className="space-y-2.5 text-xs text-stone-400">
               {/* Alamat Administratif Lengkap */}
@@ -187,19 +188,19 @@ export const Footer: React.FC<FooterProps> = ({
                 <MapPin className="w-4 h-4 text-amber-200/90 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <span className="leading-snug block text-stone-300">
-                    {fullAddressText || 'Alamat studio belum diatur'}
+                    {fullAddressText || 'Alamat operasional belum diatur'}
                   </span>
                   {hasGps && (
                     <span className="inline-block text-[11px] font-mono text-stone-400">
                       GPS: {profile.latitude}, {profile.longitude}
                     </span>
                   )}
-                  {mapsDestination && (
+                  {getSafeHref(mapsDestination, { allowImageDataUrl: false, allowMedia: false }) && (
                     <div>
                       <a
-                        href={mapsDestination}
+                        href={getSafeHref(mapsDestination, { allowImageDataUrl: false, allowMedia: false })}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="text-[11px] text-amber-200/90 hover:underline inline-flex items-center gap-1"
                       >
                         <span>Buka Petunjuk Arah Google Maps</span>
@@ -268,19 +269,23 @@ export const Footer: React.FC<FooterProps> = ({
           </p>
 
           <div className="flex items-center gap-4">
-            <span className="text-stone-400">{config.bottomNote || 'Studio Rias & Reservasi Privat'}</span>
-            <span aria-hidden="true">·</span>
-            <a
-              href="/dashboard/"
-              onClick={(e) => {
-                e.preventDefault();
-                onOpenAdmin();
-              }}
-              className="text-stone-400 hover:text-white transition-colors inline-flex items-center gap-1 font-medium"
-            >
-              <Lock className="w-3 h-3" />
-              <span>Dashboard Admin</span>
-            </a>
+            <span className="text-stone-400">{config.bottomNote || 'Platform Layanan & Reservasi Privat'}</span>
+            {config.showAdminLink === true && (
+              <>
+                <span aria-hidden="true">·</span>
+                <a
+                  href="/auth/login"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenAdmin();
+                  }}
+                  className="text-stone-400 hover:text-white transition-colors inline-flex items-center gap-1 font-medium"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span>Dashboard Admin</span>
+                </a>
+              </>
+            )}
           </div>
         </div>
       </div>

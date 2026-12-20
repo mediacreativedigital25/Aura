@@ -440,7 +440,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
 
     if (viaFonnte) {
       if (!authToken) {
-        setQueueFeedback('Sesi login staff diperlukan untuk mengirim via Fonnte Gateway.');
+        setQueueFeedback('Sesi login diperlukan untuk mengirim pesan WhatsApp otomatis.');
         return;
       }
       setDispatchingId(rowId);
@@ -455,12 +455,12 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
           recipientPhone: item.booking.clientPhone,
           recipientName: item.booking.clientName,
           status: 'delivered',
-          snippet: `${item.templateLabel} terkirim via Fonnte`,
+          snippet: `${item.templateLabel} terkirim via WhatsApp otomatis`,
         });
         setQueueFeedback(`Pesan ${item.templateLabel} berhasil dikirim ke ${item.booking.clientName}.`);
       } else {
         setQueueFeedback(
-          `Gagal kirim ke ${item.booking.clientName}: ${res.message || 'Cek koneksi Fonnte'}.`
+          `Gagal kirim ke ${item.booking.clientName}: ${res.message || 'Periksa koneksi WhatsApp otomatis'}.`
         );
       }
     } else {
@@ -505,7 +505,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
           recipientPhone: item.booking.clientPhone,
           recipientName: item.booking.clientName,
           status: 'delivered',
-          snippet: `${item.templateLabel} terkirim otomatis batch via Fonnte`,
+          snippet: `${item.templateLabel} terkirim otomatis serentak via WhatsApp`,
         });
       } else {
         failed += 1;
@@ -513,7 +513,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
     }
     setIsBatchSending(false);
     setQueueFeedback(
-      `Pengiriman batch selesai: ${sent} terkirim${failed > 0 ? `, ${failed} gagal` : ''}.`
+      `Pengiriman serentak selesai: ${sent} terkirim${failed > 0 ? `, ${failed} gagal` : ''}.`
     );
   };
 
@@ -522,7 +522,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
     if (!clearToken && !tenantFonnteInput.trim()) {
       setTenantTokenFeedback({
         type: 'err',
-        text: 'Masukkan token API Fonnte studio terlebih dahulu.',
+        text: 'Masukkan token WhatsApp bisnis terlebih dahulu.',
       });
       return;
     }
@@ -544,7 +544,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
       if (!res.ok) {
         setTenantTokenFeedback({
           type: 'err',
-          text: String(data?.error || 'Gagal menyimpan token Fonnte studio.'),
+          text: String(data?.error || 'Gagal menyimpan token WhatsApp bisnis.'),
         });
         return;
       }
@@ -560,14 +560,14 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
       setTenantTokenFeedback({
         type: 'ok',
         text: clearToken
-          ? 'Token khusus studio dihapus. Pengiriman WhatsApp kini otomatis menggunakan gateway default penyedia.'
-          : 'Token Fonnte khusus studio berhasil disimpan aman di server.',
+          ? 'Token khusus bisnis dihapus. Pengiriman WhatsApp kini otomatis menggunakan layanan default platform.'
+          : 'Token WhatsApp khusus bisnis berhasil disimpan.',
       });
       await onFonnteGatewayUpdated?.();
     } catch {
       setTenantTokenFeedback({
         type: 'err',
-        text: 'Gagal menghubungi server saat menyimpan token Fonnte studio.',
+        text: 'Gagal terhubung saat menyimpan token WhatsApp bisnis.',
       });
     } finally {
       setTenantTokenBusy(false);
@@ -584,7 +584,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
           </span>
           <span className="text-[#D9D9D9]" aria-hidden="true">•</span>
           <span className={hasFonnteToken ? 'text-[#389E0D] font-semibold' : 'text-[#D48806] font-semibold'}>
-            {hasFonnteToken ? 'Fonnte Gateway Siap' : 'Mode Kirim Manual WA'}
+            {hasFonnteToken ? 'WhatsApp Otomatis Siap' : 'Mode Kirim Manual WA'}
           </span>
         </div>
 
@@ -627,7 +627,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
               }`}
             >
               <Plug className="w-3.5 h-3.5" />
-              <span>Koneksi &amp; Otomasi Fonnte</span>
+              <span>Koneksi &amp; Otomasi WhatsApp</span>
             </button>
           </div>
 
@@ -911,8 +911,8 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
               <Send className="w-3.5 h-3.5 text-white" />
               <span>
                 {isBatchSending
-                  ? 'Mengirim Batch...'
-                  : `Kirim Semua via Fonnte (${pendingQueueCount})`}
+                  ? 'Mengirim Pesan...'
+                  : `Kirim Semua Otomatis (${pendingQueueCount})`}
               </span>
             </button>
           </div>
@@ -977,13 +977,13 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                             onClick={() => handleDispatchQueueItem(item, true)}
                             title={
                               hasFonnteToken
-                                ? 'Kirim otomatis via Fonnte Gateway'
-                                : 'Token Fonnte belum aktif di Secrets server'
+                                ? 'Kirim otomatis ke WhatsApp klien'
+                                : 'Layanan WhatsApp otomatis belum aktif'
                             }
                             className="h-8 px-2.5 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-45 text-white rounded-lg text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap transition-colors"
                           >
                             <Sparkles className="w-3 h-3 text-white" />
-                            <span>{isBusy ? 'Mengirim...' : 'Fonnte'}</span>
+                            <span>{isBusy ? 'Mengirim...' : 'Otomatis'}</span>
                           </button>
                           <button
                             type="button"
@@ -1015,7 +1015,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0F0F0]">
             <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight">
               <MessageCircle className="w-4 h-4 text-[#389E0D]" />
-              <span>Gateway WhatsApp Fonnte &amp; Otomasi Pesan</span>
+              <span>Koneksi WhatsApp &amp; Otomasi Pesan</span>
             </div>
             <span
               className={`text-[11px] font-medium px-2.5 py-1 rounded-md border ${
@@ -1024,12 +1024,12 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                   : 'bg-[#FFFBE6] border-[#FFE58F] text-[#D48806]'
               }`}
             >
-              {hasFonnteToken ? 'Token Aman di Server Aktif' : 'Manual WhatsApp Langsung'}
+              {hasFonnteToken ? 'Otomasi WhatsApp Aktif' : 'Manual WhatsApp Langsung'}
             </span>
           </div>
 
           <p className="text-xs text-slate-600 leading-relaxed">
-            Fonnte memungkinkan pengiriman notifikasi pesanan, verifikasi pembayaran ke Owner, tagihan terlambat (3–30 hari), dan pengingat jadwal (H-7, H-3, H-1, Hari-H) langsung melalui server agar token tidak pernah terekspos di browser pengunjung.
+            Fitur ini mengirim notifikasi pesanan, verifikasi pembayaran ke Owner, tagihan terlambat (3–30 hari), dan pengingat jadwal (H-7, H-3, H-1, Hari-H) secara otomatis dan aman tanpa menampilkan kunci akses kepada pengunjung.
           </p>
 
           {/* Per-Studio Token + Provider Fallback Panel */}
@@ -1045,7 +1045,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-semibold text-[#262626]">
                     <KeyRound className="w-4 h-4 text-[#1677FF]" />
-                    <span>Token Fonnte Studio &amp; Fallback Penyedia</span>
+                    <span>Token WhatsApp Bisnis &amp; Default Platform</span>
                   </div>
                   <span
                     className={`text-[11px] font-medium px-2 py-0.5 rounded border ${
@@ -1057,7 +1057,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                     }`}
                   >
                     {effectiveSource === 'tenant'
-                      ? `Token Studio (${settings.tenantFonnteTokenMasked || '****'})`
+                      ? `Token Bisnis (${settings.tenantFonnteTokenMasked || '****'})`
                       : effectiveSource === 'provider'
                       ? 'Default Penyedia Platform'
                       : 'Belum Terhubung'}
@@ -1065,7 +1065,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                 </div>
 
                 <p className="text-[11px] text-slate-600 leading-relaxed">
-                  Setiap studio dapat memakai <strong className="text-slate-800">Token API Fonnte</strong> sendiri agar nomor WhatsApp pengirim berasal dari perangkat studio masing-masing. Jika dikosongkan, sistem otomatis memakai token default dari penyedia platform (<code className="font-mono text-slate-800">FONNTE_API_TOKEN</code>).
+                  Setiap bisnis dapat memakai <strong className="text-slate-800">Token WhatsApp</strong> sendiri agar pesan dikirim dari nomor bisnis masing-masing. Jika dikosongkan, sistem otomatis memakai layanan bawaan Platform.
                 </p>
 
                 <div className="flex flex-col sm:flex-row gap-2">
@@ -1077,7 +1077,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                       placeholder={
                         settings.hasTenantFonnteToken
                           ? `Token aktif: ${settings.tenantFonnteTokenMasked || '****'} (isi untuk mengganti)`
-                          : 'Tempel Token API Fonnte studio Anda di sini (opsional)...'
+                          : 'Tempel Token WhatsApp bisnis Anda di sini (opsional)...'
                       }
                       className="w-full h-9 pl-3 pr-9 border border-[#E6EBF1] rounded-lg bg-white text-xs text-[#262626] font-mono focus:outline-none focus:border-[#1677FF]"
                     />
@@ -1101,7 +1101,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                     onClick={() => handleSaveTenantFonnteToken(false)}
                     className="h-9 px-3.5 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-50 text-white rounded-lg font-medium whitespace-nowrap transition-colors"
                   >
-                    {tenantTokenBusy ? 'Menyimpan...' : 'Simpan Token Studio'}
+                    {tenantTokenBusy ? 'Menyimpan...' : 'Simpan Token Bisnis'}
                   </button>
 
                   {settings.hasTenantFonnteToken && (
@@ -1111,7 +1111,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                       onClick={() => handleSaveTenantFonnteToken(true)}
                       className="h-9 px-3 bg-white hover:bg-[#F5F5F5] disabled:opacity-50 text-slate-700 border border-[#D9D9D9] rounded-lg font-medium whitespace-nowrap transition-colors"
                     >
-                      Gunakan Default Penyedia
+                      Gunakan Default Platform
                     </button>
                   )}
                 </div>
@@ -1128,9 +1128,9 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
 
                 <div className="text-[11px] text-[#8C8C8C] pt-1 border-t border-[#F0F0F0] flex flex-wrap items-center gap-3">
                   <span>
-                    Gateway Penyedia:{' '}
+                    Layanan Penyedia:{' '}
                     <strong className={hasFonnteToken || settings.hasProviderFonnteToken ? 'text-[#389E0D]' : 'text-[#D48806]'}>
-                      {settings.hasProviderFonnteToken || hasFonnteToken ? 'Tersedia di Server' : 'Belum diset di Secrets'}
+                      {settings.hasProviderFonnteToken || hasFonnteToken ? 'Tersedia' : 'Belum Aktif'}
                     </strong>
                   </span>
                   <span aria-hidden="true">·</span>
@@ -1138,7 +1138,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                     Sumber Aktif Saat Ini:{' '}
                     <strong className="text-slate-700">
                       {effectiveSource === 'tenant'
-                        ? 'Token Studio Sendiri'
+                        ? 'Token Bisnis Sendiri'
                         : effectiveSource === 'provider'
                         ? 'Default Penyedia'
                         : 'Mode WA Manual'}
@@ -1196,7 +1196,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
               className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-60 text-white rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>{fonnteBusy ? 'Menyimpan...' : 'Simpan Pengaturan Fonnte'}</span>
+              <span>{fonnteBusy ? 'Menyimpan...' : 'Simpan Pengaturan WhatsApp'}</span>
             </button>
             <button
               type="button"

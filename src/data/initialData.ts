@@ -39,7 +39,7 @@ export const INITIAL_PROFILE: MUAProfile = {
   termsAndConditions: [
     'Booking tanggal dianggap sah setelah pembayaran Uang Muka (DP) minimal 30% dan konfirmasi melalui sistem.',
     'Pelunasan dilakukan paling lambat H-3 sebelum waktu acara dimulai.',
-    'Biaya sudah termasuk transport tim untuk area hingga 20 km dari studio (Jakarta Selatan & sekitarnya).',
+    'Biaya sudah termasuk transport tim untuk area hingga 20 km dari lokasi bisnis (Jakarta Selatan & sekitarnya).',
     'Reschedule tanggal diperbolehkan maksimal 1 kali selambatnya H-14, tergantung ketersediaan jadwal kosong.',
     'Klien dianjurkan mengikuti panduan Skin Prep H-3 untuk hasil riasan maksimal yang menempel sempurna.',
   ],
@@ -80,7 +80,7 @@ export const INITIAL_SCHEDULE_BLOCKS: ScheduleBlock[] = [
   },
   {
     date: '2027-01-01',
-    reason: 'Libur Studio Tahun Baru',
+    reason: 'Libur Operasional Tahun Baru',
     isFullDayBlocked: true,
   },
 ];
@@ -109,7 +109,7 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
     kicker: 'Atelier Dekorasi & Tata Rias Privat · Jakarta Selatan · Sejak 2018',
     headline: 'Menyatukan keharmonisan dekorasi ruang acara dan tata rias wajah yang intim & berkarakter.',
     subtitle:
-      'Studio terpadu spesialis dekorasi pelaminan, backdrop lamaran, dan tata rias pengantin (Akad, Resepsi & Wisuda) yang serasi dalam satu konsep warna. Tahan lama hingga 14 jam dan tertata rapi dari instalasi hingga selesai acara.',
+      'Layanan terpadu spesialis dekorasi pelaminan, backdrop lamaran, dan tata rias pengantin (Akad, Resepsi & Wisuda) yang serasi dalam satu konsep warna. Tahan lama hingga 14 jam dan tertata rapi dari instalasi hingga selesai acara.',
     primaryCtaText: 'Lihat Jadwal & Reservasi',
     secondaryCtaText: 'Daftar Paket & Harga',
     whatsappCtaText: 'Konsultasi Cepat WA',
@@ -153,10 +153,10 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
   },
   whyChooseUs: {
     visible: true,
-    kicker: 'Standar Kualitas Studio · Dekorasi & Tata Rias',
+    kicker: 'Standar Kualitas Layanan · Dekorasi & Tata Rias',
     title: 'Alasan Pengantin Mempercayakan Dekorasi & Rias Kepada Kami',
     subtitle:
-      'Satu studio untuk dua elemen terpenting hari bahagia Anda. Kami menghadirkan ketenangan melalui keselarasan palet warna, ketelitian teknik, dan tim instalasi yang rapi.',
+      'Satu mitra untuk dua elemen terpenting hari bahagia Anda. Kami menghadirkan ketenangan melalui keselarasan palet warna, ketelitian teknik, dan tim instalasi yang rapi.',
     items: [
       {
         id: 'why-1',
@@ -246,13 +246,13 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
         id: 'graduation',
         title: 'Wisuda & Graduation Makeup',
         subtitle: 'Fresh Youthful Glass Skin',
-        desc: 'Formula complexion ultra-ringan yang tahan panas di area kampus dan tetap fotogenik saat sesi foto studio toga bersama keluarga.',
+        desc: 'Formula complexion ultra-ringan yang tahan panas di area kampus dan tetap fotogenik saat sesi foto toga bersama keluarga.',
         tag: 'Favorit Mahasiswi',
       },
       {
         id: 'photoshoot',
         title: 'Pre-wedding & Sesi Foto',
-        subtitle: 'Outdoor & Studio Standby',
+        subtitle: 'Outdoor & Indoor Standby',
         desc: 'Pendampingan rias on-location selama 4–5 jam dengan 2 kali pergantian look pakaian, disesuaikan dengan pencahayaan kamera fotografer.',
         tag: 'Sesi Kreatif',
       },
@@ -261,7 +261,7 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
         title: 'Bundling & Rias Keluarga',
         subtitle: 'Paket Serasi + Rombongan Pesta',
         desc: 'Gabungan paket Dekorasi + MUA dalam satu keranjang pesanan sekaligus penataan rias ibu, mertua, dan bridesmaid agar palet acara selaras.',
-        tag: 'One-Stop Studio',
+        tag: 'Layanan Terpadu',
       },
     ],
   },
@@ -270,7 +270,7 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
     kicker: 'Kepercayaan & Testimoni · Klien Dekorasi & MUA',
     title: 'Kisah Bahagia Para Pengantin & Tuan Rumah',
     subtitle:
-      'Ketulusan ulasan dari pengantin, tuan rumah lamaran, dan wisudawati yang telah mempercayakan dekorasi maupun riasan hari istimewa mereka kepada studio kami.',
+      'Ketulusan ulasan dari pengantin, tuan rumah lamaran, dan wisudawati yang telah mempercayakan dekorasi maupun riasan hari istimewa mereka kepada tim kami.',
     allowSubmitReview: true,
   },
   pricing: {
@@ -333,7 +333,7 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
           'Sering kali pengantin kaget melihat hasil foto pelaminan terasa kurang menyatu karena warna lampu dekorasi terlalu kuning atau latar bunga bertabrakan dengan warna lipstik dan kebaya.',
           'Kunci harmoni visual adalah menetapkan 1 warna jangkar (seperti Warm Ivory) dan 2 warna aksen (seperti Blush Rose & Sage) untuk seluruh elemen—mulai dari mawar pelaminan hingga rona perona pipi pengantin.',
           'Di Aura Atelier, tim dekorasi menyetel suhu lampu sorot di kisaran warm neutral (3200K–4000K) yang ramah kamera sehingga complexion satin glow pengantin terlihat cerah alami tanpa bayangan keras.',
-          'Memesan paket gabungan Dekorasi dan Tata Rias dalam satu studio memudahkan proses uji warna sebelum hari-H sekaligus menghemat biaya koordinasi.',
+          'Memesan paket gabungan Dekorasi dan Tata Rias dalam satu manajemen memudahkan proses uji warna sebelum hari-H sekaligus menghemat biaya koordinasi.',
         ],
       },
       {
@@ -384,12 +384,12 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
       {
         id: 'faq-5',
         q: 'Apakah biaya paket sudah termasuk transportasi dan bongkar pasang?',
-        a: 'Seluruh paket sudah termasuk biaya transportasi tim serta jasa pemasangan dan pembongkaran untuk radius hingga 20 km dari studio kami di Jakarta Selatan (Jakarta, Tangerang Selatan, Depok). Lokasi di luar radius disesuaikan secara transparan.',
+        a: 'Seluruh paket sudah termasuk biaya transportasi tim serta jasa pemasangan dan pembongkaran untuk radius hingga 20 km dari lokasi operasional kami di Jakarta Selatan (Jakarta, Tangerang Selatan, Depok). Lokasi di luar radius disesuaikan secara transparan.',
       },
       {
         id: 'faq-6',
         q: 'Apakah tersedia sesi uji coba rias (Trial Makeup) dan konsultasi desain dekorasi?',
-        a: 'Untuk paket Bridal Signature dan Dekorasi Pelaminan, tersedia sesi konsultasi desain palet warna serta 1 sesi trial makeup di studio selambatnya H-14 sebelum hari acara.',
+        a: 'Untuk paket Bridal Signature dan Dekorasi Pelaminan, tersedia sesi konsultasi desain palet warna serta 1 sesi trial makeup bersama tim kami selambatnya H-14 sebelum hari acara.',
       },
       {
         id: 'faq-7',
@@ -399,7 +399,7 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
       {
         id: 'faq-8',
         q: 'Kapan pelunasan dilakukan dan apakah tanggal bisa di-reschedule?',
-        a: 'Pelunasan sisa biaya dilakukan paling lambat H-3 sebelum acara. Reschedule diperbolehkan maksimal 1 kali selambatnya H-14 selama tanggal pengganti masih tersedia di kalender studio.',
+        a: 'Pelunasan sisa biaya dilakukan paling lambat H-3 sebelum acara. Reschedule diperbolehkan maksimal 1 kali selambatnya H-14 selama tanggal pengganti masih tersedia di kalender kami.',
       },
     ],
     showWhatsappCta: true,
@@ -408,12 +408,14 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
   },
   footer: {
     visible: true,
+    showAdminLink: false,
     description:
-      'Studio terpadu Dekorasi Acara & Tata Rias Pengantin yang menghadirkan harmoni ruang dan riasan personal yang hangat di Jakarta, Tangerang, Bogor, dan sekitarnya.',
+      'Layanan terpadu Dekorasi Acara & Tata Rias Pengantin yang menghadirkan harmoni ruang dan riasan personal yang hangat di Jakarta, Tangerang, Bogor, dan sekitarnya.',
     ctaButtonText: 'Booking Jadwal Anda',
-    bottomNote: 'Studio Dekorasi, Tata Rias & Reservasi Privat',
+    bottomNote: 'Dekorasi, Tata Rias & Reservasi Privat',
     copyrightText: 'Aura Atelier. Seluruh Hak Cipta Dilindungi.',
   },
+  showClientAuth: false,
 };
 
 export const INITIAL_CASH_ACCOUNTS: CashBankAccount[] = [];
@@ -459,7 +461,7 @@ export const INITIAL_EVENT_TYPES: EventTypeItem[] = [
   {
     id: 'photoshoot',
     name: 'Prewedding / Foto',
-    description: 'Sesi pemotretan studio maupun lokasi luar ruangan.',
+    description: 'Sesi pemotretan indoor maupun lokasi luar ruangan.',
     isActive: true,
   },
   {

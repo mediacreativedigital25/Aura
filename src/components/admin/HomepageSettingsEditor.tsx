@@ -1,7 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { HomepageConfig, HomepageSectionKey, MUAProfile, SectionStyleConfig } from '../../types/mua';
+import {
+  HomepageConfig,
+  HomepageSectionKey,
+  MUAProfile,
+  PlatformSeoConfig,
+  SectionStyleConfig,
+} from '../../types/mua';
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { isSectionStyleCustomized } from '../../lib/homepageStyles';
+import { resolveTenantSeoMeta, sanitizeAbsoluteShareImageUrl } from '../../lib/seo';
 import { SectionStyleEditor } from './SectionStyleEditor';
 import { useConfirm } from '../common/ConfirmDialog';
 import {
@@ -13,17 +20,22 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   CheckCircle2,
   ExternalLink,
   Upload,
   SlidersHorizontal,
   Palette,
   FileText,
+  Globe,
+  Image as ImageIcon,
 } from 'lucide-react';
 
 interface HomepageSettingsEditorProps {
   homepageConfig: HomepageConfig;
   profile: MUAProfile;
+  platformSeo?: PlatformSeoConfig;
   onSaveHomepageConfig: (config: HomepageConfig) => void;
   onResetHomepageConfig: () => void;
   onPreviewHomepage: () => void;
@@ -44,18 +56,19 @@ type SectionKey =
 const SECTION_ORDER: { key: SectionKey; number: string; label: string; desc: string }[] = [
   { key: 'hero', number: '01', label: 'Hero', desc: 'Tampilan utama, headline, CTA & cek tanggal' },
   { key: 'portfolio', number: '02', label: 'Portofolio', desc: 'Judul galeri & slider Before/After' },
-  { key: 'whyChooseUs', number: '03', label: 'Alasan Memilih Kami', desc: 'Pilar keunggulan & standar studio' },
+  { key: 'whyChooseUs', number: '03', label: 'Alasan Memilih Kami', desc: 'Pilar keunggulan & standar layanan' },
   { key: 'services', number: '04', label: 'Layanan Kami', desc: 'Daftar spesialisasi & kategori rias' },
   { key: 'reviews', number: '05', label: 'Apa Kata Mereka', desc: 'Header ulasan & izin kirim testimoni' },
   { key: 'pricing', number: '06', label: 'Harga dan Paket', desc: 'Header daftar harga & catatan kaki' },
   { key: 'blog', number: '07', label: 'Blog', desc: 'Header & artikel wawasan kecantikan' },
   { key: 'faq', number: '08', label: 'FAQ', desc: 'Daftar tanya jawab & CTA WhatsApp' },
-  { key: 'footer', number: '09', label: 'Footer', desc: 'Tentang studio, kontak & hak cipta' },
+  { key: 'footer', number: '09', label: 'Footer', desc: 'Tentang bisnis, kontak & hak cipta' },
 ];
 
 export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
   homepageConfig,
   profile,
+  platformSeo,
   onSaveHomepageConfig,
   onResetHomepageConfig,
   onPreviewHomepage,
@@ -68,6 +81,9 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
   const [savedNotice, setSavedNotice] = useState<string>('');
   const [uploadError, setUploadError] = useState<string>('');
   const [previewSliderPos, setPreviewSliderPos] = useState<number>(50);
+  const [isSeoExpanded, setIsSeoExpanded] = useState<boolean>(false);
+  const [isUploadingSeoImage, setIsUploadingSeoImage] = useState<boolean>(false);
+  const [seoUploadError, setSeoUploadError] = useState<string>('');
 
   useEffect(() => {
     setDraftConfig(homepageConfig);
@@ -106,6 +122,41 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
     };
     setDraftConfig(nextConfig);
     onSaveHomepageConfig(nextConfig);
+  };
+
+  const toggleClientAuth = () => {
+    const nextEnabled = !(draftConfig.showClientAuth === true);
+    const nextConfig: HomepageConfig = {
+      ...draftConfig,
+      showClientAuth: nextEnabled,
+    };
+    setDraftConfig(nextConfig);
+    onSaveHomepageConfig(nextConfig);
+    setSavedNotice(
+      nextEnabled
+        ? 'Tombol Login / Daftar & pendaftaran akun Client diaktifkan di halaman publik.'
+        : 'Tombol Login / Daftar & pendaftaran akun Client disembunyikan (OFF). Admin dapat masuk lewat alamat /auth/login.'
+    );
+    setTimeout(() => setSavedNotice(''), 4000);
+  };
+
+  const toggleFooterAdminLink = () => {
+    const nextEnabled = !(draftConfig.footer?.showAdminLink === true);
+    const nextConfig: HomepageConfig = {
+      ...draftConfig,
+      footer: {
+        ...draftConfig.footer,
+        showAdminLink: nextEnabled,
+      },
+    };
+    setDraftConfig(nextConfig);
+    onSaveHomepageConfig(nextConfig);
+    setSavedNotice(
+      nextEnabled
+        ? 'Tautan Dashboard Admin di footer ditampilkan (mengarah ke /auth/login).'
+        : 'Tautan Dashboard Admin di footer disembunyikan (OFF). Admin tetap dapat masuk lewat /auth/login.'
+    );
+    setTimeout(() => setSavedNotice(''), 4000);
   };
 
   const updateSectionStyle = (key: HomepageSectionKey, nextStyle: SectionStyleConfig | undefined) => {
@@ -171,7 +222,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
           kicker: draftConfig.faq.kicker,
           heading: draftConfig.faq.title,
           body: draftConfig.faq.subtitle,
-          buttonText: draftConfig.faq.showWhatsappCta ? 'Chat WhatsApp Studio' : undefined,
+          buttonText: draftConfig.faq.showWhatsappCta ? 'Chat WhatsApp Resmi' : undefined,
         };
       case 'footer':
         return {
@@ -228,6 +279,395 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
           <span>{savedNotice}</span>
         </div>
       )}
+
+      {/* Public Access Toggles (Header Client Auth & Footer Admin Link) */}
+      <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] divide-y divide-[#F0F0F0]">
+        <div className="p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-0.5 max-w-2xl">
+            <div className="flex items-center gap-2">
+              <h3 className="text-xs font-bold text-[#262626]">
+                Tombol Login &amp; Pendaftaran Akun Client
+              </h3>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  draftConfig.showClientAuth === true
+                    ? 'bg-[#F6FFED] text-[#389E0D] border-[#B7EB8F]'
+                    : 'bg-[#F5F5F5] text-[#595959] border-[#D9D9D9]'
+                }`}
+              >
+                {draftConfig.showClientAuth === true ? 'Aktif (ON)' : 'Nonaktif (OFF)'}
+              </span>
+            </div>
+            <p className="text-[11px] text-[#595959] leading-relaxed">
+              Saat <strong>Nonaktif</strong>, tombol <em>Login / Daftar</em> di header publik dan formulir pendaftaran Client disembunyikan. Pelanggan tetap dapat memesan &amp; melacak pesanan lewat <strong>Cek Pesanan</strong>.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={draftConfig.showClientAuth === true}
+            onClick={toggleClientAuth}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-[#1677FF] focus:ring-offset-2 ${
+              draftConfig.showClientAuth === true ? 'bg-[#1677FF]' : 'bg-slate-300'
+            }`}
+            title={
+              draftConfig.showClientAuth === true
+                ? 'Matikan tombol Login & Daftar Client'
+                : 'Aktifkan tombol Login & Daftar Client'
+            }
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                draftConfig.showClientAuth === true ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-0.5 max-w-2xl">
+            <div className="flex items-center gap-2">
+              <h3 className="text-xs font-bold text-[#262626]">
+                Tautan Dashboard Admin di Footer
+              </h3>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  draftConfig.footer?.showAdminLink === true
+                    ? 'bg-[#F6FFED] text-[#389E0D] border-[#B7EB8F]'
+                    : 'bg-[#F5F5F5] text-[#595959] border-[#D9D9D9]'
+                }`}
+              >
+                {draftConfig.footer?.showAdminLink === true ? 'Aktif (ON)' : 'Nonaktif (OFF)'}
+              </span>
+            </div>
+            <p className="text-[11px] text-[#595959] leading-relaxed">
+              Saat <strong>Nonaktif</strong>, tautan <em>Dashboard Admin</em> di pojok kanan bawah footer disembunyikan dari pengunjung. Owner, Admin, dan Super Admin tetap dapat masuk langsung lewat alamat <strong>/auth/login</strong>.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={draftConfig.footer?.showAdminLink === true}
+            onClick={toggleFooterAdminLink}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-[#1677FF] focus:ring-offset-2 ${
+              draftConfig.footer?.showAdminLink === true ? 'bg-[#1677FF]' : 'bg-slate-300'
+            }`}
+            title={
+              draftConfig.footer?.showAdminLink === true
+                ? 'Sembunyikan tautan Dashboard Admin di footer'
+                : 'Tampilkan tautan Dashboard Admin di footer'
+            }
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                draftConfig.footer?.showAdminLink === true ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+      </div>
+
+      {/* Optional SEO & Social Share Image Card */}
+      {(() => {
+        const origin = typeof window !== 'undefined' ? window.location.origin : '';
+        const host = typeof window !== 'undefined' ? window.location.host : 'domain-anda.com';
+        const seo = draftConfig.seo || {};
+        const resolvedMeta = resolveTenantSeoMeta({
+          profile,
+          homepageConfig: draftConfig,
+          platformSeo,
+          origin,
+          pathname: '/',
+        });
+        const customImg = sanitizeAbsoluteShareImageUrl(seo.ogImage, origin);
+        const defaultPlatformImg = sanitizeAbsoluteShareImageUrl(
+          platformSeo?.defaultOgImage,
+          origin
+        );
+        const heroObj = draftConfig.hero as { heroImage?: string; image?: string } | undefined;
+        const heroImg = sanitizeAbsoluteShareImageUrl(
+          heroObj?.heroImage || heroObj?.image,
+          origin
+        );
+        const imageSourceLabel = customImg
+          ? 'Gambar khusus bisnis Anda'
+          : defaultPlatformImg
+            ? 'Gambar default platform (Super Admin)'
+            : heroImg
+              ? 'Otomatis dari foto Hero beranda'
+              : resolvedMeta.ogImage
+                ? 'Otomatis dari Logo bisnis'
+                : 'Belum ada gambar share publik';
+
+        const updateSeoField = (field: 'title' | 'description' | 'keywords' | 'ogImage', val: string) => {
+          setDraftConfig((prev) => ({
+            ...prev,
+            seo: {
+              ...(prev.seo || {}),
+              [field]: val,
+            },
+          }));
+        };
+
+        const handleUploadSeoImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          setSeoUploadError('');
+          setIsUploadingSeoImage(true);
+          try {
+            const uploaded = await uploadMediaAsset(file, {
+              folder: 'hero',
+              maxWidth: 1200,
+              quality: 0.85,
+            });
+            if (!uploaded.url || /^data:/i.test(uploaded.url)) {
+              throw new Error(
+                'Gambar belum memiliki tautan publik. Pastikan layanan media aktif atau tempel URL HTTPS.'
+              );
+            }
+            updateSeoField('ogImage', uploaded.url);
+          } catch (err) {
+            setSeoUploadError(
+              err instanceof Error ? err.message : 'Gagal mengunggah gambar share.'
+            );
+          } finally {
+            setIsUploadingSeoImage(false);
+          }
+        };
+
+        const handleSaveSeoOnly = () => {
+          const trimmedImg = String(seo.ogImage || '').trim();
+          if (trimmedImg && !sanitizeAbsoluteShareImageUrl(trimmedImg)) {
+            setSeoUploadError(
+              'URL gambar share harus diawali https:// atau berupa hasil unggah media yang valid.'
+            );
+            return;
+          }
+          setSeoUploadError('');
+          onSaveHomepageConfig(draftConfig);
+          setSavedNotice('Pengaturan SEO & tampilan share media sosial berhasil disimpan.');
+          setTimeout(() => setSavedNotice(''), 4000);
+        };
+
+        const hasCustomSeo = Boolean(
+          String(seo.title || '').trim() ||
+            String(seo.description || '').trim() ||
+            String(seo.keywords || '').trim() ||
+            String(seo.ogImage || '').trim()
+        );
+
+        return (
+          <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setIsSeoExpanded((v) => !v)}
+              className="w-full p-4 flex flex-wrap items-center justify-between gap-3 text-left hover:bg-[#FAFAFA] transition-colors"
+            >
+              <div className="space-y-0.5 max-w-2xl">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Globe className="w-4 h-4 text-[#1677FF] shrink-0" />
+                  <h3 className="text-xs font-bold text-[#262626]">
+                    SEO &amp; Tampilan Share Medsos (Opsional)
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                      hasCustomSeo
+                        ? 'bg-[#E6F4FF] text-[#1677FF] border-[#91CAFF]'
+                        : 'bg-[#F5F5F5] text-[#595959] border-[#D9D9D9]'
+                    }`}
+                  >
+                    {hasCustomSeo ? 'Kustom Aktif' : 'Otomatis'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#595959] leading-relaxed">
+                  Biarkan kosong agar sistem mengisi otomatis dari profil bisnis Anda &amp; gambar share default. Isi kolom ini jika ingin judul, deskripsi, atau gambar khusus saat dibagikan ke WhatsApp &amp; media sosial.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[#1677FF] shrink-0">
+                <span>{isSeoExpanded ? 'Tutup' : 'Atur SEO'}</span>
+                {isSeoExpanded ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </span>
+            </button>
+
+            {isSeoExpanded && (
+              <div className="p-4 pt-3 border-t border-[#F0F0F0] grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                <div className="lg:col-span-7 space-y-3 text-xs">
+                  {seoUploadError && (
+                    <div className="p-2.5 rounded-lg bg-[#FFF2F0] border border-[#FFCCC7] text-[#CF1322] text-[11px]">
+                      {seoUploadError}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block font-semibold text-[#595959] mb-1">
+                      Judul Google &amp; Share (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={70}
+                      value={seo.title || ''}
+                      onChange={(e) => updateSeoField('title', e.target.value)}
+                      placeholder={resolvedMeta.title}
+                      className="w-full h-9 px-3 rounded-lg border border-[#D9D9D9] bg-white text-[#262626] focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15"
+                    />
+                    <p className="text-[10px] text-[#8C8C8C] mt-1">
+                      {(seo.title || '').length}/70 karakter. Jika kosong, otomatis memakai nama bisnis &amp; tagline.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-[#595959] mb-1">
+                      Deskripsi Singkat (Opsional)
+                    </label>
+                    <textarea
+                      rows={3}
+                      maxLength={165}
+                      value={seo.description || ''}
+                      onChange={(e) => updateSeoField('description', e.target.value)}
+                      placeholder={resolvedMeta.description}
+                      className="w-full p-2.5 rounded-lg border border-[#D9D9D9] bg-white text-[#262626] focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15 resize-none"
+                    />
+                    <p className="text-[10px] text-[#8C8C8C] mt-1">
+                      {(seo.description || '').length}/165 karakter. Tampil di bawah judul pada Google &amp; WhatsApp.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-[#595959] mb-1">
+                      Kata Kunci Pencarian (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={seo.keywords || ''}
+                      onChange={(e) => updateSeoField('keywords', e.target.value)}
+                      placeholder="contoh: makeup pengantin jakarta, jasa rias wisuda, studio makeup"
+                      className="w-full h-9 px-3 rounded-lg border border-[#D9D9D9] bg-white text-[#262626] focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-[#595959] mb-1">
+                      Gambar Share Medsos (Opsional, rasio 1200×630)
+                    </label>
+                    <div className="flex flex-wrap sm:flex-nowrap gap-2">
+                      <input
+                        type="url"
+                        value={seo.ogImage || ''}
+                        onChange={(e) => updateSeoField('ogImage', e.target.value)}
+                        placeholder="Kosong = pakai default platform / foto Hero"
+                        className="flex-1 min-w-0 h-9 px-3 rounded-lg border border-[#D9D9D9] bg-white text-[#262626] focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15"
+                      />
+                      <label
+                        className={`h-9 px-3 rounded-lg border border-[#E6EBF1] bg-[#FAFAFA] hover:bg-[#F0F5FF] hover:border-[#91CAFF] text-[#262626] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+                          isUploadingSeoImage ? 'opacity-60 pointer-events-none' : ''
+                        }`}
+                      >
+                        <Upload className="w-3.5 h-3.5 text-[#1677FF]" />
+                        <span>{isUploadingSeoImage ? 'Mengunggah...' : 'Unggah'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={handleUploadSeoImage}
+                          className="hidden"
+                        />
+                      </label>
+                      {seo.ogImage && (
+                        <button
+                          type="button"
+                          onClick={() => updateSeoField('ogImage', '')}
+                          className="h-9 px-2.5 rounded-lg border border-[#FFCCC7] bg-[#FFF2F0] text-[#CF1322] hover:bg-[#FFE4E0] inline-flex items-center justify-center shrink-0"
+                          title="Kembali ke gambar otomatis"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSaveSeoOnly}
+                      disabled={isUploadingSeoImage}
+                      className="h-9 px-4 rounded-lg bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-60 text-white text-xs font-medium inline-flex items-center gap-1.5 shadow-xs transition-colors"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Simpan SEO &amp; Share</span>
+                    </button>
+                    {hasCustomSeo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSeoUploadError('');
+                          const nextConfig: HomepageConfig = {
+                            ...draftConfig,
+                            seo: { title: '', description: '', keywords: '', ogImage: '' },
+                          };
+                          setDraftConfig(nextConfig);
+                          onSaveHomepageConfig(nextConfig);
+                          setSavedNotice('SEO dikembalikan ke pengisian otomatis.');
+                          setTimeout(() => setSavedNotice(''), 4000);
+                        }}
+                        className="h-9 px-3 rounded-lg border border-[#E6EBF1] bg-white hover:bg-[#FAFAFA] text-[#595959] text-xs font-medium inline-flex items-center gap-1.5"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Kembali Otomatis</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Live Preview Card */}
+                <div className="lg:col-span-5">
+                  <div className="rounded-xl border border-[#E6EBF1] bg-[#F8FAFC] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#595959]">
+                        Pratinjau Share WhatsApp / Medsos
+                      </span>
+                    </div>
+                    <div className="rounded-lg overflow-hidden border border-[#E6EBF1] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+                      <div className="aspect-[1200/630] bg-slate-100 flex items-center justify-center overflow-hidden">
+                        {resolvedMeta.ogImage ? (
+                          <img
+                            src={resolvedMeta.ogImage}
+                            alt="Pratinjau gambar share"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="text-center text-slate-400 px-4">
+                            <ImageIcon className="w-7 h-7 mx-auto mb-1 opacity-60" />
+                            <p className="text-[11px]">Belum ada gambar share</p>
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-3 space-y-0.5">
+                        <p className="text-[10px] uppercase tracking-wider text-slate-400 truncate">
+                          {host}
+                        </p>
+                        <p className="text-xs font-semibold text-slate-900 line-clamp-1">
+                          {resolvedMeta.title}
+                        </p>
+                        <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">
+                          {resolvedMeta.description}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-[#8C8C8C]">
+                      Sumber gambar: <strong className="text-[#595959]">{imageSourceLabel}</strong>
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* 2-Column Layout: Left Ordered Section Outline (1-9), Right Form Editor */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -426,7 +866,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                         {profile.atelierName} · Lead MUA: {profile.artistName}
                       </p>
                       <p className="text-[11px] text-[#8C8C8C]">
-                        Nama studio, logo brand, foto portrait, &amp; foto hero dikelola terpusat di menu <strong>Profil &amp; Alamat</strong>.
+                        Nama bisnis, logo brand, foto portrait, &amp; foto hero dikelola terpusat di menu <strong>Profil &amp; Alamat</strong>.
                       </p>
                     </div>
                   </div>
@@ -436,7 +876,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                       onClick={onOpenProfileSettings}
                       className="h-8 px-3 text-xs font-medium text-[#1677FF] bg-white hover:bg-[#E6F4FF] border border-[#91CAFF] rounded-lg transition-colors whitespace-nowrap shrink-0"
                     >
-                      Atur Profil Studio →
+                      Atur Profil Bisnis →
                     </button>
                   )}
                 </div>
@@ -1065,7 +1505,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                               {
                                 id: `why-${Date.now()}`,
                                 title: 'Keunggulan Baru',
-                                desc: 'Tuliskan penjelasan singkat keunggulan studio Anda di sini.',
+                                desc: 'Tuliskan penjelasan singkat keunggulan bisnis Anda di sini.',
                               },
                             ],
                           },
@@ -1831,7 +2271,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
             {editorTab === 'content' && activeSection === 'footer' && (
               <>
                 <div>
-                  <label className={labelClass}>Deskripsi Studio di Footer</label>
+                  <label className={labelClass}>Deskripsi Bisnis di Footer</label>
                   <textarea
                     rows={3}
                     value={draftConfig.footer.description}
@@ -1896,7 +2336,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="font-semibold flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-[#FAAD14] inline-block"></span>
-                        <span>Terhubung dengan Menu Profil &amp; Alamat Studio</span>
+                        <span>Terhubung dengan Menu Profil &amp; Alamat Bisnis</span>
                       </div>
                       {onOpenProfileSettings && (
                         <button
@@ -1909,10 +2349,10 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                       )}
                     </div>
                     <p className="text-[#D48806] text-[11px] leading-relaxed">
-                      Informasi identitas studio, nomor WhatsApp publik, Instagram, jam operasional, serta alamat lengkap (Provinsi, Kota, Kecamatan, Desa, koordinat GPS) otomatis diambil dari menu <strong>Setting → Profil &amp; Alamat</strong>.
+                      Informasi identitas bisnis, nomor WhatsApp publik, Instagram, jam operasional, serta alamat lengkap (Provinsi, Kota, Kecamatan, Desa, koordinat GPS) otomatis diambil dari menu <strong>Pengaturan Sistem → Profil &amp; Alamat</strong>.
                     </p>
                     <div className="pt-1.5 border-t border-[#FFE58F] text-[11px] font-mono text-slate-600 space-y-0.5">
-                      <p><span className="text-[#8C8C8C]">Studio:</span> {profile.atelierName} ({profile.artistName})</p>
+                      <p><span className="text-[#8C8C8C]">Bisnis:</span> {profile.atelierName} ({profile.artistName})</p>
                       <p><span className="text-[#8C8C8C]">Alamat:</span> {[profile.studioAddress, profile.village ? `Kel. ${profile.village}` : null, profile.district ? `Kec. ${profile.district}` : null, profile.city, profile.province].filter(Boolean).join(', ') || 'Belum diatur'}</p>
                       {profile.latitude && profile.longitude && (
                         <p><span className="text-[#8C8C8C]">GPS:</span> {profile.latitude}, {profile.longitude}</p>

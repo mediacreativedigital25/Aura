@@ -6,11 +6,9 @@ import {
   CheckCircle2,
   ExternalLink,
   Globe,
-  Layers,
   Pencil,
   Plus,
   RefreshCw,
-  Search,
   ShieldAlert,
   Trash2,
   X,
@@ -22,6 +20,13 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import { renderMessageTemplate, DEFAULT_MESSAGE_TEMPLATES } from '../../lib/messageTemplates';
+import {
+  AdminFilterToolbar,
+  ADMIN_SELECT_CLS,
+  AdminPaginationFooter,
+  PageSizeOption,
+  paginateList,
+} from './AdminFilterToolbar';
 
 interface TenantManagementPanelProps {
   authToken: string;
@@ -69,6 +74,8 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | TenantStatus>('all');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(10);
+  const [page, setPage] = useState(1);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
 
@@ -114,7 +121,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       if (!res.ok) {
         setBanner({
           type: 'err',
-          text: String(data?.error || 'Gagal memuat daftar tenant studio.'),
+          text: String(data?.error || 'Gagal memuat daftar tenant bisnis.'),
         });
         return;
       }
@@ -150,6 +157,14 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       return inName || inSlug || inCode || inOwner || inDomain;
     });
   }, [tenants, search, statusFilter]);
+
+  const {
+    pagedItems: pagedTenants,
+    totalPages,
+    currentPage,
+    startIdx,
+    endIdx,
+  } = paginateList(filteredTenants, pageSize, page);
 
   const openCreateModal = () => {
     setEditingTenant(null);
@@ -202,13 +217,13 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       .filter(Boolean);
 
     if (!formName.trim()) {
-      setFormError('Nama studio wajib diisi.');
+      setFormError('Nama bisnis / brand wajib diisi.');
       return;
     }
 
     const cleanSlug = slugifyStudioName(formSlug || formName);
     if (!cleanSlug) {
-      setFormError('Slug studio tidak valid. Gunakan huruf kecil, angka, atau tanda hubung.');
+      setFormError('Slug tenant tidak valid. Gunakan huruf kecil, angka, atau tanda hubung.');
       return;
     }
 
@@ -258,7 +273,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setFormError(String(data?.error || 'Gagal menyimpan data studio tenant.'));
+        setFormError(String(data?.error || 'Gagal menyimpan data tenant bisnis.'));
         return;
       }
 
@@ -266,8 +281,8 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       setBanner({
         type: 'ok',
         text: editingTenant
-          ? `Studio "${formName.trim()}" berhasil diperbarui.`
-          : `Studio "${formName.trim()}" (${cleanSlug}) berhasil dibuat.`,
+          ? `Tenant "${formName.trim()}" berhasil diperbarui.`
+          : `Tenant "${formName.trim()}" (${cleanSlug}) berhasil dibuat.`,
       });
       if (!editingTenant) {
         setCreatedCredentialData({
@@ -288,7 +303,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       }
       await loadTenants();
     } catch {
-      setFormError('Gagal menghubungi server saat menyimpan studio.');
+      setFormError('Gagal menghubungi server saat menyimpan data bisnis.');
     } finally {
       setIsSaving(false);
     }
@@ -308,7 +323,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       if (!res.ok) {
         setBanner({
           type: 'err',
-          text: String(data?.error || 'Gagal menghapus tenant studio.'),
+          text: String(data?.error || 'Gagal menghapus tenant bisnis.'),
         });
         return;
       }
@@ -318,7 +333,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       setDeleteTarget(null);
       setBanner({
         type: 'ok',
-        text: `Studio "${deleteTarget.name}" dan data terkait telah dihapus.`,
+        text: `Tenant "${deleteTarget.name}" dan data terkait telah dihapus.`,
       });
       await loadTenants();
     } catch {
@@ -349,39 +364,63 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
   };
 
   return (
-    <div className="max-w-6xl space-y-5">
-      {/* Header & Summary */}
-      <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-[#262626] font-sans text-base font-semibold tracking-tight">
-            <Layers className="w-4 h-4 text-[#1677FF]" />
-            <span>Manajemen Tenant Studio &amp; Multi-Domain</span>
-          </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Kelola isolasi database per studio MUA, binding custom domain/subdomain, status langganan, dan perpindahan konteks kerja Super Admin.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={loadTenants}
-            disabled={isLoading}
-            className="h-9 px-3 text-xs text-[#595959] hover:text-[#1677FF] bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+    <div className="max-w-6xl space-y-4">
+      <AdminFilterToolbar
+        searchValue={search}
+        onSearchChange={(val) => {
+          setSearch(val);
+          setPage(1);
+        }}
+        searchPlaceholder="Cari nama bisnis, slug, domain, atau email owner..."
+        filters={
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as 'all' | TenantStatus);
+              setPage(1);
+            }}
+            className={ADMIN_SELECT_CLS}
+            aria-label="Filter Status Tenant"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>Muat Ulang</span>
-          </button>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="h-9 px-4 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Tambah Studio Tenant</span>
-          </button>
-        </div>
-      </div>
+            <option value="all">Semua Status ({tenants.length})</option>
+            <option value="active">Aktif</option>
+            <option value="suspended">Suspended</option>
+          </select>
+        }
+        pageSize={pageSize}
+        onPageSizeChange={(sz) => {
+          setPageSize(sz);
+          setPage(1);
+        }}
+        hasActiveFilters={Boolean(search.trim() || statusFilter !== 'all')}
+        onReset={() => {
+          setSearch('');
+          setStatusFilter('all');
+          setPage(1);
+        }}
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="h-9 px-4 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shadow-xs"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tambah Tenant Baru</span>
+            </button>
+            <button
+              type="button"
+              onClick={loadTenants}
+              disabled={isLoading}
+              className="h-9 px-3 text-xs text-[#595959] hover:text-[#1677FF] bg-white border border-[#E6EBF1] hover:border-[#91CAFF] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              <span>Muat Ulang</span>
+            </button>
+          </>
+        }
+        actionsRight={<span>{filteredTenants.length} tenant</span>}
+      />
 
       {banner && (
         <div
@@ -410,47 +449,20 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
         </div>
       )}
 
-      {/* Search & Filter Bar */}
-      <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-3.5 h-3.5 text-[#8C8C8C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama studio, slug, domain, atau email owner..."
-            className="w-full h-9 pl-9 pr-3 text-xs border border-[#E6EBF1] rounded-lg bg-[#FAFAFA] focus:bg-white focus:outline-none focus:border-[#1677FF] text-slate-800"
-          />
-        </div>
-
-        <div className="flex items-center gap-2 text-xs">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | TenantStatus)}
-            className="h-9 px-3 border border-[#E6EBF1] rounded-lg bg-white text-slate-700 text-xs focus:outline-none focus:border-[#1677FF]"
-            aria-label="Filter Status Tenant"
-          >
-            <option value="all">Semua Status ({tenants.length})</option>
-            <option value="active">Aktif</option>
-            <option value="suspended">Suspended</option>
-          </select>
-        </div>
-      </div>
-
       {/* Tenant Directory Table */}
       <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[13px] text-slate-800">
             <thead className="bg-[#FAFAFA] border-b border-[#E6EBF1] text-[#595959] font-bold uppercase tracking-wider text-[11px]">
               <tr>
-                <th className="p-3.5">Studio &amp; Identitas</th>
+                <th className="p-3.5">Tenant &amp; Identitas</th>
                 <th className="p-3.5">Domain &amp; URL Akses</th>
                 <th className="p-3.5">Paket &amp; Status</th>
                 <th className="p-3.5 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F0F0F0]">
-              {filteredTenants.map((t) => {
+              {pagedTenants.map((t) => {
                 const isActiveContext = activeTenantId === t.id;
                 const previewUrl = getTenantPreviewUrl(t);
                 return (
@@ -469,7 +481,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                         </span>
                         {t.id === 'default' && (
                           <span className="text-[10px] font-medium text-[#8C8C8C]">
-                            · Studio Utama
+                            · Tenant Utama
                           </span>
                         )}
                       </div>
@@ -575,7 +587,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                           }`}
                         >
                           <ArrowRightLeft className="w-3 h-3" />
-                          <span>{isActiveContext ? 'Sedang Aktif' : 'Kelola Studio Ini'}</span>
+                          <span>{isActiveContext ? 'Sedang Aktif' : 'Kelola Tenant Ini'}</span>
                         </button>
                         <button
                           type="button"
@@ -606,20 +618,28 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
               {filteredTenants.length === 0 && !isLoading && (
                 <tr>
                   <td colSpan={4} className="p-8 text-center text-xs text-[#8C8C8C]">
-                    Tidak ada studio tenant yang cocok dengan pencarian Anda.
+                    Tidak ada tenant bisnis yang cocok dengan pencarian Anda.
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
+        <AdminPaginationFooter
+          totalItems={filteredTenants.length}
+          startIdx={startIdx}
+          endIdx={endIdx}
+          currentPage={currentPage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+        />
       </div>
 
       {/* Multi-Domain Routing & DNS Guide */}
       <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-2.5 text-xs text-slate-600">
         <div className="flex items-center gap-2 text-[#262626] font-semibold text-sm">
           <Info className="w-4 h-4 text-[#1677FF]" />
-          <span>Panduan Menghubungkan Custom Domain &amp; Subdomain Studio</span>
+          <span>Panduan Menghubungkan Custom Domain &amp; Subdomain Tenant</span>
         </div>
         <ol className="list-decimal list-inside space-y-1 leading-relaxed text-[11px]">
           <li>
@@ -638,7 +658,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
           </li>
           <li>
             Untuk pengujian instan tanpa DNS, gunakan parameter query{' '}
-            <code className="font-mono text-slate-800">?tenant=&lt;slug&gt;</code> atau ganti studio aktif langsung dari header dashboard Super Admin.
+            <code className="font-mono text-slate-800">?tenant=&lt;slug&gt;</code> atau ganti tenant aktif langsung dari header dashboard Super Admin.
           </li>
         </ol>
       </div>
@@ -651,7 +671,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
               <div className="flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-[#1677FF]" />
                 <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
-                  {editingTenant ? `Edit Studio: ${editingTenant.name}` : 'Tambah Studio Tenant Baru'}
+                  {editingTenant ? `Edit Tenant: ${editingTenant.name}` : 'Tambah Tenant Baru'}
                 </h4>
               </div>
               <button
@@ -675,12 +695,12 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block font-semibold text-[#595959] mb-1">
-                    Nama Studio MUA *
+                    Nama Bisnis / Brand *
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="Contoh: Kirana Bridal Studio"
+                    placeholder="Contoh: Kirana Event & Kreatif"
                     value={formName}
                     onChange={(e) => {
                       const val = e.target.value;
@@ -755,11 +775,11 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
 
                 <div>
                   <label className="block font-semibold text-[#595959] mb-1">
-                    Email Owner Studio
+                    Email Owner Tenant
                   </label>
                   <input
                     type="email"
-                    placeholder="owner@kiranabridal.com"
+                    placeholder="owner@bisnisanda.com"
                     value={formOwnerEmail}
                     onChange={(e) => setFormOwnerEmail(e.target.value)}
                     className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] focus:outline-none focus:border-[#1677FF]"
@@ -782,7 +802,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-[#595959] mb-1">Status Studio</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Status Tenant</label>
                   <select
                     value={formStatus}
                     disabled={editingTenant?.id === 'default'}
@@ -812,7 +832,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                 <label className="block font-semibold text-[#595959] mb-1">Catatan Internal</label>
                 <input
                   type="text"
-                  placeholder="Catatan kontrak, jatuh tempo langganan, atau PIC studio..."
+                  placeholder="Catatan kontrak, jatuh tempo langganan, atau PIC bisnis..."
                   value={formNotes}
                   onChange={(e) => setFormNotes(e.target.value)}
                   className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] focus:outline-none focus:border-[#1677FF]"
@@ -822,7 +842,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
               {!editingTenant && (
                 <div className="p-3.5 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1] space-y-3">
                   <div className="font-semibold text-[#262626]">
-                    Buat Akun Owner Studio Sekaligus (Opsional)
+                    Buat Akun Owner Tenant Sekaligus (Opsional)
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <input
@@ -867,8 +887,8 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                   {isSaving
                     ? 'Menyimpan...'
                     : editingTenant
-                    ? 'Simpan Perubahan Studio'
-                    : 'Buat Studio Tenant'}
+                    ? 'Simpan Perubahan Tenant'
+                    : 'Buat Tenant Baru'}
                 </button>
               </div>
             </form>
@@ -886,7 +906,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
               </div>
               <div className="space-y-1">
                 <h4 className="text-sm font-semibold text-[#262626]">
-                  Hapus Studio Tenant &quot;{deleteTarget.name}&quot;?
+                  Hapus Tenant &quot;{deleteTarget.name}&quot;?
                 </h4>
                 <p className="text-slate-600 leading-relaxed">
                   Seluruh data pesanan, paket, transaksi kas, portofolio, dan akun tim milik tenant{' '}
@@ -908,7 +928,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                 onClick={handleConfirmDelete}
                 className="px-3.5 py-2 bg-[#CF1322] hover:bg-[#A8071A] disabled:opacity-60 text-white rounded-lg font-medium"
               >
-                {isDeleting ? 'Menghapus...' : 'Ya, Hapus Studio'}
+                {isDeleting ? 'Menghapus...' : 'Ya, Hapus Tenant'}
               </button>
             </div>
           </div>
@@ -939,10 +959,10 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
               <div className="p-3.5 rounded-xl bg-[#F6FFED] border border-[#B7EB8F] text-[#237804] space-y-1">
                 <div className="font-semibold flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-[#389E0D]" />
-                  <span>Studio &quot;{createdCredentialData.tenant.name}&quot; Berhasil Dibuat!</span>
+                  <span>Tenant &quot;{createdCredentialData.tenant.name}&quot; Berhasil Dibuat!</span>
                 </div>
                 <p className="text-[11px] text-slate-600">
-                  Berikut adalah rincian kredensial dan URL akses yang dapat dikirimkan kepada Owner studio.
+                  Berikut adalah rincian kredensial dan URL akses yang dapat dikirimkan kepada Owner bisnis.
                 </p>
               </div>
 
@@ -953,7 +973,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                     Domain: {createdCredentialData.tenant.primaryDomain || `${createdCredentialData.tenant.slug}.zyvora.my.id`}
                   </div>
                   <div className="text-slate-600 truncate">
-                    Login: {typeof window !== 'undefined' ? window.location.origin : ''}/?tenant={createdCredentialData.tenant.slug}/dashboard/
+                    Login: {typeof window !== 'undefined' ? window.location.origin : ''}/auth/login?tenant={createdCredentialData.tenant.slug}
                   </div>
                 </div>
                 <div className="p-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg space-y-1">
@@ -983,9 +1003,9 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                         domainUrl: createdCredentialData.tenant.primaryDomain
                           ? `https://${createdCredentialData.tenant.primaryDomain}`
                           : `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}`,
-                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}/dashboard/`,
-                        ownerName: createdCredentialData.ownerUser?.name || 'Owner Studio',
-                        ownerEmail: createdCredentialData.tenant.ownerEmail || createdCredentialData.ownerUser?.email || 'owner@studio.id',
+                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/auth/login?tenant=${encodeURIComponent(createdCredentialData.tenant.slug)}`,
+                        ownerName: createdCredentialData.ownerUser?.name || 'Owner',
+                        ownerEmail: createdCredentialData.tenant.ownerEmail || createdCredentialData.ownerUser?.email || 'owner@bisnisanda.id',
                         ownerPassword: createdCredentialData.password || '********',
                       }
                     )}
@@ -1007,9 +1027,9 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                         domainUrl: createdCredentialData.tenant.primaryDomain
                           ? `https://${createdCredentialData.tenant.primaryDomain}`
                           : `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}`,
-                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}/dashboard/`,
-                        ownerName: createdCredentialData.ownerUser?.name || 'Owner Studio',
-                        ownerEmail: createdCredentialData.tenant.ownerEmail || createdCredentialData.ownerUser?.email || 'owner@studio.id',
+                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/auth/login?tenant=${encodeURIComponent(createdCredentialData.tenant.slug)}`,
+                        ownerName: createdCredentialData.ownerUser?.name || 'Owner',
+                        ownerEmail: createdCredentialData.tenant.ownerEmail || createdCredentialData.ownerUser?.email || 'owner@bisnisanda.id',
                         ownerPassword: createdCredentialData.password || '********',
                       }
                     );
@@ -1036,9 +1056,9 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                           domainUrl: createdCredentialData.tenant.primaryDomain
                             ? `https://${createdCredentialData.tenant.primaryDomain}`
                             : `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}`,
-                          loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/?tenant=${createdCredentialData.tenant.slug}/dashboard/`,
-                          ownerName: createdCredentialData.ownerUser?.name || 'Owner Studio',
-                          ownerEmail: createdCredentialData.tenant.ownerEmail || createdCredentialData.ownerUser?.email || 'owner@studio.id',
+                          loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/auth/login?tenant=${encodeURIComponent(createdCredentialData.tenant.slug)}`,
+                          ownerName: createdCredentialData.ownerUser?.name || 'Owner',
+                          ownerEmail: createdCredentialData.tenant.ownerEmail || createdCredentialData.ownerUser?.email || 'owner@bisnisanda.id',
                           ownerPassword: createdCredentialData.password || '********',
                         }
                       )

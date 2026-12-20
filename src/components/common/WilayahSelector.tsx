@@ -335,7 +335,7 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
         <div className="flex items-center gap-2">
           <Navigation className={`w-4 h-4 ${isAdmin ? 'text-[#1677FF]' : 'text-amber-700'}`} />
           <span className={`text-xs font-semibold ${isAdmin ? 'text-[#262626]' : 'text-stone-900'}`}>
-            Pencarian Otomatis Wilayah Indonesia (API Kemendagri / Emsifa)
+            Pencarian Otomatis Wilayah Indonesia
           </span>
         </div>
         <span className={`text-[11px] ${isAdmin ? 'text-[#8C8C8C]' : 'text-stone-500'}`}>
@@ -457,7 +457,7 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
                 <Route className="w-3.5 h-3.5 shrink-0" />
                 <span>
                   Estimasi Jarak: ± {formatDistanceKm(activeDistanceKm)}
-                  {originLabel ? ` dari ${originLabel}` : ' dari studio'}
+                  {originLabel ? ` dari ${originLabel}` : ' dari lokasi bisnis'}
                 </span>
               </span>
             )}
@@ -475,7 +475,7 @@ export const WilayahSelector: React.FC<WilayahSelectorProps> = ({
 
       {!hasOriginCoords && isAdmin && (
         <p className="text-[11px] text-[#AD6800] bg-[#FFFBE6] border border-[#FFE58F] rounded-lg px-3 py-1.5">
-          Titik koordinat studio belum diatur. Lengkapi di menu <strong>Profil &amp; Alamat → Alamat &amp; Lokasi</strong> agar estimasi jarak otomatis terhitung.
+          Titik koordinat lokasi bisnis belum diatur. Lengkapi di menu <strong>Profil &amp; Alamat → Alamat &amp; Lokasi</strong> agar estimasi jarak otomatis terhitung.
         </p>
       )}
     </div>

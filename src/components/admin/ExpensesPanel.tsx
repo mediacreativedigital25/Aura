@@ -3,7 +3,14 @@ import { AuthUser, CashBankAccount, ExpenseItem } from '../../types/mua';
 import { formatRupiah } from '../../lib/fonnte';
 import { generateNextExpenseCode, sortByNewestCodeOrDate } from '../../lib/documentCodes';
 import { uploadMediaAsset } from '../../lib/imageUpload';
-import { AdminFilterToolbar, ADMIN_SELECT_CLS } from './AdminFilterToolbar';
+import { isSafeDisplayUrl } from '../../lib/safeUrl';
+import {
+  AdminFilterToolbar,
+  ADMIN_SELECT_CLS,
+  AdminPaginationFooter,
+  PageSizeOption,
+  paginateList,
+} from './AdminFilterToolbar';
 import { useConfirm } from '../common/ConfirmDialog';
 import {
   Receipt,
@@ -33,7 +40,7 @@ interface ExpensesPanelProps {
 }
 
 const EXPENSE_TYPES = [
-  'Operasional Studio',
+  'Operasional Bisnis',
   'Transportasi & Kurir',
   'Pembelian Kosmetik & Bahan',
   'Honor & Gaji Tim',
@@ -53,27 +60,7 @@ const ALLOWED_RECEIPT_MIME_TYPES = new Set([
 const MAX_RECEIPT_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 function isSafeReceiptUrl(rawUrl?: string): boolean {
-  const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return false;
-  if (/^\/api\/media\/r2\/[a-z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(trimmed) && !trimmed.includes('..')) {
-    return true;
-  }
-  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
-    return true;
-  }
-  if (/^data:application\/pdf;base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
-    return true;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    return (
-      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
-      !parsed.username &&
-      !parsed.password
-    );
-  } catch {
-    return false;
-  }
+  return isSafeDisplayUrl(rawUrl, { allowPdfDataUrl: true });
 }
 
 export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
@@ -89,6 +76,8 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(10);
+  const [page, setPage] = useState(1);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<ExpenseItem | null>(null);
@@ -114,7 +103,9 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return sortByNewestCodeOrDate(
       expenses.filter((exp) => {
-        const matchType = typeFilter === 'all' || exp.expenseType === typeFilter;
+        const normalizedExpType =
+          exp.expenseType === 'Operasional Studio' ? 'Operasional Bisnis' : exp.expenseType;
+        const matchType = typeFilter === 'all' || normalizedExpType === typeFilter;
         const matchStatus = statusFilter === 'all' || exp.status === statusFilter;
         const matchSearch =
           !q ||
@@ -127,6 +118,14 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
       (exp) => exp.expenseCode
     );
   }, [expenses, typeFilter, statusFilter, searchQuery]);
+
+  const {
+    pagedItems: pagedExpenses,
+    totalPages,
+    currentPage,
+    startIdx,
+    endIdx,
+  } = paginateList(filteredExpenses, pageSize, page);
 
   // Total amount calculated only from approved/paid expenses
   const totalExpenseAmount = useMemo(() => {
@@ -164,7 +163,11 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     if (!isOwnerOrSuperAdmin && isApprovedOrPaid) return;
     setEditingExpense(exp);
     setFormDate(exp.date);
-    setFormType(exp.expenseType || EXPENSE_TYPES[0]);
+    setFormType(
+      exp.expenseType === 'Operasional Studio'
+        ? 'Operasional Bisnis'
+        : exp.expenseType || EXPENSE_TYPES[0]
+    );
     setFormTitle(exp.title);
     setFormAmount(exp.amount);
     setFormAccountId(exp.cashAccountId || cashAccounts[0]?.id || '');
@@ -180,7 +183,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     if (!file) return;
     const mime = file.type.toLowerCase();
     if (!ALLOWED_RECEIPT_MIME_TYPES.has(mime)) {
-      setErrorBanner('Format file nota tidak didukung. Gunakan JPG, PNG, WebP, GIF, atau PDF.');
+      setErrorBanner('Format file nota tidak didukung. Gunakan JPG, PNG, GIF, atau PDF.');
       e.target.value = '';
       return;
     }
@@ -206,7 +209,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
         setErrorBanner(
           err instanceof Error
             ? err.message
-            : 'Gagal mengonversi gambar nota ke WebP dan mengunggah ke R2.'
+            : 'Gagal mengunggah gambar nota. Silakan coba lagi.'
         );
       } finally {
         setIsUploadingReceipt(false);
@@ -375,13 +378,19 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     <div className="space-y-4">
       <AdminFilterToolbar
         searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={(val) => {
+          setSearchQuery(val);
+          setPage(1);
+        }}
         searchPlaceholder="Cari kode pengeluaran, judul, atau keterangan..."
         filters={
           <>
             <select
               value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
+              onChange={(e) => {
+                setTypeFilter(e.target.value);
+                setPage(1);
+              }}
               className={ADMIN_SELECT_CLS}
               aria-label="Filter Jenis Pengeluaran"
             >
@@ -394,7 +403,10 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
             </select>
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+              }}
               className={ADMIN_SELECT_CLS}
               aria-label="Filter Status"
             >
@@ -405,11 +417,17 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
             </select>
           </>
         }
+        pageSize={pageSize}
+        onPageSizeChange={(sz) => {
+          setPageSize(sz);
+          setPage(1);
+        }}
         hasActiveFilters={hasFilters}
         onReset={() => {
           setSearchQuery('');
           setTypeFilter('all');
           setStatusFilter('all');
+          setPage(1);
         }}
         actions={
           <button
@@ -475,7 +493,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F0F0F0]">
-              {filteredExpenses.map((exp) => {
+              {pagedExpenses.map((exp) => {
                 const account = cashAccounts.find((a) => a.id === exp.cashAccountId);
                 const isPending = exp.status === 'pending';
 
@@ -625,6 +643,14 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
             </tbody>
           </table>
         </div>
+        <AdminPaginationFooter
+          totalItems={filteredExpenses.length}
+          startIdx={startIdx}
+          endIdx={endIdx}
+          currentPage={currentPage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+        />
       </div>
 
       {/* Add / Edit Expense Modal */}
@@ -743,7 +769,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                 <input
                   type="text"
                   required
-                  placeholder="Contoh: Pembelian Palette & Foundation Studio"
+                  placeholder="Contoh: Pembelian Perlengkapan & Bahan Operasional"
                   value={formTitle}
                   onChange={(e) => setFormTitle(e.target.value)}
                   className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
@@ -838,10 +864,10 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                     <Upload className="w-4 h-4 text-[#1677FF]" />
                     <span>
                       {isUploadingReceipt
-                        ? 'Mengonversi ke WebP & Mengunggah ke R2...'
+                        ? 'Mengunggah file nota...'
                         : formReceiptUrl
                         ? 'Ganti File Nota'
-                        : 'Pilih Gambar (Otomatis WebP → R2) / PDF Nota'}
+                        : 'Pilih Gambar / PDF Nota'}
                     </span>
                     <input
                       type="file"

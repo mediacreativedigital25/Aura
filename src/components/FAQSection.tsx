@@ -114,7 +114,7 @@ export const FAQSection: React.FC<FAQSectionProps> = ({
               className={`h-9 px-3.5 bg-stone-900 hover:bg-stone-800 text-white rounded-lg transition-colors whitespace-nowrap flex items-center gap-1.5 shadow-xs shrink-0 ${styles.buttonTextClass}`}
             >
               <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Chat WhatsApp Studio</span>
+              <span>Chat WhatsApp Resmi</span>
             </a>
           </div>
         )}

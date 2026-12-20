@@ -294,6 +294,50 @@ export interface MUAProfile {
   }[];
 }
 
+export type DocumentTemplateKind = 'invoice' | 'financialReport';
+export type DocumentPresetId = 'classic' | 'modern' | 'editorial' | 'compact';
+export type DocumentPaperSize = 'a4' | 'a5' | 'thermal80';
+export type DocumentFontFamily = 'sans' | 'serif' | 'dm' | 'mono';
+export type DocumentHeaderLayout = 'split' | 'centered' | 'minimal';
+
+export interface DocumentStyleTemplate {
+  preset: DocumentPresetId;
+  paperSize: DocumentPaperSize;
+  accentColor: string;
+  fontFamily: DocumentFontFamily;
+  headerLayout: DocumentHeaderLayout;
+  showLogo: boolean;
+  customLogoUrl?: string;
+  headerSubtitle?: string;
+  headerNote?: string;
+  showStamp: boolean;
+  stampUrl?: string;
+  stampLabel?: string;
+  showSignature: boolean;
+  signatureUrl?: string;
+  signerName?: string;
+  signerTitle?: string;
+  footerNote?: string;
+  showBankDetails: boolean;
+  showTerms: boolean;
+  showLineItemNotes: boolean;
+}
+
+export interface GlobalDocumentTemplatesConfig {
+  invoice: DocumentStyleTemplate;
+  financialReport: DocumentStyleTemplate;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface TenantDocumentTemplatesOverride {
+  useCustomInvoice?: boolean;
+  invoice?: Partial<DocumentStyleTemplate>;
+  useCustomFinancialReport?: boolean;
+  financialReport?: Partial<DocumentStyleTemplate>;
+  updatedAt?: string;
+}
+
 export interface IntegrationSettings {
   fonnteDevice: string;
   autoSendConfirmation: boolean;
@@ -303,6 +347,7 @@ export interface IntegrationSettings {
   reminderH1Template: string;
   reminderH0Template: string;
   messageTemplates?: Partial<MessageTemplatesMap>;
+  documentTemplatesOverride?: TenantDocumentTemplatesOverride;
   hasTenantFonnteToken?: boolean;
   tenantFonnteTokenMasked?: string;
   hasProviderFonnteToken?: boolean;
@@ -402,7 +447,23 @@ export interface SectionStyleConfig {
   textAlign?: SectionTextAlign;
 }
 
+export interface SeoConfig {
+  title?: string;
+  description?: string;
+  keywords?: string;
+  ogImage?: string;
+}
+
+export interface PlatformSeoConfig {
+  defaultOgImage?: string;
+  defaultTitleSuffix?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface HomepageConfig {
+  showClientAuth?: boolean;
+  seo?: SeoConfig;
   hero: {
     visible: boolean;
     kicker: string;
@@ -485,6 +546,7 @@ export interface HomepageConfig {
   };
   footer: {
     visible: boolean;
+    showAdminLink?: boolean;
     description: string;
     ctaButtonText: string;
     bottomNote: string;

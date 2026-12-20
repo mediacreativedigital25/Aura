@@ -95,7 +95,7 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
       setSelectedBooking(updated);
       setUploadNotice('Bukti transfer berhasil diunggah dan disimpan!');
     } catch {
-      setUploadNotice('Gagal mengunggah gambar. Gunakan format JPG/PNG/WebP.');
+      setUploadNotice('Gagal mengunggah gambar. Gunakan file gambar yang valid (JPG atau PNG).');
     } finally {
       setIsUploadingReceipt(false);
       e.target.value = '';
@@ -454,7 +454,7 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
                       </p>
                       <span className="text-[10px] text-emerald-700 font-semibold inline-flex items-center gap-1">
                         <Check className="w-3 h-3" />
-                        Tersimpan di Sistem Studio
+                        Tersimpan di Sistem
                       </span>
                     </div>
                   </div>

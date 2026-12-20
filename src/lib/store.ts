@@ -21,6 +21,10 @@ import {
   SectionStyleConfig,
   ExpenseItem,
   TenantSummary,
+  GlobalDocumentTemplatesConfig,
+  TenantDocumentTemplatesOverride,
+  DocumentTemplateKind,
+  PlatformSeoConfig,
 } from '../types/mua';
 import {
   INITIAL_PROFILE,
@@ -36,6 +40,12 @@ import {
   setActiveDocumentTenantCode,
 } from './documentCodes';
 import { mergeMessageTemplates } from './messageTemplates';
+import {
+  DEFAULT_GLOBAL_DOCUMENT_TEMPLATES,
+  resolveEffectiveDocumentTemplate,
+  sanitizeGlobalDocumentTemplatesConfig,
+  sanitizeTenantDocumentTemplatesOverride,
+} from './documentTemplates';
 import { sanitizeChangelogEntries } from '../data/changelogData';
 import { buildAuthHeaders, buildTenantHeaders, getAuthToken } from './authSession';
 
@@ -127,6 +137,16 @@ function mergeHomepageConfig(saved: Partial<HomepageConfig> | null): HomepageCon
     blog,
     faq,
     footer,
+    showClientAuth: saved.showClientAuth === true,
+    seo:
+      saved.seo && typeof saved.seo === 'object'
+        ? {
+            title: typeof saved.seo.title === 'string' ? saved.seo.title : '',
+            description: typeof saved.seo.description === 'string' ? saved.seo.description : '',
+            keywords: typeof saved.seo.keywords === 'string' ? saved.seo.keywords : '',
+            ogImage: typeof saved.seo.ogImage === 'string' ? saved.seo.ogImage : '',
+          }
+        : undefined,
   };
 }
 
@@ -215,6 +235,9 @@ function sanitizeSettings(raw: unknown): IntegrationSettings {
           : undefined,
     }),
     changelogs: sanitizeChangelogEntries(obj.changelogs),
+    documentTemplatesOverride: sanitizeTenantDocumentTemplatesOverride(
+      obj.documentTemplatesOverride
+    ),
   };
 }
 
@@ -227,6 +250,10 @@ let currentSchedule: ScheduleBlock[] = [];
 let currentProfile: MUAProfile = INITIAL_PROFILE;
 let currentSettings: IntegrationSettings = sanitizeSettings(INITIAL_SETTINGS);
 let currentHomepageConfig: HomepageConfig = INITIAL_HOMEPAGE_CONFIG;
+let currentGlobalDocumentTemplates: GlobalDocumentTemplatesConfig =
+  DEFAULT_GLOBAL_DOCUMENT_TEMPLATES;
+let currentPlatformSeo: PlatformSeoConfig = { defaultOgImage: '', defaultTitleSuffix: '' };
+let currentPublicTenantTemplateOverride: TenantDocumentTemplatesOverride | null = null;
 let currentCashAccounts: CashBankAccount[] = [];
 let currentPaymentTransactions: PaymentTransaction[] = [];
 let currentPromotions: Promotion[] = [];
@@ -266,7 +293,7 @@ async function syncToServerDirect(patch: Record<string, unknown>): Promise<boole
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         currentDbSyncError = String(
-          json?.error || `Gagal menyimpan perubahan ke database (HTTP ${res.status}).`
+          json?.error || 'Gagal menyimpan perubahan. Silakan coba lagi.'
         );
         if (res.status === 503) {
           currentDatabaseConnected = false;
@@ -283,7 +310,7 @@ async function syncToServerDirect(patch: Record<string, unknown>): Promise<boole
       currentDbSyncError =
         err instanceof Error
           ? err.message
-          : 'Koneksi ke server database terputus saat menyimpan perubahan.';
+          : 'Koneksi terputus saat menyimpan perubahan. Silakan coba lagi.';
       notifyStoreUpdated('db_sync_status');
       await store.hydrateFromServer(undefined, true);
       return false;
@@ -310,7 +337,7 @@ async function postPublicBookingToServer(booking: Booking): Promise<boolean> {
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       currentDbSyncError = String(
-        json?.error || `Gagal menyimpan pesanan ke database (HTTP ${res.status}).`
+        json?.error || 'Gagal menyimpan pesanan. Silakan coba lagi.'
       );
       if (res.status === 503) currentDatabaseConnected = false;
       notifyStoreUpdated('db_sync_status');
@@ -324,7 +351,7 @@ async function postPublicBookingToServer(booking: Booking): Promise<boolean> {
     return true;
   } catch (err: unknown) {
     currentDbSyncError =
-      err instanceof Error ? err.message : 'Gagal menghubungi server database pesanan.';
+      err instanceof Error ? err.message : 'Gagal terhubung saat mengirim pesanan. Periksa koneksi Anda.';
     notifyStoreUpdated('db_sync_status');
     await store.hydrateFromServer(undefined, true);
     return false;
@@ -347,7 +374,7 @@ async function postPublicReviewToServer(review: ClientReview): Promise<boolean> 
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       currentDbSyncError = String(
-        json?.error || `Gagal menyimpan ulasan ke database (HTTP ${res.status}).`
+        json?.error || 'Gagal menyimpan ulasan. Silakan coba lagi.'
       );
       if (res.status === 503) currentDatabaseConnected = false;
       notifyStoreUpdated('db_sync_status');
@@ -361,7 +388,7 @@ async function postPublicReviewToServer(review: ClientReview): Promise<boolean> 
     return true;
   } catch (err: unknown) {
     currentDbSyncError =
-      err instanceof Error ? err.message : 'Gagal menghubungi server database ulasan.';
+      err instanceof Error ? err.message : 'Gagal terhubung saat mengirim ulasan. Periksa koneksi Anda.';
     notifyStoreUpdated('db_sync_status');
     await store.hydrateFromServer(undefined, true);
     return false;
@@ -521,7 +548,7 @@ export const store = {
         if (!res.ok) {
           currentDatabaseConnected = false;
           currentDbSyncError = String(
-            json?.databaseError || json?.error || `Gagal membaca database (HTTP ${res.status}).`
+            json?.databaseError || json?.error || 'Gagal memuat data. Silakan muat ulang halaman.'
           );
           notifyStoreUpdated('db_sync_status');
           return;
@@ -530,7 +557,7 @@ export const store = {
         if (json?.databaseConnected === false) {
           currentDatabaseConnected = false;
           currentDbSyncError = String(
-            json?.databaseError || 'Database Supabase belum terhubung di server.'
+            json?.databaseError || 'Koneksi layanan data sedang tidak tersedia.'
           );
           notifyStoreUpdated('db_sync_status');
         } else {
@@ -605,13 +632,14 @@ export const store = {
               ...INITIAL_HOMEPAGE_CONFIG,
               footer: {
                 ...INITIAL_HOMEPAGE_CONFIG.footer,
-                copyrightText: `${currentTenant.name || 'Studio'}. Seluruh Hak Cipta Dilindungi.`,
+                copyrightText: `${currentTenant.name || 'Bisnis'}. Seluruh Hak Cipta Dilindungi.`,
               },
             };
           }
 
           if (prevTenantId !== currentTenant.id) {
             currentSettings = sanitizeSettings(INITIAL_SETTINGS);
+            currentPublicTenantTemplateOverride = null;
             notifyStoreUpdated('settings');
           }
 
@@ -635,6 +663,45 @@ export const store = {
           currentBookedSlots = null;
         }
         store.applyPulledSnapshot(serverData);
+
+        if (json?.globalDocumentTemplates && typeof json.globalDocumentTemplates === 'object') {
+          currentGlobalDocumentTemplates = sanitizeGlobalDocumentTemplatesConfig(
+            json.globalDocumentTemplates
+          );
+          notifyStoreUpdated('documentTemplates');
+        }
+
+        if (json?.platformSeo && typeof json.platformSeo === 'object') {
+          currentPlatformSeo = {
+            defaultOgImage:
+              typeof json.platformSeo.defaultOgImage === 'string'
+                ? json.platformSeo.defaultOgImage
+                : '',
+            defaultTitleSuffix:
+              typeof json.platformSeo.defaultTitleSuffix === 'string'
+                ? json.platformSeo.defaultTitleSuffix
+                : '',
+            updatedAt:
+              typeof json.platformSeo.updatedAt === 'string'
+                ? json.platformSeo.updatedAt
+                : undefined,
+            updatedBy:
+              typeof json.platformSeo.updatedBy === 'string'
+                ? json.platformSeo.updatedBy
+                : undefined,
+          };
+          notifyStoreUpdated('platformSeo');
+        }
+
+        if (
+          json?.tenantDocumentTemplatesOverride &&
+          typeof json.tenantDocumentTemplatesOverride === 'object'
+        ) {
+          currentPublicTenantTemplateOverride = sanitizeTenantDocumentTemplatesOverride(
+            json.tenantDocumentTemplatesOverride
+          );
+          notifyStoreUpdated('documentTemplates');
+        }
 
         if (typeof json?.appVersion === 'string' && json.appVersion.trim()) {
           currentAppVersion = json.appVersion.trim();
@@ -684,6 +751,10 @@ export const store = {
             reminderH0Template:
               serverTemplates?.reminder_h0?.content || baseSettings.reminderH0Template,
             messageTemplates: serverTemplates || baseSettings.messageTemplates,
+            documentTemplatesOverride:
+              json.integrations.documentTemplatesOverride ||
+              json.tenantDocumentTemplatesOverride ||
+              baseSettings.documentTemplatesOverride,
             changelogs: json.integrations.changelogs || baseSettings.changelogs,
           });
           currentSettings = mergedSettings;
@@ -691,10 +762,11 @@ export const store = {
             currentAppVersion = mergedSettings.changelogs[0].version;
           }
           notifyStoreUpdated('settings');
+          notifyStoreUpdated('documentTemplates');
         }
       } catch (err: unknown) {
         currentDbSyncError =
-          err instanceof Error ? err.message : 'Gagal menghubungi server aplikasi.';
+          err instanceof Error ? err.message : 'Gagal terhubung ke layanan aplikasi.';
         notifyStoreUpdated('db_sync_status');
       } finally {
         inFlightHydration = null;
@@ -893,14 +965,39 @@ export const store = {
   },
 
   getAppVersion: () => currentAppVersion,
+  getGlobalDocumentTemplates: () => currentGlobalDocumentTemplates,
+  setGlobalDocumentTemplates: (cfg: GlobalDocumentTemplatesConfig) => {
+    currentGlobalDocumentTemplates = sanitizeGlobalDocumentTemplatesConfig(cfg);
+    notifyStoreUpdated('documentTemplates');
+  },
+  getPlatformSeo: () => currentPlatformSeo,
+  setPlatformSeo: (cfg: PlatformSeoConfig) => {
+    currentPlatformSeo = {
+      defaultOgImage: typeof cfg?.defaultOgImage === 'string' ? cfg.defaultOgImage : '',
+      defaultTitleSuffix:
+        typeof cfg?.defaultTitleSuffix === 'string' ? cfg.defaultTitleSuffix : '',
+      updatedAt: cfg?.updatedAt,
+      updatedBy: cfg?.updatedBy,
+    };
+    notifyStoreUpdated('platformSeo');
+  },
+  getEffectiveDocumentTemplate: (kind: DocumentTemplateKind) => {
+    const override =
+      currentSettings.documentTemplatesOverride || currentPublicTenantTemplateOverride;
+    return resolveEffectiveDocumentTemplate(kind, currentGlobalDocumentTemplates, override);
+  },
   getSettings: () => currentSettings,
   saveSettings: (settings: IntegrationSettings) => {
     const cleaned = sanitizeSettings(settings);
     currentSettings = cleaned;
+    if (cleaned.documentTemplatesOverride) {
+      currentPublicTenantTemplateOverride = cleaned.documentTemplatesOverride;
+    }
     if (cleaned.changelogs?.[0]?.version) {
       currentAppVersion = cleaned.changelogs[0].version;
     }
     notifyStoreUpdated('settings');
+    notifyStoreUpdated('documentTemplates');
   },
 
   getHomepageConfig: () => currentHomepageConfig,
@@ -1162,6 +1259,9 @@ export function useMUAStore() {
   const [recentOrders, setRecentOrders] = useState<RecentOrderSummary[]>(store.getRecentOrders());
   const [expenses, setExpenses] = useState<ExpenseItem[]>(store.getExpenses());
   const [appVersion, setAppVersion] = useState<string>(store.getAppVersion());
+  const [globalDocumentTemplates, setGlobalDocumentTemplates] =
+    useState<GlobalDocumentTemplatesConfig>(store.getGlobalDocumentTemplates());
+  const [platformSeo, setPlatformSeo] = useState<PlatformSeoConfig>(store.getPlatformSeo());
   const [bookedSlots, setBookedSlots] = useState<BookedSlotSummary[] | null>(
     store.getBookedSlots()
   );
@@ -1190,6 +1290,8 @@ export function useMUAStore() {
       setRecentOrders([...store.getRecentOrders()]);
       setExpenses([...store.getExpenses()]);
       setAppVersion(store.getAppVersion());
+      setGlobalDocumentTemplates(store.getGlobalDocumentTemplates());
+      setPlatformSeo({ ...store.getPlatformSeo() });
       const nextSlots = store.getBookedSlots();
       setBookedSlots(nextSlots ? [...nextSlots] : null);
       setSyncStatus({ ...store.getSyncStatus() });
@@ -1223,6 +1325,8 @@ export function useMUAStore() {
     profile,
     settings,
     homepageConfig,
+    globalDocumentTemplates,
+    platformSeo,
     cashAccounts,
     paymentTransactions,
     promotions,
@@ -1312,13 +1416,13 @@ export async function lookupPublicOrder(
       ok: false,
       error: String(
         json?.error ||
-          'Pesanan tidak ditemukan di database. Pastikan Kode Order dan Nomor WhatsApp sesuai saat checkout.'
+          'Pesanan tidak ditemukan. Pastikan Kode Order dan Nomor WhatsApp sesuai saat checkout.'
       ),
     };
   } catch {
     return {
       ok: false,
-      error: 'Gagal menghubungi server database pesanan. Silakan coba beberapa saat lagi.',
+      error: 'Gagal terhubung untuk memeriksa pesanan. Silakan coba beberapa saat lagi.',
     };
   }
 }
@@ -1362,13 +1466,13 @@ export async function uploadPublicOrderReceipt(params: {
       ok: false,
       error: String(
         json?.error ||
-          'Gagal mengunggah bukti transfer ke database. Pastikan kode pesanan dan nomor WhatsApp sesuai.'
+          'Gagal mengunggah bukti transfer. Pastikan kode pesanan dan nomor WhatsApp sesuai.'
       ),
     };
   } catch {
     return {
       ok: false,
-      error: 'Gagal menghubungi server saat mengunggah bukti transfer.',
+      error: 'Gagal terhubung saat mengunggah bukti transfer. Silakan coba lagi.',
     };
   }
 }
@@ -1418,12 +1522,12 @@ export async function submitPublicOrderPaymentProof(params: {
     }
     return {
       ok: false,
-      error: String(json?.error || 'Gagal mengirim bukti pembayaran ke server.'),
+      error: String(json?.error || 'Gagal mengirim bukti pembayaran. Silakan coba lagi.'),
     };
   } catch {
     return {
       ok: false,
-      error: 'Gagal menghubungi server saat mengirim bukti pembayaran.',
+      error: 'Gagal terhubung saat mengirim bukti pembayaran. Silakan coba lagi.',
     };
   }
 }
@@ -1551,7 +1655,7 @@ export async function requestBookingCancellation(params: {
     }
     return { ok: false, error: String(json?.error || 'Gagal memproses pembatalan acara.') };
   } catch {
-    return { ok: false, error: 'Gagal menghubungi server untuk pembatalan acara.' };
+    return { ok: false, error: 'Gagal terhubung saat memproses pembatalan acara.' };
   }
 }
 
@@ -1630,7 +1734,7 @@ export async function reviewBookingCancellation(params: {
     }
     return { ok: false, error: String(json?.error || 'Gagal memproses approval pembatalan.') };
   } catch {
-    return { ok: false, error: 'Gagal menghubungi server untuk approval pembatalan.' };
+    return { ok: false, error: 'Gagal terhubung saat memproses persetujuan pembatalan.' };
   }
 }
 
@@ -1689,7 +1793,7 @@ export async function verifyPaymentTransaction(params: {
   } catch {
     return {
       ok: false,
-      error: 'Gagal menghubungi server saat memverifikasi pembayaran.',
+      error: 'Gagal terhubung saat memverifikasi pembayaran.',
     };
   }
 }

@@ -678,7 +678,6 @@ export interface ReservationFlowProps {
   isActive?: boolean;
   onClose?: () => void;
   onBackToList?: () => void;
-  backToListLabel?: string;
   packages: ServicePackage[];
   profile: MUAProfile;
   schedule: ScheduleBlock[];
@@ -692,8 +691,6 @@ export interface ReservationFlowProps {
   eventTypes?: EventTypeItem[];
   onBookingCreated: (booking: Booking) => void | boolean | Promise<boolean>;
   variant?: 'public' | 'admin';
-  pageTitle?: string;
-  pageSubtitle?: string;
 }
 
 export const ReservationFlow: React.FC<ReservationFlowProps> = ({
@@ -701,7 +698,6 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
   isActive = true,
   onClose,
   onBackToList,
-  backToListLabel = 'Kembali ke Daftar SO',
   packages,
   profile,
   schedule,
@@ -715,8 +711,6 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
   eventTypes,
   onBookingCreated,
   variant = 'public',
-  pageTitle,
-  pageSubtitle,
 }) => {
   const isAdmin = variant === 'admin';
   const isPage = mode === 'page';
@@ -1001,7 +995,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
       return;
     }
     if (isDateBlocked) {
-      setSubmitError('Maaf, tanggal yang Anda pilih sedang diblokir / libur di studio kami.');
+      setSubmitError('Maaf, tanggal yang Anda pilih sedang diblokir / libur.');
       return;
     }
     if (isDateFullyBooked) {
@@ -1151,7 +1145,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
 
       if (fonnteRes.status) {
         setFonnteStatusMessage(
-          'Notifikasi pesanan berhasil dikirim ke WhatsApp melalui Fonnte Gateway.'
+          'Notifikasi pesanan berhasil dikirim otomatis ke WhatsApp.'
         );
         newBooking.reminderStatus.confirmationSent = true;
         newBooking.reminderLogs?.push({
@@ -1162,7 +1156,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
           recipientPhone: newBooking.clientPhone,
           recipientName: newBooking.clientName,
           status: 'delivered',
-          snippet: `Notifikasi pesanan dibuat terkirim via Fonnte Server (${newBooking.soCode || newBooking.bookingCode})`,
+          snippet: `Notifikasi pesanan dibuat terkirim via WhatsApp otomatis (${newBooking.soCode || newBooking.bookingCode})`,
         });
       } else {
         setFonnteStatusMessage(
@@ -1171,7 +1165,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
       }
     } else if (settings.autoSendConfirmation && orderCreatedTpl.enabled) {
       setFonnteStatusMessage(
-        'Jadwal berhasil dicatat di server. Konfirmasi otomatis akan dikirim bila gateway WhatsApp aktif, atau gunakan tombol WhatsApp di bawah.'
+        'Jadwal berhasil dicatat. Konfirmasi otomatis akan dikirim bila layanan WhatsApp aktif, atau gunakan tombol WhatsApp di bawah.'
       );
     } else {
       setFonnteStatusMessage(
@@ -1183,7 +1177,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
     if (savedToDb === false) {
       setSubmitError(
         store.getSyncStatus().dbSyncError ||
-          'Gagal menyimpan reservasi ke database. Periksa koneksi dan coba lagi.'
+          'Gagal menyimpan reservasi. Periksa koneksi internet Anda dan coba lagi.'
       );
       setIsSubmitting(false);
       return;
@@ -1571,7 +1565,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
 
         {isDateBlocked && (
           <p className="text-[11px] px-3 py-2 rounded-lg bg-[#FFF1F0] border border-[#FFA39E] text-[#CF1322] font-medium">
-            Tanggal ini sedang diblokir di jadwal studio.
+            Tanggal ini sedang diblokir di kalender operasional.
           </p>
         )}
         {!isDateBlocked && isDateFullyBooked && (
@@ -2245,7 +2239,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
         <span>
           {isAdmin
             ? 'Kirim Rincian SO ke WhatsApp Client'
-            : 'Kirim Rincian ke WhatsApp Studio'}
+            : 'Kirim Rincian ke WhatsApp Resmi'}
         </span>
       </a>
     </div>
@@ -2312,29 +2306,6 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
   if (isPage) {
     return (
       <div className="space-y-4 text-xs">
-        {/* Page Header Card */}
-        <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-0.5 min-w-0">
-            <h2 className="text-base font-semibold text-[#262626] tracking-tight truncate">
-              {pageTitle || 'Buat Sales Order (SO) Baru'}
-            </h2>
-            <p className="text-[11px] text-[#8C8C8C]">
-              {pageSubtitle ||
-                'Isi data pemesan & jadwal acara terlebih dahulu, lalu tambahkan satu atau beberapa layanan.'}
-            </p>
-          </div>
-          {onBackToList && (
-            <button
-              type="button"
-              onClick={onBackToList}
-              className={`h-9 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0 transition-colors ${secondaryBtnCls}`}
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{backToListLabel}</span>
-            </button>
-          )}
-        </div>
-
         {/* Stepper Card */}
         <div className="bg-white rounded-xl border border-[#E6EBF1] px-5 py-3.5">
           {stepperBar}
