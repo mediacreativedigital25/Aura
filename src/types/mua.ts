@@ -38,7 +38,8 @@ export interface PackageAddon {
   name: string;
   price: number;
   description?: string;
-  division?: 'makeup' | 'decor' | 'all';
+  division?: string;
+  isActive?: boolean;
 }
 
 export interface CartItem {

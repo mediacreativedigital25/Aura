@@ -259,6 +259,7 @@ let currentPaymentTransactions: PaymentTransaction[] = [];
 let currentPromotions: Promotion[] = [];
 let currentServiceCategories: ServiceCategoryItem[] = [];
 let currentEventTypes: EventTypeItem[] = [];
+let currentPackageAddons: PackageAddon[] | undefined = undefined;
 let currentCart: CartItem[] = [];
 let currentRecentOrders: RecentOrderSummary[] = [];
 let currentExpenses: ExpenseItem[] = [];
@@ -273,6 +274,7 @@ let currentTenant: TenantSummary = {
   primaryDomain: '',
 };
 let currentTenantSuspended = false;
+let currentIsHydrated = false;
 
 let currentDatabaseConnected: boolean | null = null;
 let currentDbSyncError: string | null = null;
@@ -416,6 +418,7 @@ export interface StoreSnapshot {
   promotions?: Promotion[];
   serviceCategories?: ServiceCategoryItem[];
   eventTypes?: EventTypeItem[];
+  packageAddons?: PackageAddon[];
   expenses?: ExpenseItem[];
 }
 
@@ -425,7 +428,9 @@ let inFlightHydration: Promise<void> | null = null;
 let inFlightHasToken = false;
 
 export const store = {
-  getFullSnapshot: (): Required<Omit<StoreSnapshot, 'bookedSlots'>> => ({
+  getFullSnapshot: (): Required<Omit<StoreSnapshot, 'bookedSlots' | 'packageAddons'>> & {
+    packageAddons?: PackageAddon[];
+  } => ({
     packages: currentPackages,
     portfolio: currentPortfolio,
     reviews: currentReviews,
@@ -438,6 +443,7 @@ export const store = {
     promotions: currentPromotions,
     serviceCategories: currentServiceCategories,
     eventTypes: currentEventTypes,
+    packageAddons: currentPackageAddons,
     expenses: currentExpenses,
   }),
 
@@ -450,6 +456,7 @@ export const store = {
 
   getTenant: () => currentTenant,
   isTenantSuspended: () => currentTenantSuspended,
+  getIsHydrated: () => currentIsHydrated,
 
   clearDbSyncError: () => {
     currentDbSyncError = null;
@@ -508,6 +515,10 @@ export const store = {
     if (Array.isArray(data.eventTypes)) {
       currentEventTypes = data.eventTypes;
       notifyStoreUpdated('eventTypes');
+    }
+    if (Array.isArray(data.packageAddons)) {
+      currentPackageAddons = data.packageAddons;
+      notifyStoreUpdated('packageAddons');
     }
     if (Array.isArray(data.expenses)) {
       currentExpenses = data.expenses;
@@ -597,6 +608,7 @@ export const store = {
           currentPromotions = [];
           currentServiceCategories = [];
           currentEventTypes = [];
+          currentPackageAddons = undefined;
           currentExpenses = [];
           currentCart = [];
           currentRecentOrders = [];
@@ -653,6 +665,7 @@ export const store = {
           notifyStoreUpdated('promotions');
           notifyStoreUpdated('serviceCategories');
           notifyStoreUpdated('eventTypes');
+          notifyStoreUpdated('packageAddons');
           notifyStoreUpdated('expenses');
           notifyStoreUpdated('profile');
           notifyStoreUpdated('homepage');
@@ -769,6 +782,8 @@ export const store = {
           err instanceof Error ? err.message : 'Gagal terhubung ke layanan aplikasi.';
         notifyStoreUpdated('db_sync_status');
       } finally {
+        currentIsHydrated = true;
+        notifyStoreUpdated('hydration');
         inFlightHydration = null;
         inFlightHasToken = false;
       }
@@ -1109,6 +1124,13 @@ export const store = {
     void syncToServerDirect({ eventTypes });
   },
 
+  getPackageAddons: (): PackageAddon[] | undefined => currentPackageAddons,
+  savePackageAddons: (addons: PackageAddon[]) => {
+    currentPackageAddons = addons;
+    notifyStoreUpdated('packageAddons');
+    void syncToServerDirect({ packageAddons: addons });
+  },
+
   getCart: () => currentCart,
   saveCart: (items: CartItem[]) => {
     currentCart = items;
@@ -1255,6 +1277,9 @@ export function useMUAStore() {
     store.getServiceCategories()
   );
   const [eventTypes, setEventTypes] = useState<EventTypeItem[]>(store.getEventTypes());
+  const [packageAddons, setPackageAddons] = useState<PackageAddon[] | undefined>(
+    store.getPackageAddons()
+  );
   const [cart, setCart] = useState<CartItem[]>(store.getCart());
   const [recentOrders, setRecentOrders] = useState<RecentOrderSummary[]>(store.getRecentOrders());
   const [expenses, setExpenses] = useState<ExpenseItem[]>(store.getExpenses());
@@ -1268,6 +1293,7 @@ export function useMUAStore() {
   const [syncStatus, setSyncStatus] = useState(store.getSyncStatus());
   const [tenant, setTenant] = useState<TenantSummary>(store.getTenant());
   const [tenantSuspended, setTenantSuspended] = useState<boolean>(store.isTenantSuspended());
+  const [isHydrated, setIsHydrated] = useState<boolean>(store.getIsHydrated());
 
   useEffect(() => {
     store.hydrateFromServer();
@@ -1286,6 +1312,8 @@ export function useMUAStore() {
       setPromotions([...store.getPromotions()]);
       setServiceCategories([...store.getServiceCategories()]);
       setEventTypes([...store.getEventTypes()]);
+      const nextAddons = store.getPackageAddons();
+      setPackageAddons(nextAddons ? [...nextAddons] : undefined);
       setCart([...store.getCart()]);
       setRecentOrders([...store.getRecentOrders()]);
       setExpenses([...store.getExpenses()]);
@@ -1297,6 +1325,7 @@ export function useMUAStore() {
       setSyncStatus({ ...store.getSyncStatus() });
       setTenant({ ...store.getTenant() });
       setTenantSuspended(store.isTenantSuspended());
+      setIsHydrated(store.getIsHydrated());
     };
 
     const handleVisibility = () => {
@@ -1332,12 +1361,14 @@ export function useMUAStore() {
     promotions,
     serviceCategories,
     eventTypes,
+    packageAddons,
     cart,
     recentOrders,
     expenses,
     appVersion,
     tenant,
     tenantSuspended,
+    isHydrated,
     databaseConnected: syncStatus.databaseConnected,
     dbSyncError: syncStatus.dbSyncError,
     store,

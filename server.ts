@@ -2603,6 +2603,7 @@ async function startServer() {
           homepageConfig: db.homepageConfig,
           serviceCategories: db.serviceCategories || [],
           eventTypes: db.eventTypes || [],
+          packageAddons: db.packageAddons,
           promotions: activePublicPromotions,
           cashAccounts: publicBankAccounts,
           bookings: isClient ? clientBookings : undefined,
@@ -2664,6 +2665,9 @@ async function startServer() {
       }
       if (Array.isArray(body.eventTypes)) {
         patch.eventTypes = body.eventTypes;
+      }
+      if (Array.isArray(body.packageAddons)) {
+        patch.packageAddons = body.packageAddons;
       }
 
       const tid = req.effectiveTenantId || 'default';
@@ -2873,6 +2877,7 @@ async function startServer() {
           promotions: [],
           serviceCategories: [],
           eventTypes: [],
+          packageAddons: [],
           expenses: [],
         };
         await pushStoreToSupabase(creds.url, creds.serviceKey, emptyDb, tid);

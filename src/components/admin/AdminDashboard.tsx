@@ -18,6 +18,7 @@ import {
   Promotion,
   ServiceCategoryItem,
   EventTypeItem,
+  PackageAddon,
   MessageTemplateKey,
   ExpenseItem,
   TenantRecord,
@@ -33,6 +34,7 @@ import { PaymentPanel } from './PaymentPanel';
 import { ExpensesPanel } from './ExpensesPanel';
 import { PromotionsPanel } from './PromotionsPanel';
 import { PackageCatalogMetaPanel } from './PackageCatalogMetaPanel';
+import { PackageAddonsPanel } from './PackageAddonsPanel';
 import { ServiceCheckoutCatalogPanel } from './ServiceCheckoutCatalogPanel';
 import { MessageTemplatesPanel } from './MessageTemplatesPanel';
 import { ChangelogPanel } from './ChangelogPanel';
@@ -46,7 +48,7 @@ import { PlatformSeoSettingsCard } from './PlatformSeoSettingsCard';
 import { DashboardLoadingScreen } from './DashboardLoadingScreen';
 import { NotificationBell } from './NotificationBell';
 import { BookingCancelPage, ApprovalsPanel, getRefundPolicyLabel } from './CancellationPage';
-import { useConfirm } from '../common/ConfirmDialog';
+import { useConfirm, useToast } from '../common/ConfirmDialog';
 import {
   AdminFilterToolbar,
   AdminPaginationFooter,
@@ -209,8 +211,10 @@ interface AdminDashboardProps {
   onSavePromotions?: (promos: Promotion[]) => void;
   serviceCategories?: ServiceCategoryItem[];
   eventTypes?: EventTypeItem[];
+  packageAddons?: PackageAddon[];
   onSaveServiceCategories?: (categories: ServiceCategoryItem[]) => void;
   onSaveEventTypes?: (eventTypes: EventTypeItem[]) => void;
+  onSavePackageAddons?: (addons: PackageAddon[]) => void;
   expenses?: ExpenseItem[];
   onAddExpense?: (exp: ExpenseItem) => void;
   onUpdateExpense?: (exp: ExpenseItem) => void;
@@ -234,6 +238,7 @@ type TabType =
   | 'packages'
   | 'package-categories'
   | 'package-event-types'
+  | 'package-addons'
   | 'portfolio'
   | 'reviews'
   | 'settings-profile'
@@ -282,6 +287,7 @@ function mapUrlToTab(slug: string): TabType | null {
   if (s === 'paket' || s === 'packages') return 'packages';
   if (s === 'kategori-paket' || s === 'package-categories') return 'package-categories';
   if (s === 'jenis-acara' || s === 'package-event-types') return 'package-event-types';
+  if (s === 'addon-layanan' || s === 'add-on' || s === 'addon' || s === 'package-addons') return 'package-addons';
   if (s === 'portofolio' || s === 'portfolio') return 'portfolio';
   if (s === 'ulasan' || s === 'reviews') return 'reviews';
   if (s === 'tenant' || s === 'tenants' || s === 'multi-domain' || s === 'settings-tenants') return 'settings-tenants';
@@ -318,7 +324,7 @@ function mapUrlToTab(slug: string): TabType | null {
   const validTabs: TabType[] = [
     'overview', 'sales-new', 'sales-create', 'bookings', 'invoices', 'promotions',
     'payment-bills', 'payment-receive', 'payment-cashbank', 'payment-reports', 'payment-expenses', 'approvals',
-    'schedule', 'packages', 'package-categories', 'package-event-types',
+    'schedule', 'packages', 'package-categories', 'package-event-types', 'package-addons',
     'portfolio', 'reviews', 'settings-profile', 'settings-homepage',
     'settings-users', 'settings-templates', 'settings-documents', 'settings-subscription', 'subscription-active', 'subscription-packages', 'subscription-bills', 'subscription-history', 'subscription-contract', 'settings-tenants', 'super-admin-services', 'super-admin-invoices', 'super-admin-contracts', 'super-admin-customizer', 'settings-changelog', 'settings', 'account-security',
     'client-bookings', 'client-reviews', 'client-services'
@@ -344,6 +350,7 @@ function mapTabToUrl(tab: TabType): string {
   if (tab === 'packages') return 'paket';
   if (tab === 'package-categories') return 'kategori-paket';
   if (tab === 'package-event-types') return 'jenis-acara';
+  if (tab === 'package-addons') return 'addon-layanan';
   if (tab === 'portfolio') return 'portofolio';
   if (tab === 'reviews') return 'ulasan';
   if (tab === 'settings-changelog') return 'changelog';
@@ -402,7 +409,8 @@ function getMenuGroupForTab(
   if (
     tab === 'packages' ||
     tab === 'package-categories' ||
-    tab === 'package-event-types'
+    tab === 'package-event-types' ||
+    tab === 'package-addons'
   ) {
     return 'packages';
   }
@@ -487,8 +495,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onSavePromotions,
   serviceCategories = [],
   eventTypes = [],
+  packageAddons,
   onSaveServiceCategories,
   onSaveEventTypes,
+  onSavePackageAddons,
   expenses = [],
   onAddExpense,
   onUpdateExpense,
@@ -496,6 +506,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   // Authentication State in memory + restored from HttpOnly server cookie via /api/auth/me
   const confirm = useConfirm();
+  const toast = useToast();
   const [authToken, setAuthToken] = useState<string | null>(() => getAuthToken());
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getAuthUser());
   const [isCheckingSession, setIsCheckingSession] = useState<boolean>(
@@ -876,8 +887,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [pkgName, setPkgName] = useState<string>('');
   const [pkgCategory, setPkgCategory] = useState<ServicePackage['category']>('wedding');
   const [pkgDivision, setPkgDivision] = useState<string>('makeup');
-  const [pkgPrice, setPkgPrice] = useState<number>(3500000);
-  const [pkgDuration, setPkgDuration] = useState<number>(3);
+  const [pkgPrice, setPkgPrice] = useState<number>(0);
+  const [pkgDuration, setPkgDuration] = useState<number | ''>('');
   const [pkgDescription, setPkgDescription] = useState<string>('');
   const [pkgInclusions, setPkgInclusions] = useState<string[]>(['']);
   const [pkgImage, setPkgImage] = useState<string>('');
@@ -1210,6 +1221,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Save Fonnte automation toggles (token stays strictly in server env)
   const handleSaveFonnteAutomation = async () => {
     if (!authToken) return;
+    const ok = await confirm({
+      title: 'Simpan Pengaturan Otomasi WhatsApp?',
+      description: 'Pengaturan kirim otomatis WhatsApp (Fonnte) akan disimpan.',
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
     setFonnteBusy(true);
     setFonnteSaveNotice('');
     try {
@@ -1240,7 +1259,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        setFonnteStatus(data.error || 'Gagal menyimpan pengaturan otomasi WhatsApp.');
+        const msg = data.error || 'Gagal menyimpan pengaturan otomasi WhatsApp.';
+        setFonnteStatus(msg);
+        toast.error(msg);
         return;
       }
       if (data.env) setEnvDiagnostics(data.env);
@@ -1251,10 +1272,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         autoSendReminderH1,
         messageTemplates: mergedTemplates,
       });
-      setFonnteSaveNotice('Pengaturan otomasi WhatsApp berhasil disimpan.');
+      const successMsg = 'Pengaturan otomasi WhatsApp berhasil disimpan.';
+      setFonnteSaveNotice(successMsg);
+      toast.success(successMsg);
       setTimeout(() => setFonnteSaveNotice(''), 3000);
     } catch {
-      setFonnteStatus('Gagal terhubung ke layanan aplikasi.');
+      const msg = 'Gagal terhubung ke layanan aplikasi.';
+      setFonnteStatus(msg);
+      toast.error(msg);
     } finally {
       setFonnteBusy(false);
     }
@@ -1327,8 +1352,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Save Supabase config to server & settings
-  const handleSaveSupabase = async (nextAutoSync = supabaseSyncEnabled) => {
+  const handleSaveSupabase = async (nextAutoSync = supabaseSyncEnabled, skipConfirm = false) => {
     if (!authToken) return;
+    if (!skipConfirm) {
+      const ok = await confirm({
+        title: 'Simpan Konfigurasi Supabase?',
+        description: 'Pengaturan URL dan kunci koneksi database Supabase akan disimpan.',
+        confirmLabel: 'Ya, Simpan',
+        cancelLabel: 'Tidak',
+        variant: 'primary',
+      });
+      if (!ok) return;
+    }
     setSupabaseBusy(true);
     setSupabaseStatus('Menyimpan konfigurasi Supabase...');
     try {
@@ -1344,7 +1379,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        setSupabaseStatus(data.error || 'Gagal menyimpan konfigurasi Supabase.');
+        const msg = data.error || 'Gagal menyimpan konfigurasi Supabase.';
+        setSupabaseStatus(msg);
+        toast.error(msg);
         return;
       }
       if (data.env) setEnvDiagnostics(data.env);
@@ -1354,10 +1391,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         supabaseAnonKey: data.config?.supabaseAnonKey ?? supabaseAnonKey,
         supabaseSyncEnabled: Boolean(nextAutoSync),
       });
-      setSupabaseStatus('Konfigurasi Database Supabase berhasil disimpan.');
+      const successMsg = 'Konfigurasi Database Supabase berhasil disimpan.';
+      setSupabaseStatus(successMsg);
+      toast.success(successMsg);
       await store.hydrateFromServer(authToken, true);
     } catch {
-      setSupabaseStatus('Gagal terhubung ke server saat menyimpan konfigurasi.');
+      const msg = 'Gagal terhubung ke server saat menyimpan konfigurasi.';
+      setSupabaseStatus(msg);
+      toast.error(msg);
     } finally {
       setSupabaseBusy(false);
     }
@@ -1442,6 +1483,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Save R2 config to server & settings
   const handleSaveR2 = async () => {
     if (!authToken) return;
+    const ok = await confirm({
+      title: 'Simpan Konfigurasi Cloudflare R2?',
+      description: 'Pengaturan bucket penyimpanan media Cloudflare R2 akan disimpan.',
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
     setR2Busy(true);
     setR2Status('Menyimpan konfigurasi Cloudflare R2...');
     try {
@@ -1457,7 +1506,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        setR2Status(data.error || 'Gagal menyimpan konfigurasi R2.');
+        const msg = data.error || 'Gagal menyimpan konfigurasi R2.';
+        setR2Status(msg);
+        toast.error(msg);
         return;
       }
       if (data.env) setEnvDiagnostics(data.env);
@@ -1467,9 +1518,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         r2BucketName: data.config?.r2BucketName ?? r2Bucket,
         r2PublicDomain: data.config?.r2PublicDomain ?? r2PublicDomain,
       });
-      setR2Status('Pengaturan Cloudflare R2 berhasil disimpan.');
+      const successMsg = 'Pengaturan Cloudflare R2 berhasil disimpan.';
+      setR2Status(successMsg);
+      toast.success(successMsg);
     } catch {
-      setR2Status('Gagal menyimpan konfigurasi R2.');
+      const msg = 'Gagal menyimpan konfigurasi R2.';
+      setR2Status(msg);
+      toast.error(msg);
     } finally {
       setR2Busy(false);
     }
@@ -1507,13 +1562,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Save Package Handler
-  const handleSavePackage = (e: React.FormEvent) => {
+  const handleSavePackage = async (e: React.FormEvent) => {
     e.preventDefault();
+    const ok = await confirm({
+      title: editingPkg ? `Simpan Perubahan Paket "${pkgName.trim()}"?` : `Simpan Paket Baru "${pkgName.trim()}"?`,
+      description: 'Data paket layanan dan daftar harga akan disimpan ke katalog.',
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
+
     const inclusions = pkgInclusions
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
 
-    const downPaymentMin = Math.round(pkgPrice * 0.3);
+    const numPrice = Math.max(0, Number(pkgPrice) || 0);
+    const numDuration = Number(pkgDuration) || 0;
+    const downPaymentMin = Math.round(numPrice * 0.3);
 
     if (editingPkg) {
       onUpdatePackage({
@@ -1521,27 +1587,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         name: pkgName,
         category: pkgCategory,
         serviceDivision: pkgDivision,
-        price: pkgPrice,
-        durationHours: pkgDuration,
+        price: numPrice,
+        durationHours: numDuration,
         description: pkgDescription,
         inclusions: inclusions.length > 0 ? inclusions : editingPkg.inclusions,
         downPaymentMin,
         image: pkgImage.trim() || undefined,
       });
+      toast.success(`Paket "${pkgName.trim()}" berhasil disimpan.`);
     } else {
       const newPkg: ServicePackage = {
         id: `pkg-${Date.now()}`,
         name: pkgName,
         category: pkgCategory,
         serviceDivision: pkgDivision,
-        price: pkgPrice,
-        durationHours: pkgDuration,
+        price: numPrice,
+        durationHours: numDuration,
         downPaymentMin,
         description: pkgDescription,
         inclusions: inclusions.length > 0 ? inclusions : ['Full Complexion Flawless', 'Hair/Hijab Styling'],
         image: pkgImage.trim() || undefined,
       };
       onAddPackage(newPkg);
+      toast.success(`Paket baru "${pkgName.trim()}" berhasil disimpan.`);
     }
 
     setPackageModalOpen(false);
@@ -1549,8 +1617,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Save Portfolio Handler
-  const handleSavePortfolio = (e: React.FormEvent) => {
+  const handleSavePortfolio = async (e: React.FormEvent) => {
     e.preventDefault();
+    const ok = await confirm({
+      title: `Simpan Karya Portofolio "${portTitle.trim()}"?`,
+      description: 'Foto dan detail karya portofolio akan ditampilkan pada galeri publik.',
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
+
     const products = portProducts
       .split(',')
       .map((s) => s.trim())
@@ -1572,6 +1649,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
 
     onAddPortfolio(newItem);
+    toast.success(`Portofolio "${portTitle.trim()}" berhasil disimpan.`);
     setPortfolioModalOpen(false);
     setPortTitle('');
     setPortClient('');
@@ -1580,14 +1658,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Block Schedule Handler
-  const handleAddBlock = (e: React.FormEvent) => {
+  const handleAddBlock = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!blockDate || !blockReason) return;
+    const ok = await confirm({
+      title: 'Simpan Blokir Tanggal?',
+      description: `Tanggal ${formatIndonesianDate(blockDate)} akan diblokir ("${blockReason}") sehingga tidak bisa dipesan klien.`,
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
     onAddScheduleBlock({
       date: blockDate,
       reason: blockReason,
       isFullDayBlocked: true,
     });
+    toast.success('Blokir tanggal berhasil disimpan.');
     setBlockDate('');
     setBlockReason('');
   };
@@ -1895,6 +1982,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'packages',
         'package-categories',
         'package-event-types',
+        'package-addons',
         'portfolio',
         'reviews',
         'settings-profile',
@@ -1938,6 +2026,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'packages',
         'package-categories',
         'package-event-types',
+        'package-addons',
         'portfolio',
         'reviews',
         'settings-changelog',
@@ -2434,7 +2523,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
                     effectiveTab === 'packages' ||
                     effectiveTab === 'package-categories' ||
-                    effectiveTab === 'package-event-types'
+                    effectiveTab === 'package-event-types' ||
+                    effectiveTab === 'package-addons'
                       ? 'bg-slate-100/80 text-slate-900 font-semibold'
                       : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                   }`}
@@ -2444,7 +2534,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       className={`w-4 h-4 ${
                         effectiveTab === 'packages' ||
                         effectiveTab === 'package-categories' ||
-                        effectiveTab === 'package-event-types'
+                        effectiveTab === 'package-event-types' ||
+                        effectiveTab === 'package-addons'
                           ? 'text-[#1677FF]'
                           : 'text-slate-400 group-hover:text-[#1677FF]'
                       }`}
@@ -2528,6 +2619,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         }`}
                       />
                       <span>Jenis Acara</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('package-addons');
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                        effectiveTab === 'package-addons'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                      }`}
+                    >
+                      <Sparkles
+                        className={`w-3.5 h-3.5 ${
+                          effectiveTab === 'package-addons'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>Add On Layanan</span>
                     </button>
                   </div>
                 </div>
@@ -3480,6 +3593,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Kategori Paket' };
                 case 'package-event-types':
                   return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Jenis Acara' };
+                case 'package-addons':
+                  return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Add On Layanan' };
                 case 'settings-profile':
                   return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Profil & Alamat' };
                 case 'settings-homepage':
@@ -5798,7 +5913,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </div>
                               <button
                                 type="button"
-                                onClick={() => onRemoveScheduleBlock(selectedDayBlock.date)}
+                                onClick={async () => {
+                                  const ok = await confirm({
+                                    title: 'Hapus Blokir Tanggal?',
+                                    description: `Blokir tanggal ${formatIndonesianDate(selectedDayBlock.date)} akan dihapus dan jadwal kembali tersedia.`,
+                                    confirmLabel: 'Ya, Hapus',
+                                    cancelLabel: 'Tidak',
+                                    variant: 'danger',
+                                  });
+                                  if (!ok) return;
+                                  onRemoveScheduleBlock(selectedDayBlock.date);
+                                  toast.success('Blokir tanggal berhasil dihapus.');
+                                }}
                                 className="text-[11px] font-medium text-[#CF1322] underline hover:no-underline shrink-0"
                               >
                                 Buka Blokir
@@ -6092,7 +6218,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </span>
                               </div>
                               <button
-                                onClick={() => onRemoveScheduleBlock(blk.date)}
+                                type="button"
+                                onClick={async () => {
+                                  const ok = await confirm({
+                                    title: 'Hapus Blokir Tanggal?',
+                                    description: `Blokir tanggal ${formatIndonesianDate(blk.date)} (${blk.reason}) akan dihapus.`,
+                                    confirmLabel: 'Ya, Hapus',
+                                    cancelLabel: 'Tidak',
+                                    variant: 'danger',
+                                  });
+                                  if (!ok) return;
+                                  onRemoveScheduleBlock(blk.date);
+                                  toast.success('Blokir tanggal berhasil dihapus.');
+                                }}
                                 className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] rounded-lg hover:bg-[#FFF1F0] transition-colors shrink-0"
                                 title="Buka blokir tanggal ini"
                               >
@@ -6215,8 +6353,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               ? packageDivisionFilter
                               : serviceCategories[0]?.id || 'makeup'
                           );
-                          setPkgPrice(3500000);
-                          setPkgDuration(3);
+                          setPkgPrice(0);
+                          setPkgDuration('');
                           setPkgDescription('');
                           setPkgInclusions(['']);
                           setPkgImage('');
@@ -6337,6 +6475,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           });
                                         }
                                         onDeletePackage(pkg.id);
+                                        toast.success(`Paket "${pkg.name}" berhasil dihapus.`);
                                       }}
                                       className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0] rounded-md transition-colors"
                                       title="Hapus Paket"
@@ -6412,6 +6551,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setPackageEventFilter(eventId);
                     setActiveTab('packages');
                   }}
+                />
+              )}
+
+              {/* TAB 4D: ADD ON LAYANAN */}
+              {effectiveTab === 'package-addons' && (
+                <PackageAddonsPanel
+                  addons={packageAddons}
+                  categories={serviceCategories}
+                  onSaveAddons={
+                    onSavePackageAddons || ((addons) => store.savePackageAddons(addons))
+                  }
                 />
               )}
 
@@ -6563,6 +6713,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     });
                                   }
                                   onDeletePortfolio(item.id);
+                                  toast.success(`Portofolio "${item.title}" berhasil dihapus.`);
                                 }}
                                 className="text-[#8C8C8C] hover:text-[#CF1322] p-1"
                                 title="Hapus portofolio"
@@ -6752,6 +6903,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 });
                                 if (!ok) return;
                                 onDeleteReview(rev.id);
+                                toast.success(`Ulasan dari "${rev.clientName}" berhasil dihapus.`);
                               }}
                               className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded"
                             >
@@ -6990,29 +7142,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         const json = await res.json().catch(() => ({}));
                         if (!res.ok) {
                           onUpdateSettings(previous);
+                          const msg = String(
+                            json?.error ||
+                              'Gagal menyimpan changelog ke server. Pastikan koneksi database aktif.'
+                          );
                           setChangelogSaveNotice({
                             type: 'error',
-                            text: String(
-                              json?.error ||
-                                'Gagal menyimpan changelog ke server. Pastikan koneksi database aktif.'
-                            ),
+                            text: msg,
                           });
+                          toast.error(msg);
                           return;
                         }
                         if (json?.config?.changelogs) {
                           onUpdateSettings({ ...nextSettings, changelogs: json.config.changelogs });
                         }
+                        const successMsg = 'Changelog berhasil disimpan ke server.';
                         setChangelogSaveNotice({
                           type: 'success',
-                          text: 'Changelog berhasil disimpan ke server.',
+                          text: successMsg,
                         });
+                        toast.success(successMsg);
                         setTimeout(() => setChangelogSaveNotice(null), 3500);
                       } catch {
                         onUpdateSettings(previous);
+                        const msg = 'Gagal menghubungi server saat menyimpan changelog.';
                         setChangelogSaveNotice({
                           type: 'error',
-                          text: 'Gagal menghubungi server saat menyimpan changelog.',
+                          text: msg,
                         });
+                        toast.error(msg);
                       }
                     }}
                     canManage={currentUser.role === 'Super Admin'}
@@ -7102,7 +7260,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           onChange={(e) => {
                             const checked = e.target.checked;
                             setSupabaseSyncEnabled(checked);
-                            handleSaveSupabase(checked);
+                            handleSaveSupabase(checked, true);
                           }}
                           className="rounded border-[#D9D9D9] text-[#262626] focus:ring-[#1677FF]/25"
                         />
@@ -7914,7 +8072,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     min={0}
                     step="50000"
                     value={pkgPrice}
-                    onChange={(e) => setPkgPrice(Number(e.target.value))}
+                    onChange={(e) => setPkgPrice(Math.max(0, Number(e.target.value)))}
                     className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
                   />
                 </div>
@@ -7923,11 +8081,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <label className="block font-semibold text-[#595959] mb-1">Durasi (Jam)</label>
                   <input
                     type="number"
-                    min={1}
+                    min={0}
                     max={24}
+                    placeholder="Kosongkan jika fleksibel"
                     value={pkgDuration}
-                    onChange={(e) => setPkgDuration(Math.max(1, Number(e.target.value)))}
-                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
+                    onChange={(e) =>
+                      setPkgDuration(e.target.value === '' ? '' : Number(e.target.value))
+                    }
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums placeholder:text-[#BFBFBF]"
                   />
                 </div>
               </div>
@@ -8284,8 +8445,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
 
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
+                const ok = await confirm({
+                  title: 'Simpan Perubahan Data Pesanan?',
+                  description: `Perubahan data reservasi untuk "${editingBookingData.clientName}" akan disimpan.`,
+                  confirmLabel: 'Ya, Simpan',
+                  cancelLabel: 'Tidak',
+                  variant: 'primary',
+                });
+                if (!ok) return;
                 const cat = resolveBookingCategory(editingBookingData);
                 const extraCount = Math.max(0, editingBookingData.additionalMakeupCount ?? 0);
                 const decorAmt = hasDecorActive && cat === 'makeup' ? 0 : Math.max(0, editingBookingData.decorPrice || 0);
@@ -8320,6 +8489,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setSelectedInvoiceDetail(finalUpdated);
                 }
                 setEditingBookingData(null);
+                toast.success('Perubahan data pesanan berhasil disimpan.');
               }}
               className="p-6 overflow-y-auto flex-1 space-y-3"
             >

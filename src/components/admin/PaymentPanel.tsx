@@ -32,7 +32,7 @@ import {
 import { getDocumentPaperMeta, triggerIsolatedDocumentPrint } from '../../lib/documentTemplates';
 import { DocumentPrintPortal, FinancialReportPaper } from '../common/PrintableDocumentTemplates';
 import { readAndCompressImage, uploadMediaAsset } from '../../lib/imageUpload';
-import { useConfirm } from '../common/ConfirmDialog';
+import { useConfirm, useToast } from '../common/ConfirmDialog';
 import {
   Wallet,
   Landmark,
@@ -132,6 +132,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   onSwitchToReceive,
 }) => {
   const confirm = useConfirm();
+  const toast = useToast();
   const [reportTemplate, setReportTemplate] = useState(
     () => store.getEffectiveDocumentTemplate('financialReport').template
   );
@@ -303,7 +304,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     );
   };
 
-  const handleSubmitReceivePayment = (e: React.FormEvent) => {
+  const handleSubmitReceivePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     const booking = activeBookings.find((b) => b.id === selectedBookingId);
     const account = cashAccounts.find((a) => a.id === payAccountId) || cashAccounts[0];
@@ -313,6 +314,15 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     const appliedAmount = Math.min(payAmount, remaining > 0 ? remaining : payAmount);
     const nextDpPaid = booking.dpPaid + appliedAmount;
     const isPaidInFull = nextDpPaid >= booking.totalPrice;
+
+    const ok = await confirm({
+      title: 'Simpan Catatan Pembayaran?',
+      description: `Pembayaran dari ${booking.clientName} sebesar ${formatRupiah(appliedAmount)} akan dicatat ke akun "${account.name}".`,
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
 
     const receiptCode = generateNextReceiptCode('BY', paymentTransactions, payDate);
     const tx: PaymentTransaction = {
@@ -342,9 +352,9 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     });
 
     setReceiveModalOpen(false);
-    setReceiveNotice(
-      `Pembayaran ${receiptCode} sebesar ${formatRupiah(appliedAmount)} masuk ke ${account.name} berhasil dicatat.`
-    );
+    const msg = `Pembayaran ${receiptCode} sebesar ${formatRupiah(appliedAmount)} masuk ke ${account.name} berhasil dicatat.`;
+    setReceiveNotice(msg);
+    toast.success('Pembayaran berhasil disimpan.');
     setTimeout(() => setReceiveNotice(''), 4500);
   };
 
@@ -413,9 +423,17 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     }
   };
 
-  const handleCreateAccount = (e: React.FormEvent) => {
+  const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAccName.trim()) return;
+    const ok = await confirm({
+      title: `Simpan Akun "${newAccName.trim()}"?`,
+      description: 'Akun kas/bank/QRIS baru akan ditambahkan ke daftar akun pembayaran.',
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
     const isCheckoutType = newAccType === 'bank' || newAccType === 'qris';
     onAddCashAccount({
       id: `acc-${Date.now()}`,
@@ -428,6 +446,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       showInCheckout: isCheckoutType ? newAccShowInCheckout : false,
       qrisImageUrl: newAccType === 'qris' && newAccQrisImageUrl ? newAccQrisImageUrl : undefined,
     });
+    toast.success(`Akun "${newAccName.trim()}" berhasil disimpan.`);
     setAccountModalOpen(false);
     setNewAccName('');
     setNewAccNumber('');
@@ -438,10 +457,18 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     setQrisUploadError('');
   };
 
-  const handleSubmitMutation = (e: React.FormEvent) => {
+  const handleSubmitMutation = async (e: React.FormEvent) => {
     e.preventDefault();
     const account = cashAccounts.find((a) => a.id === mutAccountId) || cashAccounts[0];
     if (!account || mutAmount <= 0) return;
+    const ok = await confirm({
+      title: 'Simpan Catatan Mutasi?',
+      description: `Mutasi ${mutDirection === 'in' ? 'uang masuk' : 'uang keluar'} sebesar ${formatRupiah(mutAmount)} pada akun "${account.name}" akan dicatat.`,
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
     const receiptCode = generateNextReceiptCode('KB', paymentTransactions, mutDate);
     onAddPaymentTransaction({
       id: `pay-${Date.now()}`,
@@ -456,6 +483,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       notes: mutNotes.trim() || (mutDirection === 'in' ? 'Pemasukan kas/bank' : 'Pengeluaran operasional'),
       createdAt: new Date().toISOString(),
     });
+    toast.success(`Mutasi ${receiptCode} berhasil disimpan.`);
     setMutationModalOpen(false);
     setMutAmount(0);
     setMutNotes('');
@@ -951,11 +979,13 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
             setReceiveNotice(
               `Pembayaran ${tx.receiptCode} (${formatRupiah(finalAmount)}) berhasil di-approve dan masuk ke kas.${blNote}${waSuffix}`
             );
+            toast.success(`Pembayaran ${tx.receiptCode} berhasil di-approve.`);
           } else {
             const waSuffix = res.clientNotified
               ? ' Info penolakan telah dikirim ke WhatsApp client.'
               : '';
             setReceiveNotice(`Bukti pembayaran ${tx.receiptCode} ditolak.${waSuffix}`);
+            toast.info(`Bukti pembayaran ${tx.receiptCode} ditolak.`);
           }
           setReviewTargetTx(null);
           setReviewRejectMode(false);
@@ -964,7 +994,9 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
           setRejectionReasonInput('');
           setTimeout(() => setReceiveNotice(''), 7000);
         } else {
-          setVerifyError(res.error || 'Gagal memproses verifikasi pembayaran.');
+          const errMsg = res.error || 'Gagal memproses verifikasi pembayaran.';
+          setVerifyError(errMsg);
+          toast.error(errMsg);
         }
       } finally {
         setVerifyingTxId(null);
@@ -2045,6 +2077,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                         });
                         if (!ok) return;
                         onDeleteCashAccount(acc.id);
+                        toast.success(`Akun "${acc.name}" berhasil dihapus.`);
                       }}
                       className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded shrink-0"
                       title="Hapus akun"
@@ -2225,6 +2258,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                             });
                             if (!ok) return;
                             onDeletePaymentTransaction(tx.id);
+                            toast.success(`Mutasi ${tx.receiptCode || ''} berhasil dihapus.`);
                           }}
                           className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] rounded-lg hover:bg-[#FFF1F0] transition-colors"
                           title="Hapus catatan mutasi"

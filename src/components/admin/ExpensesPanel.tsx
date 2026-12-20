@@ -11,7 +11,7 @@ import {
   PageSizeOption,
   paginateList,
 } from './AdminFilterToolbar';
-import { useConfirm } from '../common/ConfirmDialog';
+import { useConfirm, useToast } from '../common/ConfirmDialog';
 import {
   Receipt,
   Plus,
@@ -73,6 +73,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
   authToken,
 }) => {
   const confirm = useConfirm();
+  const toast = useToast();
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -257,6 +258,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     };
     onUpdateExpense(updated);
     setModalOpen(false);
+    toast.success(`Pengeluaran "${updated.title}" berhasil disetujui.`);
   };
 
   const handleRejectFromModal = async () => {
@@ -286,9 +288,10 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     };
     onUpdateExpense(updated);
     setModalOpen(false);
+    toast.info(`Pengeluaran "${updated.title}" ditandai ditolak.`);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formTitle.trim()) {
       setErrorBanner('Judul / keperluan pengeluaran wajib diisi.');
@@ -299,20 +302,31 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
       return;
     }
 
+    if (
+      editingExpense &&
+      !isOwnerOrSuperAdmin &&
+      (editingExpense.status === 'approved' || editingExpense.status === 'paid')
+    ) {
+      setErrorBanner(
+        'Pengeluaran yang sudah disetujui hanya dapat diubah oleh Owner atau Super Admin.'
+      );
+      return;
+    }
+
+    const ok = await confirm({
+      title: editingExpense ? 'Simpan Perubahan Pengeluaran?' : 'Simpan Klaim Pengeluaran Baru?',
+      description: `Pengeluaran "${formTitle.trim()}" sebesar ${formatRupiah(Number(formAmount) || 0)} akan disimpan.`,
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
+
     const selectedAccount = cashAccounts.find((a) => a.id === formAccountId);
     const safeReceipt =
       formReceiptUrl && isSafeReceiptUrl(formReceiptUrl) ? formReceiptUrl : undefined;
 
     if (editingExpense) {
-      if (
-        !isOwnerOrSuperAdmin &&
-        (editingExpense.status === 'approved' || editingExpense.status === 'paid')
-      ) {
-        setErrorBanner(
-          'Pengeluaran yang sudah disetujui hanya dapat diubah oleh Owner atau Super Admin.'
-        );
-        return;
-      }
       // If admin edits a non-approved expense, preserve its previous status (never self-approve)
       const effectiveStatus: ExpenseItem['status'] = !isOwnerOrSuperAdmin
         ? editingExpense.status === 'rejected'
@@ -341,6 +355,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
             : editingExpense.approvedAt,
       };
       onUpdateExpense(updated);
+      toast.success('Perubahan pengeluaran berhasil disimpan.');
     } else {
       // Role admin => otomatis status pending, Owner/Super Admin => otomatis disetujui (approved)
       const initialStatus: ExpenseItem['status'] = isOwnerOrSuperAdmin
@@ -368,6 +383,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
         createdAt: new Date().toISOString(),
       };
       onAddExpense(newExpense);
+      toast.success('Pengeluaran baru berhasil disimpan.');
     }
     setModalOpen(false);
   };
@@ -610,6 +626,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                                 });
                                 if (!ok) return;
                                 onDeleteExpense(exp.id);
+                                toast.success(`Pengeluaran "${exp.title}" berhasil dihapus.`);
                               }}
                               className={`p-1.5 rounded-md transition-colors ${
                                 isApprovedLocked

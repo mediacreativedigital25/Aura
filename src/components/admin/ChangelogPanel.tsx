@@ -184,7 +184,7 @@ export const ChangelogPanel: React.FC<ChangelogPanelProps> = ({
     );
   };
 
-  const handleSaveForm = (e: React.FormEvent) => {
+  const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
     const cleanTitle = formTitle.trim();
@@ -216,6 +216,15 @@ export const ChangelogPanel: React.FC<ChangelogPanelProps> = ({
       setFormError('Minimal cantumkan 1 item catatan perubahan.');
       return;
     }
+
+    const ok = await confirm({
+      title: editingEntry ? `Simpan Perubahan Rilis ${normVersion}?` : `Simpan Catatan Rilis ${normVersion}?`,
+      description: `Catatan rilis "${cleanTitle}" akan disimpan ke changelog sistem.`,
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
 
     const entryPayload: ChangelogEntry = {
       id: editingEntry ? editingEntry.id : `chg-${normVersion.toLowerCase().replace(/\./g, '-')}-${Date.now()}`,

@@ -5,7 +5,7 @@ import {
   SuperAdminContractListItem,
 } from '../../types/mua';
 import { buildAuthHeaders } from '../../lib/authSession';
-import { useConfirm } from '../common/ConfirmDialog';
+import { useConfirm, useToast } from '../common/ConfirmDialog';
 import { DigitalSignaturePad } from '../common/DigitalSignaturePad';
 import {
   AdminFilterToolbar,
@@ -76,6 +76,7 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
   authToken,
 }) => {
   const confirm = useConfirm();
+  const toast = useToast();
   const [contracts, setContracts] = useState<SuperAdminContractListItem[]>([]);
   const [billingConfig, setBillingConfig] = useState<PlatformBillingConfig>({
     bankName: 'Bank BCA',
@@ -194,10 +195,12 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        const msg = String(data?.error || 'Gagal memverifikasi kontrak.');
         setBanner({
           type: 'err',
-          text: String(data?.error || 'Gagal memverifikasi kontrak.'),
+          text: msg,
         });
+        toast.error(msg);
         return;
       }
       if (data?.contract) {
@@ -208,15 +211,19 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
       setShowProviderSignPad(false);
       setProviderSigDraft('');
       setVerificationNotes('');
+      const okMsg = `Kontrak ${item.contractNumber} berhasil diverifikasi dan disahkan.`;
       setBanner({
         type: 'ok',
-        text: `Kontrak ${item.contractNumber} berhasil diverifikasi dan disahkan.`,
+        text: okMsg,
       });
+      toast.success(okMsg);
     } catch {
+      const msg = 'Terjadi kesalahan jaringan saat memverifikasi kontrak.';
       setBanner({
         type: 'err',
-        text: 'Terjadi kesalahan jaringan saat memverifikasi kontrak.',
+        text: msg,
       });
+      toast.error(msg);
     } finally {
       setProcessingKey(null);
     }
@@ -241,10 +248,12 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        const msg = String(data?.error || 'Gagal menolak kontrak.');
         setBanner({
           type: 'err',
-          text: String(data?.error || 'Gagal menolak kontrak.'),
+          text: msg,
         });
+        toast.error(msg);
         return;
       }
       if (data?.contract) {
@@ -254,15 +263,19 @@ export const SuperAdminContractsPanel: React.FC<SuperAdminContractsPanelProps> =
       }
       setShowRejectBox(false);
       setRejectReason('');
+      const rejMsg = `Kontrak ${item.contractNumber} dikembalikan agar Owner dapat melakukan tanda tangan ulang.`;
       setBanner({
         type: 'ok',
-        text: `Kontrak ${item.contractNumber} dikembalikan agar Owner dapat melakukan tanda tangan ulang.`,
+        text: rejMsg,
       });
+      toast.info(rejMsg);
     } catch {
+      const msg = 'Terjadi kesalahan jaringan saat memproses penolakan kontrak.';
       setBanner({
         type: 'err',
-        text: 'Terjadi kesalahan jaringan saat memproses penolakan kontrak.',
+        text: msg,
       });
+      toast.error(msg);
     } finally {
       setProcessingKey(null);
     }

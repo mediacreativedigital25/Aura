@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Booking, RundownItem, MUAProfile } from '../types/mua';
 import { formatIndonesianDate } from '../lib/fonnte';
-import { useConfirm } from './common/ConfirmDialog';
+import { useConfirm, useToast } from './common/ConfirmDialog';
 import {
   Clock,
   Calendar,
@@ -36,6 +36,7 @@ export const RundownModal: React.FC<RundownModalProps> = ({
   onSaveRundown,
 }) => {
   const confirm = useConfirm();
+  const toast = useToast();
   const [rundownItems, setRundownItems] = useState<RundownItem[]>([]);
   const [assignedAssistant, setAssignedAssistant] = useState<string>('');
   const [newTime, setNewTime] = useState<string>('');
@@ -143,11 +144,21 @@ export const RundownModal: React.FC<RundownModalProps> = ({
     });
     if (!ok) return;
     setRundownItems(rundownItems.filter((i) => i.id !== id));
+    toast.success('Sesi rundown berhasil dihapus.');
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    const ok = await confirm({
+      title: 'Simpan Rundown & Asisten?',
+      description: `Perubahan jadwal rundown acara untuk ${booking.clientName} akan disimpan ke pesanan.`,
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
     onSaveRundown(booking.id, rundownItems, assignedAssistant);
     setSaveNotice('Rundown & asisten berhasil disimpan ke sistem pesanan.');
+    toast.success('Rundown & asisten berhasil disimpan.');
     setTimeout(() => setSaveNotice(''), 3000);
   };
 

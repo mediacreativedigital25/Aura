@@ -10,7 +10,7 @@ import { uploadMediaAsset } from '../../lib/imageUpload';
 import { isSectionStyleCustomized } from '../../lib/homepageStyles';
 import { resolveTenantSeoMeta, sanitizeAbsoluteShareImageUrl } from '../../lib/seo';
 import { SectionStyleEditor } from './SectionStyleEditor';
-import { useConfirm } from '../common/ConfirmDialog';
+import { useConfirm, useToast } from '../common/ConfirmDialog';
 import {
   Eye,
   EyeOff,
@@ -75,6 +75,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
   onOpenProfileSettings,
 }) => {
   const confirm = useConfirm();
+  const toast = useToast();
   const [draftConfig, setDraftConfig] = useState<HomepageConfig>(homepageConfig);
   const [activeSection, setActiveSection] = useState<SectionKey>('hero');
   const [editorTab, setEditorTab] = useState<'content' | 'style'>('content');
@@ -92,9 +93,18 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
   const currentIdx = SECTION_ORDER.findIndex((s) => s.key === activeSection);
   const currentMeta = SECTION_ORDER[currentIdx] || SECTION_ORDER[0];
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    const ok = await confirm({
+      title: 'Simpan Pengaturan Beranda?',
+      description: 'Perubahan teks, konten, dan gaya tampilan beranda akan disimpan dan langsung aktif di halaman utama.',
+      variant: 'primary',
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+    });
+    if (!ok) return;
     onSaveHomepageConfig(draftConfig);
     setSavedNotice('Pengaturan tampilan beranda berhasil disimpan dan langsung aktif di halaman utama.');
+    toast.success('Pengaturan tampilan beranda berhasil disimpan.');
     setTimeout(() => setSavedNotice(''), 4000);
   };
 
@@ -109,6 +119,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
     if (!ok) return;
     onResetHomepageConfig();
     setSavedNotice('Pengaturan beranda dikembalikan ke tampilan awal (default).');
+    toast.info('Pengaturan beranda dikembalikan ke tampilan awal.');
     setTimeout(() => setSavedNotice(''), 4000);
   };
 
@@ -436,7 +447,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
           }
         };
 
-        const handleSaveSeoOnly = () => {
+        const handleSaveSeoOnly = async () => {
           const trimmedImg = String(seo.ogImage || '').trim();
           if (trimmedImg && !sanitizeAbsoluteShareImageUrl(trimmedImg)) {
             setSeoUploadError(
@@ -444,9 +455,18 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
             );
             return;
           }
+          const ok = await confirm({
+            title: 'Simpan Pengaturan SEO & Share?',
+            description: 'Metadata SEO dan tampilan link saat dibagikan ke media sosial akan diperbarui.',
+            variant: 'primary',
+            confirmLabel: 'Ya, Simpan',
+            cancelLabel: 'Tidak',
+          });
+          if (!ok) return;
           setSeoUploadError('');
           onSaveHomepageConfig(draftConfig);
           setSavedNotice('Pengaturan SEO & tampilan share media sosial berhasil disimpan.');
+          toast.success('Pengaturan SEO & share media sosial berhasil disimpan.');
           setTimeout(() => setSavedNotice(''), 4000);
         };
 

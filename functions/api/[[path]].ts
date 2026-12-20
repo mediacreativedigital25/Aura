@@ -3798,6 +3798,7 @@ async function pushPayloadToSupabase(
       Array.isArray(payload.promotions) ||
       Array.isArray(payload.serviceCategories) ||
       Array.isArray(payload.eventTypes) ||
+      Array.isArray(payload.packageAddons) ||
       Array.isArray(payload.expenses)
   );
 
@@ -3827,6 +3828,9 @@ async function pushPayloadToSupabase(
     }
     if (Array.isArray(payload.eventTypes)) {
       nextCatalogMeta.eventTypes = payload.eventTypes;
+    }
+    if (Array.isArray(payload.packageAddons)) {
+      nextCatalogMeta.packageAddons = payload.packageAddons;
     }
     if (Array.isArray(payload.expenses)) {
       nextCatalogMeta.expenses = payload.expenses;
@@ -3903,6 +3907,9 @@ async function pullAllFromSupabase(safeUrl: string, serviceKey: string, tenantId
       ? catalogMeta.serviceCategories
       : [],
     eventTypes: Array.isArray(catalogMeta?.eventTypes) ? catalogMeta.eventTypes : [],
+    packageAddons: Array.isArray(catalogMeta?.packageAddons)
+      ? catalogMeta.packageAddons
+      : undefined,
     expenses: Array.isArray(catalogMeta?.expenses) ? catalogMeta.expenses : [],
     updatedAt:
       typeof configRow?.updated_at === 'string'
@@ -6456,6 +6463,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           homepageConfig: db.homepageConfig,
           serviceCategories: db.serviceCategories,
           eventTypes: db.eventTypes,
+          packageAddons: db.packageAddons,
           promotions: activePublicPromotions,
           cashAccounts: publicBankAccounts,
           bookings: clientBookings,
@@ -6642,6 +6650,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           promotions: [],
           serviceCategories: [],
           eventTypes: [],
+          packageAddons: [],
           expenses: [],
         },
         tid

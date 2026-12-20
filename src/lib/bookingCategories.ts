@@ -16,6 +16,7 @@ export const PACKAGE_ADDONS_CATALOG: PackageAddon[] = [
     price: 400000,
     description: 'Full complexion tahan lama, hijab/hairdo rapi & bulu mata.',
     division: 'makeup',
+    isActive: true,
   },
   {
     id: 'addon-mua-trial',
@@ -23,6 +24,7 @@ export const PACKAGE_ADDONS_CATALOG: PackageAddon[] = [
     price: 750000,
     description: 'Uji coba look, bentuk alis & ketahanan complexion sebelum Hari-H.',
     division: 'makeup',
+    isActive: true,
   },
   {
     id: 'addon-mua-retouch',
@@ -30,6 +32,7 @@ export const PACKAGE_ADDONS_CATALOG: PackageAddon[] = [
     price: 650000,
     description: 'Pendampingan touch-up lanjutan serta perubahan tatanan rambut/hijab.',
     division: 'makeup',
+    isActive: true,
   },
   {
     id: 'addon-decor-freshflower',
@@ -37,6 +40,7 @@ export const PACKAGE_ADDONS_CATALOG: PackageAddon[] = [
     price: 1500000,
     description: 'Peningkatan komposisi mawar, anggrek & hydrangea segar pilihan.',
     division: 'decor',
+    isActive: true,
   },
   {
     id: 'addon-decor-width',
@@ -44,6 +48,7 @@ export const PACKAGE_ADDONS_CATALOG: PackageAddon[] = [
     price: 1200000,
     description: 'Ekspansi lebar pelaminan atau backdrop menyesuaikan area venue.',
     division: 'decor',
+    isActive: true,
   },
   {
     id: 'addon-decor-welcome',
@@ -51,13 +56,20 @@ export const PACKAGE_ADDONS_CATALOG: PackageAddon[] = [
     price: 550000,
     description: 'Signage nama akrilik custom, easel kayu & rangkaian bunga sudut.',
     division: 'decor',
+    isActive: true,
   },
 ];
 
-export function getAddonsForPackage(pkg: ServicePackage): PackageAddon[] {
-  const div = getPackageDivision(pkg);
-  return PACKAGE_ADDONS_CATALOG.filter(
-    (addon) => addon.division === 'all' || addon.division === div
+export function getAddonsForPackage(
+  pkg: ServicePackage,
+  customAddons?: PackageAddon[] | null
+): PackageAddon[] {
+  const div = pkg.serviceDivision || getPackageDivision(pkg);
+  const source = Array.isArray(customAddons) ? customAddons : PACKAGE_ADDONS_CATALOG;
+  return source.filter(
+    (addon) =>
+      addon.isActive !== false &&
+      (!addon.division || addon.division === 'all' || addon.division === div)
   );
 }
 

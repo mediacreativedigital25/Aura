@@ -8,7 +8,7 @@ import {
   paginateList,
   PageSizeOption,
 } from './AdminFilterToolbar';
-import { useConfirm } from '../common/ConfirmDialog';
+import { useConfirm, useToast } from '../common/ConfirmDialog';
 import {
   Plus,
   Edit,
@@ -46,6 +46,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
   onNavigateToPackages,
 }) => {
   const confirm = useConfirm();
+  const toast = useToast();
   const isCategoryMode = mode === 'categories';
   const items = isCategoryMode ? categories : eventTypes;
 
@@ -114,7 +115,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
     setModalOpen(true);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = formName.trim();
     if (!cleanName) return;
@@ -129,6 +130,16 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
       setErrorBanner(`Kode "${cleanId}" sudah digunakan. Gunakan nama atau kode lain.`);
       return;
     }
+
+    const label = isCategoryMode ? 'Kategori' : 'Jenis Acara';
+    const ok = await confirm({
+      title: editingItem ? `Simpan Perubahan ${label}?` : `Simpan ${label} Baru?`,
+      description: `${label} "${cleanName}" akan disimpan ke daftar katalog.`,
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
 
     const updatedEntry = {
       id: cleanId,
@@ -147,6 +158,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
       onSaveEventTypes(nextList);
     }
     setModalOpen(false);
+    toast.success(`${label} "${cleanName}" berhasil disimpan.`);
   };
 
   const handleToggleActive = (item: ServiceCategoryItem | EventTypeItem) => {
@@ -184,6 +196,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
       onSaveEventTypes(nextList);
     }
     setErrorBanner('');
+    toast.success(`${label} "${item.name}" berhasil dihapus.`);
   };
 
   const activeCount = items.filter((i) => i.isActive).length;

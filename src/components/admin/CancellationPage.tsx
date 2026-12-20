@@ -14,7 +14,7 @@ import {
   reviewBookingCancellation,
 } from '../../lib/store';
 import { uploadMediaAsset } from '../../lib/imageUpload';
-import { useConfirm } from '../common/ConfirmDialog';
+import { useConfirm, useToast } from '../common/ConfirmDialog';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -99,6 +99,7 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
   onDone,
 }) => {
   const confirm = useConfirm();
+  const toast = useToast();
   const isOwnerOrSuperAdmin =
     currentUser.role === 'Owner' || currentUser.role === 'Super Admin';
   const hasPendingRequest = booking.cancellationRequest?.status === 'pending';
@@ -224,9 +225,16 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
         sendWhatsApp,
       });
       if (!res.ok || !res.booking) {
-        setErrorMsg(res.error || 'Gagal memproses pembatalan acara.');
+        const msg = res.error || 'Gagal memproses pembatalan acara.';
+        setErrorMsg(msg);
+        toast.error(msg);
         return;
       }
+      toast.success(
+        res.mode === 'requested'
+          ? 'Pengajuan pembatalan berhasil dikirim ke Approval Owner.'
+          : 'Pembatalan acara berhasil diproses dan disimpan.'
+      );
       onDone(res.booking, res.mode === 'requested');
     } finally {
       setIsSubmitting(false);
@@ -695,6 +703,7 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
   onViewReceipt,
 }) => {
   const confirm = useConfirm();
+  const toast = useToast();
   const isOwnerOrSuperAdmin =
     currentUser.role === 'Owner' || currentUser.role === 'Super Admin';
   const activeAccounts = useMemo(
@@ -845,12 +854,16 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
         sendWhatsApp: effWa,
       });
       if (!res.ok || !res.booking) {
-        setErrorMsg(res.error || 'Gagal menyetujui pembatalan.');
+        const msg = res.error || 'Gagal menyetujui pembatalan.';
+        setErrorMsg(msg);
+        toast.error(msg);
         return;
       }
       onBookingUpdated(res.booking);
       setReviewingId(null);
-      setNotice(`Pembatalan ${b.blCode || b.bookingCode} telah disetujui dan diproses.`);
+      const okMsg = `Pembatalan ${b.blCode || b.bookingCode} telah disetujui dan diproses.`;
+      setNotice(okMsg);
+      toast.success(okMsg);
       setTimeout(() => setNotice(''), 6000);
     } finally {
       setBusyId(null);
@@ -879,13 +892,17 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
         reviewNotes: reason,
       });
       if (!res.ok || !res.booking) {
-        setErrorMsg(res.error || 'Gagal menolak pengajuan pembatalan.');
+        const msg = res.error || 'Gagal menolak pengajuan pembatalan.';
+        setErrorMsg(msg);
+        toast.error(msg);
         return;
       }
       onBookingUpdated(res.booking);
       setReviewingId(null);
       setRejectReason('');
-      setNotice(`Pengajuan pembatalan ${b.blCode || b.bookingCode} ditolak. Acara tetap aktif.`);
+      const rejMsg = `Pengajuan pembatalan ${b.blCode || b.bookingCode} ditolak. Acara tetap aktif.`;
+      setNotice(rejMsg);
+      toast.info(rejMsg);
       setTimeout(() => setNotice(''), 6000);
     } finally {
       setBusyId(null);

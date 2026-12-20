@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { AuthUser, TenantRecord, UserRole } from '../../types/mua';
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { buildAuthHeaders, updateAuthUser } from '../../lib/authSession';
-import { useConfirm } from '../common/ConfirmDialog';
+import { useConfirm, useToast } from '../common/ConfirmDialog';
 import {
   AdminFilterToolbar,
   AdminPaginationFooter,
@@ -32,6 +32,7 @@ import {
   Check,
 } from 'lucide-react';
 import { renderMessageTemplate, DEFAULT_MESSAGE_TEMPLATES } from '../../lib/messageTemplates';
+import { normalizeIndonesianPhone, sendFonnteMessage } from '../../lib/fonnte';
 
 interface UserManagementPanelProps {
   authToken: string;
@@ -72,6 +73,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   onOpenAccountSecurity,
 }) => {
   const confirm = useConfirm();
+  const toast = useToast();
   const [users, setUsers] = useState<AuthUser[]>([]);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [createModalError, setCreateModalError] = useState('');
@@ -116,6 +118,16 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   // Password Reset Modal for specific user
   const [resetTarget, setResetTarget] = useState<AuthUser | null>(null);
   const [resetPasswordInput, setResetPasswordInput] = useState('');
+
+  // Send WhatsApp Login Details Modal for any user
+  const [sendWaModalUser, setSendWaModalUser] = useState<AuthUser | null>(null);
+  const [waTargetPhone, setWaTargetPhone] = useState('');
+  const [copiedWaMsg, setCopiedWaMsg] = useState(false);
+  const [isSendingWa, setIsSendingWa] = useState(false);
+  const [waSendStatus, setWaSendStatus] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   // Own Password Change Form
   const [currentPassword, setCurrentPassword] = useState('');
@@ -217,6 +229,14 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileStatus(null);
+    const ok = await confirm({
+      title: 'Simpan Perubahan Profil?',
+      description: 'Perubahan nama, nomor WhatsApp, dan foto profil akan disimpan ke akun Anda.',
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
     setIsSavingProfile(true);
     try {
       const res = await fetch('/api/auth/profile', {
@@ -231,16 +251,19 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
+        const msg = data.error || 'Gagal memperbarui profil.';
         setProfileStatus({
           type: 'error',
-          message: data.error || 'Gagal memperbarui profil.',
+          message: msg,
         });
+        toast.error(msg);
         return;
       }
       setProfileStatus({
         type: 'success',
         message: 'Profil berhasil diperbarui.',
       });
+      toast.success('Profil akun berhasil disimpan.');
       if (data.user) {
         updateAuthUser(data.user);
         if (onProfileUpdated) {
@@ -248,10 +271,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
         }
       }
     } catch {
+      const msg = 'Terjadi kesalahan jaringan saat menyimpan profil.';
       setProfileStatus({
         type: 'error',
-        message: 'Terjadi kesalahan jaringan saat menyimpan profil.',
+        message: msg,
       });
+      toast.error(msg);
     } finally {
       setIsSavingProfile(false);
     }
@@ -272,6 +297,14 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     e.preventDefault();
     setStatusBanner(null);
     setCreateModalError('');
+    const ok = await confirm({
+      title: `Simpan Akun Baru "${newName.trim() || newUsername.trim()}"?`,
+      description: `Akun baru dengan role ${newRole} akan dibuat dan dapat langsung digunakan untuk login.`,
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
     setIsCreating(true);
     try {
       const payload: Record<string, string> = {
@@ -292,7 +325,9 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        setCreateModalError(data.error || 'Gagal menambahkan akun.');
+        const msg = data.error || 'Gagal menambahkan akun.';
+        setCreateModalError(msg);
+        toast.error(msg);
         return;
       }
       setUsers((prev) => [...prev, data.user]);
@@ -312,12 +347,16 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
         canManageAllRoles && data.user.role !== 'Super Admin'
           ? ` di ${getTenantLabel(data.user.tenantId)}`
           : '';
+      const successMsg = `Akun ${data.user.name} (${data.user.role}) berhasil ditambahkan${assignedLabel}.`;
       setStatusBanner({
         type: 'success',
-        message: `Akun ${data.user.name} (${data.user.role}) berhasil ditambahkan${assignedLabel}.`,
+        message: successMsg,
       });
+      toast.success(successMsg);
     } catch {
-      setCreateModalError('Terjadi kesalahan jaringan saat membuat akun.');
+      const msg = 'Terjadi kesalahan jaringan saat membuat akun.';
+      setCreateModalError(msg);
+      toast.error(msg);
     } finally {
       setIsCreating(false);
     }
@@ -388,6 +427,14 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     e.preventDefault();
     if (!resetTarget) return;
     setStatusBanner(null);
+    const ok = await confirm({
+      title: `Simpan Password Baru untuk "${resetTarget.name}"?`,
+      description: `Password akun ${resetTarget.email} akan diperbarui.`,
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`/api/users/${resetTarget.id}`, {
         method: 'PATCH',
@@ -397,23 +444,79 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
+        const msg = data.error || 'Gagal mereset password pengguna.';
         setStatusBanner({
           type: 'error',
-          message: data.error || 'Gagal mereset password pengguna.',
+          message: msg,
         });
+        toast.error(msg);
         return;
       }
+      const successMsg = `Password untuk ${resetTarget.email} berhasil diperbarui.`;
       setStatusBanner({
         type: 'success',
-        message: `Password untuk ${resetTarget.email} berhasil diperbarui.`,
+        message: successMsg,
       });
+      toast.success(successMsg);
       setResetTarget(null);
       setResetPasswordInput('');
     } catch {
+      const msg = 'Gagal menghubungi server.';
       setStatusBanner({
         type: 'error',
-        message: 'Gagal menghubungi server.',
+        message: msg,
       });
+      toast.error(msg);
+    }
+  };
+
+  const handleSendWaFonnte = async () => {
+    if (!sendWaModalUser || !waTargetPhone.trim()) {
+      setWaSendStatus({
+        type: 'error',
+        message: 'Harap masukkan nomor WhatsApp tujuan.',
+      });
+      return;
+    }
+    setIsSendingWa(true);
+    setWaSendStatus(null);
+    try {
+      const message = renderMessageTemplate(
+        DEFAULT_MESSAGE_TEMPLATES.user_created_credential.content,
+        {},
+        { atelierName: getTenantLabel(sendWaModalUser.tenantId) },
+        {
+          userName: sendWaModalUser.name,
+          userEmail: sendWaModalUser.email,
+          username: sendWaModalUser.username,
+          userPassword: '(Rahasia - Gunakan Fitur Reset Password jika lupa)',
+          role: sendWaModalUser.role,
+          loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/auth/login?tenant=${encodeURIComponent(sendWaModalUser.tenantId || 'default')}`,
+        }
+      );
+      const res = await sendFonnteMessage(authToken, waTargetPhone, message);
+      if (res.status) {
+        setWaSendStatus({
+          type: 'success',
+          message: 'Pesan info login berhasil dikirim otomatis via Fonnte WhatsApp!',
+        });
+        setTimeout(() => {
+          setSendWaModalUser(null);
+          setWaSendStatus(null);
+        }, 1500);
+      } else {
+        setWaSendStatus({
+          type: 'error',
+          message: res.message || 'Gagal mengirim pesan WhatsApp melalui Fonnte.',
+        });
+      }
+    } catch (err: any) {
+      setWaSendStatus({
+        type: 'error',
+        message: err?.message || 'Terjadi kesalahan jaringan saat mengirim via Fonnte.',
+      });
+    } finally {
+      setIsSendingWa(false);
     }
   };
 
@@ -435,10 +538,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
+        const msg = data.error || 'Gagal menghapus akun.';
         setStatusBanner({
           type: 'error',
-          message: data.error || 'Gagal menghapus akun.',
+          message: msg,
         });
+        toast.error(msg);
         return;
       }
       setUsers((prev) => prev.filter((u) => u.id !== target.id));
@@ -446,11 +551,14 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
         type: 'success',
         message: `Akun ${target.name} berhasil dihapus.`,
       });
+      toast.success(`Akun ${target.name} berhasil dihapus.`);
     } catch {
+      const msg = 'Terjadi kesalahan saat menghapus akun.';
       setStatusBanner({
         type: 'error',
-        message: 'Terjadi kesalahan saat menghapus akun.',
+        message: msg,
       });
+      toast.error(msg);
     }
   };
 
@@ -465,6 +573,15 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       return;
     }
 
+    const ok = await confirm({
+      title: 'Simpan Password Baru?',
+      description: 'Password akun Anda akan diperbarui. Pastikan Anda mengingat password baru ini.',
+      confirmLabel: 'Ya, Simpan',
+      cancelLabel: 'Tidak',
+      variant: 'primary',
+    });
+    if (!ok) return;
+
     setIsChangingPassword(true);
     try {
       const res = await fetch('/api/auth/change-password', {
@@ -478,10 +595,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
+        const msg = data.error || 'Gagal mengganti password.';
         setPasswordStatus({
           type: 'error',
-          message: data.error || 'Gagal mengganti password.',
+          message: msg,
         });
+        toast.error(msg);
         return;
       }
       setCurrentPassword('');
@@ -491,11 +610,14 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
         type: 'success',
         message: 'Password akun Anda berhasil diperbarui.',
       });
+      toast.success('Password akun berhasil diperbarui.');
     } catch {
+      const msg = 'Gagal menghubungi server autentikasi.';
       setPasswordStatus({
         type: 'error',
-        message: 'Gagal menghubungi server autentikasi.',
+        message: msg,
       });
+      toast.error(msg);
     } finally {
       setIsChangingPassword(false);
     }
@@ -1046,6 +1168,17 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                               )}
                               <td className="p-3.5 text-right">
                                 <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSendWaModalUser(u);
+                                      setWaTargetPhone(u.whatsapp || '');
+                                    }}
+                                    className="p-1.5 text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-md transition-colors"
+                                    title="Kirim Info Login via WhatsApp"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                  </button>
                                   {editable && (
                                     <button
                                       type="button"
@@ -1483,6 +1616,134 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setCreatedUserCredentialData(null)}
+                    className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors"
+                  >
+                    Selesai
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SEND WHATSAPP LOGIN DETAILS MODAL */}
+      {sendWaModalUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl border border-[#E6EBF1] animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between border-b border-[#F0F0F0] pb-3">
+              <div className="flex items-center gap-2 text-[#262626] font-semibold">
+                <div className="w-8 h-8 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                  <MessageCircle className="w-4 h-4" />
+                </div>
+                <span>Kirim Info Login via WhatsApp</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSendWaModalUser(null)}
+                className="p-1 text-[#8C8C8C] hover:text-[#262626] rounded-lg transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <p className="text-slate-600 leading-relaxed">
+                Kirim detail informasi akun dan petunjuk login kepada <strong className="text-slate-900">{sendWaModalUser.name}</strong> ({sendWaModalUser.email} - <span className="text-[#1677FF]">{sendWaModalUser.role}</span>).
+              </p>
+
+              {waSendStatus && (
+                <div
+                  className={`p-3 rounded-lg text-xs border ${
+                    waSendStatus.type === 'success'
+                      ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#389E0D]'
+                      : 'bg-[#FFF1F0] border-[#FFA39E] text-[#CF1322]'
+                  }`}
+                >
+                  {waSendStatus.message}
+                </div>
+              )}
+
+              <div>
+                <label className="block font-semibold text-[#595959] mb-1">
+                  Nomor WhatsApp Penerima *
+                </label>
+                <div className="relative">
+                  <Phone className="w-4 h-4 text-[#8C8C8C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="tel"
+                    required
+                    placeholder="Contoh: 081234567890 atau 6281234567890"
+                    value={waTargetPhone}
+                    onChange={(e) => setWaTargetPhone(e.target.value)}
+                    className="w-full pl-10 pr-3.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] font-sans focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#595959] mb-1">
+                  Pratinjau Pesan WhatsApp:
+                </label>
+                <div className="p-4 bg-[#EFEAE2] rounded-xl border border-[#E6EBF1] max-h-48 overflow-y-auto">
+                  <div className="bg-white rounded-lg p-3 text-[12px] font-mono whitespace-pre-wrap text-slate-800 leading-relaxed">
+                    {renderMessageTemplate(
+                      DEFAULT_MESSAGE_TEMPLATES.user_created_credential.content,
+                      {},
+                      { atelierName: getTenantLabel(sendWaModalUser.tenantId) },
+                      {
+                        userName: sendWaModalUser.name,
+                        userEmail: sendWaModalUser.email,
+                        username: sendWaModalUser.username,
+                        userPassword: '(Rahasia - Gunakan Fitur Reset Password jika lupa)',
+                        role: sendWaModalUser.role,
+                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/auth/login?tenant=${encodeURIComponent(sendWaModalUser.tenantId || 'default')}`,
+                      }
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-[#F0F0F0] flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = renderMessageTemplate(
+                      DEFAULT_MESSAGE_TEMPLATES.user_created_credential.content,
+                      {},
+                      { atelierName: getTenantLabel(sendWaModalUser.tenantId) },
+                      {
+                        userName: sendWaModalUser.name,
+                        userEmail: sendWaModalUser.email,
+                        username: sendWaModalUser.username,
+                        userPassword: '(Rahasia - Gunakan Fitur Reset Password jika lupa)',
+                        role: sendWaModalUser.role,
+                        loginUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/auth/login?tenant=${encodeURIComponent(sendWaModalUser.tenantId || 'default')}`,
+                      }
+                    );
+                    navigator.clipboard.writeText(text);
+                    setCopiedWaMsg(true);
+                    setTimeout(() => setCopiedWaMsg(false), 2000);
+                  }}
+                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors"
+                >
+                  {copiedWaMsg ? <Check className="w-3.5 h-3.5 text-[#389E0D]" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedWaMsg ? 'Pesan Disalin!' : 'Salin Teks Pesan'}</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSendWaFonnte}
+                    disabled={isSendingWa}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                  >
+                    <MessageCircle className={`w-3.5 h-3.5 ${isSendingWa ? 'animate-bounce' : ''}`} />
+                    <span>{isSendingWa ? 'Mengirim via Fonnte...' : 'Kirim Otomatis via Fonnte'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSendWaModalUser(null)}
                     className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors"
                   >
                     Selesai

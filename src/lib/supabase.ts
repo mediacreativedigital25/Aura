@@ -301,6 +301,23 @@ DROP POLICY IF EXISTS "Public Read Reviews" ON mua_reviews;
 DROP POLICY IF EXISTS "Public Read Blocks" ON mua_schedule_blocks;
 DROP POLICY IF EXISTS "Public Read Atelier Config" ON mua_atelier_config;
 DROP POLICY IF EXISTS "Public Read Tenants" ON mua_tenants;
+
+-- Pastikan role server (service_role) memiliki izin penuh pada seluruh tabel aplikasi
+-- (tetap tanpa akses langsung untuk role anon/authenticated karena RLS aktif ketat)
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  public.mua_packages,
+  public.mua_bookings,
+  public.mua_portfolio,
+  public.mua_reviews,
+  public.mua_schedule_blocks,
+  public.mua_cash_accounts,
+  public.mua_payment_transactions,
+  public.mua_atelier_config,
+  public.mua_users,
+  public.mua_tenants
+TO service_role;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
 `;
 
 export interface SupabaseTableStatus {

@@ -37,6 +37,7 @@ interface PricingSectionProps {
   config?: HomepageConfig['pricing'];
   serviceCategories?: ServiceCategoryItem[];
   eventTypes?: EventTypeItem[];
+  packageAddons?: PackageAddon[];
   cartItems?: CartItem[];
   schedule?: ScheduleBlock[];
   bookings?: Booking[];
@@ -54,6 +55,7 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
   config = INITIAL_HOMEPAGE_CONFIG.pricing,
   serviceCategories = INITIAL_SERVICE_CATEGORIES,
   eventTypes = INITIAL_EVENT_TYPES,
+  packageAddons,
   cartItems = [],
   schedule = [],
   bookings = [],
@@ -174,8 +176,8 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
   };
 
   const detailAddons = useMemo(
-    () => (detailPkg ? getAddonsForPackage(detailPkg) : []),
-    [detailPkg]
+    () => (detailPkg ? getAddonsForPackage(detailPkg, packageAddons) : []),
+    [detailPkg, packageAddons]
   );
 
   const selectedAddons = useMemo(
