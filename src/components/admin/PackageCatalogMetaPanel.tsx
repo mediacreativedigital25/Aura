@@ -8,7 +8,7 @@ import {
   paginateList,
   PageSizeOption,
 } from './AdminFilterToolbar';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   Plus,
   Edit,
@@ -46,7 +46,6 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
   onNavigateToPackages,
 }) => {
   const confirm = useConfirm();
-  const toast = useToast();
   const isCategoryMode = mode === 'categories';
   const items = isCategoryMode ? categories : eventTypes;
 
@@ -115,7 +114,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
     setModalOpen(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = formName.trim();
     if (!cleanName) return;
@@ -130,16 +129,6 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
       setErrorBanner(`Kode "${cleanId}" sudah digunakan. Gunakan nama atau kode lain.`);
       return;
     }
-
-    const label = isCategoryMode ? 'Kategori' : 'Jenis Acara';
-    const ok = await confirm({
-      title: editingItem ? `Simpan Perubahan ${label}?` : `Simpan ${label} Baru?`,
-      description: `${label} "${cleanName}" akan disimpan ke daftar katalog.`,
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
 
     const updatedEntry = {
       id: cleanId,
@@ -158,7 +147,6 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
       onSaveEventTypes(nextList);
     }
     setModalOpen(false);
-    toast.success(`${label} "${cleanName}" berhasil disimpan.`);
   };
 
   const handleToggleActive = (item: ServiceCategoryItem | EventTypeItem) => {
@@ -196,10 +184,7 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
       onSaveEventTypes(nextList);
     }
     setErrorBanner('');
-    toast.success(`${label} "${item.name}" berhasil dihapus.`);
   };
-
-  const activeCount = items.filter((i) => i.isActive).length;
 
   const hasFilters = Boolean(searchQuery.trim() || statusFilter !== 'all');
 
@@ -269,30 +254,6 @@ export const PackageCatalogMetaPanel: React.FC<PackageCatalogMetaPanelProps> = (
           </button>
         </div>
       )}
-
-      {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
-            {isCategoryMode ? 'Total Kategori' : 'Total Jenis Acara'}
-          </span>
-          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
-            {items.length}
-          </p>
-        </div>
-        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Status Aktif</span>
-          <p className="financial-amount text-lg sm:text-xl font-bold text-[#389E0D] mt-1 tabular-nums">
-            {activeCount}
-          </p>
-        </div>
-        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Total Paket Terdaftar</span>
-          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
-            {packages.length}
-          </p>
-        </div>
-      </div>
 
       {/* Data Table */}
       <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">

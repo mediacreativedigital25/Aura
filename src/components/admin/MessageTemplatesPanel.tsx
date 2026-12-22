@@ -20,7 +20,7 @@ import {
 } from '../../lib/messageTemplates';
 import { createDirectWhatsAppUrl, formatIndonesianDate, formatRupiah, sendFonnteMessage } from '../../lib/fonnte';
 import { buildAuthHeaders } from '../../lib/authSession';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   Check,
   Clock,
@@ -133,7 +133,6 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
   onFonnteGatewayUpdated,
 }) => {
   const confirm = useConfirm();
-  const toast = useToast();
   const initialMap = useMemo(() => mergeMessageTemplates(settings), [settings]);
   const [draftTemplates, setDraftTemplates] = useState<MessageTemplatesMap>(initialMap);
   const [selectedKey, setSelectedKey] = useState<MessageTemplateKey>('order_created');
@@ -375,15 +374,6 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
   };
 
   const handleSaveAll = async () => {
-    const ok = await confirm({
-      title: 'Simpan Template Pesan WhatsApp?',
-      description: 'Perubahan isi template pesan dan status otomasi akan disimpan ke server.',
-      variant: 'primary',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-    });
-    if (!ok) return;
-
     setIsSaving(true);
     setSaveFeedback(null);
 
@@ -413,12 +403,10 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
         });
         const data = await res.json();
         if (!res.ok) {
-          const errMsg = data?.error || 'Gagal menyimpan template pesan ke server.';
           setSaveFeedback({
             type: 'err',
-            text: errMsg,
+            text: data?.error || 'Gagal menyimpan template pesan ke server.',
           });
-          toast.error(errMsg);
           setIsSaving(false);
           return;
         }
@@ -432,15 +420,12 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
         type: 'ok',
         text: 'Seluruh template pesan & status aktif berhasil disimpan.',
       });
-      toast.success('Template pesan WhatsApp berhasil disimpan.');
       setTimeout(() => setSaveFeedback(null), 4000);
     } catch {
-      const errMsg = 'Terjadi kesalahan koneksi saat menyimpan ke server.';
       setSaveFeedback({
         type: 'err',
-        text: errMsg,
+        text: 'Terjadi kesalahan koneksi saat menyimpan ke server.',
       });
-      toast.error(errMsg);
     } finally {
       setIsSaving(false);
     }
@@ -542,17 +527,6 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
       return;
     }
 
-    const ok = await confirm({
-      title: clearToken ? 'Hapus Token Fonnte Bisnis?' : 'Simpan Token Fonnte Bisnis?',
-      description: clearToken
-        ? 'Token khusus bisnis akan dihapus dan pengiriman WhatsApp kembali memakai gateway default platform.'
-        : 'Token WhatsApp Fonnte khusus bisnis Anda akan disimpan untuk pengiriman otomatis.',
-      variant: clearToken ? 'danger' : 'primary',
-      confirmLabel: clearToken ? 'Ya, Hapus' : 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-    });
-    if (!ok) return;
-
     setTenantTokenBusy(true);
     setTenantTokenFeedback(null);
     try {
@@ -568,12 +542,10 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const errMsg = String(data?.error || 'Gagal menyimpan token WhatsApp bisnis.');
         setTenantTokenFeedback({
           type: 'err',
-          text: errMsg,
+          text: String(data?.error || 'Gagal menyimpan token WhatsApp bisnis.'),
         });
-        toast.error(errMsg);
         return;
       }
 
@@ -585,24 +557,18 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
         fonnteTokenSource: data?.config?.fonnteTokenSource || 'none',
       });
       setTenantFonnteInput('');
-      const okMsg = clearToken
-        ? 'Token khusus bisnis dihapus. Pengiriman WhatsApp kini otomatis menggunakan layanan default platform.'
-        : 'Token WhatsApp khusus bisnis berhasil disimpan.';
       setTenantTokenFeedback({
         type: 'ok',
-        text: okMsg,
+        text: clearToken
+          ? 'Token khusus bisnis dihapus. Pengiriman WhatsApp kini otomatis menggunakan layanan default platform.'
+          : 'Token WhatsApp khusus bisnis berhasil disimpan.',
       });
-      toast.success(
-        clearToken ? 'Token Fonnte bisnis berhasil dihapus.' : 'Token Fonnte bisnis berhasil disimpan.'
-      );
       await onFonnteGatewayUpdated?.();
     } catch {
-      const errMsg = 'Gagal terhubung saat menyimpan token WhatsApp bisnis.';
       setTenantTokenFeedback({
         type: 'err',
-        text: errMsg,
+        text: 'Gagal terhubung saat menyimpan token WhatsApp bisnis.',
       });
-      toast.error(errMsg);
     } finally {
       setTenantTokenBusy(false);
     }

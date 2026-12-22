@@ -4,7 +4,6 @@ import { PlatformSeoConfig } from '../../types/mua';
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { buildAuthHeaders } from '../../lib/authSession';
 import { sanitizeAbsoluteShareImageUrl } from '../../lib/seo';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
 
 interface PlatformSeoSettingsCardProps {
   authToken?: string | null;
@@ -17,8 +16,6 @@ export const PlatformSeoSettingsCard: React.FC<PlatformSeoSettingsCardProps> = (
   initialConfig,
   onUpdated,
 }) => {
-  const confirm = useConfirm();
-  const toast = useToast();
   const [defaultOgImage, setDefaultOgImage] = useState(initialConfig?.defaultOgImage || '');
   const [defaultTitleSuffix, setDefaultTitleSuffix] = useState(
     initialConfig?.defaultTitleSuffix || ''
@@ -103,15 +100,6 @@ export const PlatformSeoSettingsCard: React.FC<PlatformSeoSettingsCardProps> = (
       return;
     }
 
-    const ok = await confirm({
-      title: 'Simpan Pengaturan SEO Default?',
-      description: 'Pengaturan gambar share & akhiran judul default untuk semua tenant akan diperbarui.',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
-
     setIsSaving(true);
     try {
       const res = await fetch('/api/super-admin/seo', {
@@ -133,20 +121,15 @@ export const PlatformSeoSettingsCard: React.FC<PlatformSeoSettingsCardProps> = (
       setDefaultOgImage(next.defaultOgImage || '');
       setDefaultTitleSuffix(next.defaultTitleSuffix || '');
       onUpdated?.(next);
-      const successMsg =
-        'Gambar share & SEO default platform berhasil disimpan dan langsung menjadi fallback semua tenant.';
       setNotice({
         type: 'ok',
-        text: successMsg,
+        text: 'Gambar share & SEO default platform berhasil disimpan dan langsung menjadi fallback semua tenant.',
       });
-      toast.success('Pengaturan SEO default platform berhasil disimpan.');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menyimpan pengaturan SEO default.';
       setNotice({
         type: 'err',
-        text: msg,
+        text: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan SEO default.',
       });
-      toast.error(msg);
     } finally {
       setIsSaving(false);
     }

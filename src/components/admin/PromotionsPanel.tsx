@@ -36,7 +36,7 @@ import {
   paginateList,
   PageSizeOption,
 } from './AdminFilterToolbar';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
+import { useConfirm } from '../common/ConfirmDialog';
 
 interface PromotionsPanelProps {
   promotions: Promotion[];
@@ -73,7 +73,6 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
 
   // Copy status & Confirm hook
   const confirm = useConfirm();
-  const toast = useToast();
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   // Modal State
@@ -224,18 +223,9 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
   };
 
   // Save Modal
-  const handleSavePromo = async (e: React.FormEvent) => {
+  const handleSavePromo = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
-
-    const ok = await confirm({
-      title: editingPromo ? 'Simpan Perubahan Promosi?' : 'Simpan Promosi Baru?',
-      description: `Promosi "${formName.trim()}" akan disimpan ke daftar promo aktif.`,
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
 
     const promoData: Promotion = {
       id: editingPromo ? editingPromo.id : `promo-${Date.now()}`,
@@ -266,7 +256,6 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
 
     onSavePromotions(next);
     setIsModalOpen(false);
-    toast.success(editingPromo ? 'Perubahan promosi berhasil disimpan.' : 'Promosi baru berhasil disimpan.');
   };
 
   // Toggle Active
@@ -290,7 +279,6 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
     if (!ok) return;
     const next = promotions.filter((p) => p.id !== promo.id);
     onSavePromotions(next);
-    toast.success(`Promosi "${promo.name}" berhasil dihapus.`);
   };
 
   // Copy Code

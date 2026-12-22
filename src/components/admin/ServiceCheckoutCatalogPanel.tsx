@@ -8,7 +8,7 @@ import {
 import { formatRupiah } from '../../lib/fonnte';
 import { getPackageDivision } from '../../lib/bookingCategories';
 import { AdminFilterToolbar, ADMIN_SELECT_CLS } from './AdminFilterToolbar';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   CalendarCheck2,
   CheckCircle2,
@@ -43,7 +43,6 @@ export const ServiceCheckoutCatalogPanel: React.FC<ServiceCheckoutCatalogPanelPr
   onDeletePackage,
 }) => {
   const confirm = useConfirm();
-  const toast = useToast();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDivision, setSelectedDivision] = useState<string>('all');
   const [selectedEventType, setSelectedEventType] = useState<string>('all');
@@ -275,10 +274,7 @@ export const ServiceCheckoutCatalogPanel: React.FC<ServiceCheckoutCatalogPanelPr
                                 confirmLabel: 'Ya, Hapus',
                                 cancelLabel: 'Tidak',
                               });
-                              if (ok) {
-                                onDeletePackage(pkg.id);
-                                toast.success(`Paket "${pkg.name}" berhasil dihapus.`);
-                              }
+                              if (ok) onDeletePackage(pkg.id);
                             }}
                             className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0] rounded-md transition-colors"
                             title="Hapus Paket"

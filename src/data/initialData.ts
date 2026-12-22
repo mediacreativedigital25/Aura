@@ -34,8 +34,8 @@ export const INITIAL_PROFILE: MUAProfile = {
   mapsUrl: 'https://maps.google.com/?q=Senayan+Kebayoran+Baru+Jakarta+Selatan',
   operationalHours: 'Selasa - Minggu: 05:00 - 19:00 WIB',
   dpPercentage: 30,
-  portraitImage: '',
-  heroImage: '',
+  portraitImage: '/src/assets/images/mua_artist_portrait_1796544176326.jpg',
+  heroImage: '/src/assets/images/mua_hero_bridal_1796544176700.jpg',
   termsAndConditions: [
     'Booking tanggal dianggap sah setelah pembayaran Uang Muka (DP) minimal 30% dan konfirmasi melalui sistem.',
     'Pelunasan dilakukan paling lambat H-3 sebelum waktu acara dimulai.',

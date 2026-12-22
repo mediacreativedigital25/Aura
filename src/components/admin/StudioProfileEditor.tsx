@@ -22,7 +22,7 @@ import { uploadMediaAsset } from '../../lib/imageUpload';
 import { WilayahSelector } from '../common/WilayahSelector';
 import { generateGoogleMapsUrl } from '../../lib/wilayah';
 import { getSafeHref } from '../../lib/safeUrl';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
+import { useConfirm } from '../common/ConfirmDialog';
 
 interface StudioProfileEditorProps {
   profile: MUAProfile;
@@ -94,7 +94,6 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
   onPreviewHomepage,
 }) => {
   const confirm = useConfirm();
-  const toast = useToast();
   const [activeTab, setActiveTab] = useState<ProfileTabKey>('profile');
   const [profileDraft, setProfileDraft] = useState<ProfileDraft>(() => pickProfileDraft(profile));
   const [addressDraft, setAddressDraft] = useState<AddressDraft>(() => pickAddressDraft(profile));
@@ -150,21 +149,12 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
     return JSON.stringify(addressDraft) !== JSON.stringify(saved);
   }, [addressDraft, profile]);
 
-  const handleSaveProfileTab = async () => {
+  const handleSaveProfileTab = () => {
     setValidationError('');
     if (!profileDraft.atelierName.trim() || !profileDraft.artistName.trim()) {
       setValidationError('Nama Bisnis / Brand dan Nama Pemilik / Lead wajib diisi.');
       return;
     }
-
-    const ok = await confirm({
-      title: 'Simpan Perubahan Profil Bisnis?',
-      description: 'Perubahan identitas brand, logo, foto, dan kontak bisnis akan disimpan.',
-      variant: 'primary',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-    });
-    if (!ok) return;
 
     const cleanedTerms = profileDraft.termsAndConditions
       .map((item) => item.trim())
@@ -187,7 +177,6 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
       termsAndConditions: cleanedTerms,
     });
     setProfileNotice('Perubahan Profil Bisnis berhasil disimpan.');
-    toast.success('Profil Bisnis berhasil disimpan.');
     setTimeout(() => setProfileNotice(''), 4000);
   };
 
@@ -204,25 +193,15 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
     setValidationError('');
     setUploadError('');
     setProfileNotice('Draf Profil Bisnis dikembalikan ke data tersimpan.');
-    toast.info('Draf Profil Bisnis dikembalikan ke data tersimpan.');
     setTimeout(() => setProfileNotice(''), 3000);
   };
 
-  const handleSaveAddressTab = async () => {
+  const handleSaveAddressTab = () => {
     setValidationError('');
     if (!addressDraft.city.trim() || !addressDraft.studioAddress.trim()) {
       setValidationError('Kabupaten / Kota dan Detail Alamat wajib diisi.');
       return;
     }
-
-    const ok = await confirm({
-      title: 'Simpan Alamat & Lokasi Bisnis?',
-      description: 'Perubahan alamat lengkap dan titik koordinat peta bisnis akan disimpan.',
-      variant: 'primary',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-    });
-    if (!ok) return;
 
     onSaveProfile({
       ...profile,
@@ -236,7 +215,6 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
       mapsUrl: addressDraft.mapsUrl.trim() || undefined,
     });
     setAddressNotice('Perubahan Alamat & Lokasi Bisnis berhasil disimpan.');
-    toast.success('Alamat & Lokasi Bisnis berhasil disimpan.');
     setTimeout(() => setAddressNotice(''), 4000);
   };
 
@@ -252,7 +230,6 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
     setAddressDraft(pickAddressDraft(profile));
     setValidationError('');
     setAddressNotice('Draf Alamat & Lokasi dikembalikan ke data tersimpan.');
-    toast.info('Draf Alamat & Lokasi dikembalikan ke data tersimpan.');
     setTimeout(() => setAddressNotice(''), 3000);
   };
 

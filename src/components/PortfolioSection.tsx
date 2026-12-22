@@ -11,6 +11,7 @@ import {
   INITIAL_SERVICE_CATEGORIES,
 } from '../data/initialData';
 import { resolveSectionStyles } from '../lib/homepageStyles';
+import { ResponsiveFilterTabs } from './common/ResponsiveFilterTabs';
 import { X, SlidersHorizontal, Eye, ChevronLeft, ChevronRight, ArrowRight } from 'lucide-react';
 
 interface PortfolioSectionProps {
@@ -267,7 +268,7 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
         )}
 
         {/* Section Header: Koleksi Dekorasi Acara & Tata Rias Pengantin */}
-        <div className={`${styles.textAlignClass} max-w-2xl ${styles.blockAlignClass} mb-7 sm:mb-12`}>
+        <div className={`${styles.textAlignClass} max-w-2xl ${styles.blockAlignClass} mb-5 sm:mb-7`}>
           {config.kicker && (
             <div
               style={styles.kickerStyle}
@@ -288,64 +289,55 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
           >
             {config.subtitle}
           </p>
+        </div>
 
-          {/* Division Switcher & Event Type Filter Tabs (Matches PricingSection ergonomics) */}
-          <div className="mt-5 sm:mt-8 space-y-2.5">
-            {/* Division Switcher */}
-            <div className={`overflow-x-auto no-scrollbar flex ${styles.flexJustifyClass} py-1`}>
-              <div className="inline-flex items-center gap-1 p-1 bg-stone-200/80 rounded-lg min-w-max mx-auto sm:mx-0">
-                {[
-                  { id: 'all', label: 'Semua Karya' },
-                  ...activeCategories.map((c) => ({ id: c.id, label: c.name })),
-                ].map((div) => (
-                  <button
-                    key={div.id}
-                    type="button"
-                    onClick={() => handleDivisionChange(div.id)}
-                    style={
-                      activeDivision === div.id &&
-                      (config.style?.buttonBgColor || config.style?.buttonTextColor)
-                        ? {
-                            backgroundColor: config.style?.buttonBgColor,
-                            color: config.style?.buttonTextColor,
-                          }
-                        : undefined
-                    }
-                    className={`h-8 px-3 text-xs font-semibold rounded-md transition-all whitespace-nowrap shrink-0 ${
-                      activeDivision === div.id
-                        ? 'bg-stone-900 text-white shadow-xs'
-                        : 'text-stone-700 hover:text-stone-900'
-                    }`}
-                  >
-                    {div.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+        {/* Division Switcher & Event Type Filter Tabs (Full comfortable width on tablet/desktop) */}
+        <div className="max-w-6xl mx-auto mb-7 sm:mb-10 space-y-2.5 min-w-0">
+          <ResponsiveFilterTabs
+            ariaLabel="Filter Kategori Portofolio"
+            variant="primary"
+            surface="muted"
+            align={
+              styles.flexJustifyClass === 'justify-start'
+                ? 'start'
+                : styles.flexJustifyClass === 'justify-end'
+                ? 'end'
+                : 'center'
+            }
+            activeId={activeDivision}
+            onChange={handleDivisionChange}
+            activeStyle={
+              config.style?.buttonBgColor || config.style?.buttonTextColor
+                ? {
+                    backgroundColor: config.style?.buttonBgColor,
+                    color: config.style?.buttonTextColor,
+                  }
+                : undefined
+            }
+            options={[
+              { id: 'all', label: 'Semua Karya' },
+              ...activeCategories.map((c) => ({ id: c.id, label: c.name })),
+            ]}
+          />
 
-            {/* Event Type Filter Buttons */}
-            <div className="overflow-x-auto no-scrollbar flex justify-start sm:justify-center py-1">
-              <div className="inline-flex items-center gap-1 p-1 bg-stone-200/70 rounded-lg min-w-max mx-auto sm:mx-0">
-                {[
-                  { id: 'all', label: 'Semua Acara' },
-                  ...activeEventTypes.map((ev) => ({ id: ev.id, label: ev.name })),
-                ].map((cat) => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => handleFilterChange(cat.id)}
-                    className={`h-8 px-3 text-xs font-medium rounded-md transition-all whitespace-nowrap shrink-0 ${
-                      activeFilter === cat.id
-                        ? 'bg-white text-stone-900 shadow-xs'
-                        : 'text-stone-600 hover:text-stone-900'
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+          <ResponsiveFilterTabs
+            ariaLabel="Filter Jenis Acara Portofolio"
+            variant="secondary"
+            surface="muted"
+            align={
+              styles.flexJustifyClass === 'justify-start'
+                ? 'start'
+                : styles.flexJustifyClass === 'justify-end'
+                ? 'end'
+                : 'center'
+            }
+            activeId={activeFilter}
+            onChange={handleFilterChange}
+            options={[
+              { id: 'all', label: 'Semua Acara' },
+              ...activeEventTypes.map((ev) => ({ id: ev.id, label: ev.name })),
+            ]}
+          />
         </div>
 
         {/* Portfolio Cards: 2 cols on mobile, 3 cols on tablet, 4 cols on desktop grid */}

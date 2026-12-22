@@ -38,8 +38,7 @@ export interface PackageAddon {
   name: string;
   price: number;
   description?: string;
-  division?: string;
-  isActive?: boolean;
+  division?: 'makeup' | 'decor' | 'all';
 }
 
 export interface CartItem {
@@ -133,6 +132,9 @@ export interface BookingCancellationRecord {
   refundDate?: string;
   refundReceiptUrl?: string;
   refundReceiptCode?: string;
+  refundExpenseId?: string;
+  refundExpenseCode?: string;
+  refundBankRef?: string;
   sendWhatsApp?: boolean;
   requestedBy: string;
   requestedByRole: UserRole;
@@ -228,6 +230,9 @@ export interface Booking {
   refundDate?: string;
   refundReceiptUrl?: string;
   refundReceiptCode?: string;
+  refundExpenseId?: string;
+  refundExpenseCode?: string;
+  refundBankRef?: string;
   cancellationRequest?: BookingCancellationRecord;
 }
 
@@ -854,6 +859,15 @@ export interface ExpenseItem {
   submittedByRole?: string;
   approvedBy?: string;
   approvedAt?: string;
+  paidBy?: string;
+  paidAt?: string;
+  bankReference?: string;
+  refundMethod?: 'Transfer Bank' | 'Tunai' | 'QRIS';
+  isCancellationRefund?: boolean;
+  linkedBookingId?: string;
+  linkedBookingCode?: string;
+  refundTransactionId?: string;
+  refundReceiptCode?: string;
   createdAt: string;
 }
 

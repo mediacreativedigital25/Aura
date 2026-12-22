@@ -32,7 +32,7 @@ import {
 import { getDocumentPaperMeta, triggerIsolatedDocumentPrint } from '../../lib/documentTemplates';
 import { DocumentPrintPortal, FinancialReportPaper } from '../common/PrintableDocumentTemplates';
 import { readAndCompressImage, uploadMediaAsset } from '../../lib/imageUpload';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   Wallet,
   Landmark,
@@ -132,7 +132,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   onSwitchToReceive,
 }) => {
   const confirm = useConfirm();
-  const toast = useToast();
   const [reportTemplate, setReportTemplate] = useState(
     () => store.getEffectiveDocumentTemplate('financialReport').template
   );
@@ -304,7 +303,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     );
   };
 
-  const handleSubmitReceivePayment = async (e: React.FormEvent) => {
+  const handleSubmitReceivePayment = (e: React.FormEvent) => {
     e.preventDefault();
     const booking = activeBookings.find((b) => b.id === selectedBookingId);
     const account = cashAccounts.find((a) => a.id === payAccountId) || cashAccounts[0];
@@ -314,15 +313,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     const appliedAmount = Math.min(payAmount, remaining > 0 ? remaining : payAmount);
     const nextDpPaid = booking.dpPaid + appliedAmount;
     const isPaidInFull = nextDpPaid >= booking.totalPrice;
-
-    const ok = await confirm({
-      title: 'Simpan Catatan Pembayaran?',
-      description: `Pembayaran dari ${booking.clientName} sebesar ${formatRupiah(appliedAmount)} akan dicatat ke akun "${account.name}".`,
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
 
     const receiptCode = generateNextReceiptCode('BY', paymentTransactions, payDate);
     const tx: PaymentTransaction = {
@@ -352,9 +342,9 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     });
 
     setReceiveModalOpen(false);
-    const msg = `Pembayaran ${receiptCode} sebesar ${formatRupiah(appliedAmount)} masuk ke ${account.name} berhasil dicatat.`;
-    setReceiveNotice(msg);
-    toast.success('Pembayaran berhasil disimpan.');
+    setReceiveNotice(
+      `Pembayaran ${receiptCode} sebesar ${formatRupiah(appliedAmount)} masuk ke ${account.name} berhasil dicatat.`
+    );
     setTimeout(() => setReceiveNotice(''), 4500);
   };
 
@@ -423,17 +413,9 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     }
   };
 
-  const handleCreateAccount = async (e: React.FormEvent) => {
+  const handleCreateAccount = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAccName.trim()) return;
-    const ok = await confirm({
-      title: `Simpan Akun "${newAccName.trim()}"?`,
-      description: 'Akun kas/bank/QRIS baru akan ditambahkan ke daftar akun pembayaran.',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
     const isCheckoutType = newAccType === 'bank' || newAccType === 'qris';
     onAddCashAccount({
       id: `acc-${Date.now()}`,
@@ -446,7 +428,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       showInCheckout: isCheckoutType ? newAccShowInCheckout : false,
       qrisImageUrl: newAccType === 'qris' && newAccQrisImageUrl ? newAccQrisImageUrl : undefined,
     });
-    toast.success(`Akun "${newAccName.trim()}" berhasil disimpan.`);
     setAccountModalOpen(false);
     setNewAccName('');
     setNewAccNumber('');
@@ -457,18 +438,10 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     setQrisUploadError('');
   };
 
-  const handleSubmitMutation = async (e: React.FormEvent) => {
+  const handleSubmitMutation = (e: React.FormEvent) => {
     e.preventDefault();
     const account = cashAccounts.find((a) => a.id === mutAccountId) || cashAccounts[0];
     if (!account || mutAmount <= 0) return;
-    const ok = await confirm({
-      title: 'Simpan Catatan Mutasi?',
-      description: `Mutasi ${mutDirection === 'in' ? 'uang masuk' : 'uang keluar'} sebesar ${formatRupiah(mutAmount)} pada akun "${account.name}" akan dicatat.`,
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
     const receiptCode = generateNextReceiptCode('KB', paymentTransactions, mutDate);
     onAddPaymentTransaction({
       id: `pay-${Date.now()}`,
@@ -483,7 +456,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       notes: mutNotes.trim() || (mutDirection === 'in' ? 'Pemasukan kas/bank' : 'Pengeluaran operasional'),
       createdAt: new Date().toISOString(),
     });
-    toast.success(`Mutasi ${receiptCode} berhasil disimpan.`);
     setMutationModalOpen(false);
     setMutAmount(0);
     setMutNotes('');
@@ -681,13 +653,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   // MODE 0: LIST TAGIHAN (KHUSUS TAGIHAN BELUM LUNAS)
   // =========================================================================
   if (mode === 'bills') {
-    const totalRemainingAll = outstandingBookings.reduce(
-      (s, b) => s + Math.max(0, b.totalPrice - b.dpPaid),
-      0
-    );
-    const totalDpPaidOutstanding = outstandingBookings.reduce((s, b) => s + b.dpPaid, 0);
-    const totalNettoOutstanding = outstandingBookings.reduce((s, b) => s + b.totalPrice, 0);
-
     const unpaidZeroCount = outstandingBookings.filter((b) => b.dpPaid <= 0).length;
     const dpOnlyCount = outstandingBookings.filter((b) => b.dpPaid > 0).length;
     const overdueCount = outstandingBookings.filter(
@@ -704,9 +669,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
         total: cur.total + tx.amount,
       });
     }
-    const pendingBillsCount = outstandingBookings.filter((b) =>
-      pendingByBookingMap.has(b.id)
-    ).length;
 
     const filteredBills = outstandingBookings.filter((b) => {
       const overdueDays = computeBookingOverdueDays(b);
@@ -789,38 +751,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
             </span>
           }
         />
-
-          {/* KPI Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-              <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Tagihan Belum Lunas</span>
-              <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
-                {outstandingBookings.length}
-              </p>
-              <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
-                {unpaidZeroCount} belum bayar · {dpOnlyCount} DP terbayar
-                {pendingBillsCount > 0 ? ` · ${pendingBillsCount} pending verifikasi` : ''}
-              </p>
-            </div>
-            <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-              <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Total Sisa Tagihan</span>
-              <p className="financial-amount text-lg sm:text-xl font-bold text-[#D48806] mt-1 tabular-nums">
-                {formatRupiah(totalRemainingAll)}
-              </p>
-              <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
-                {overdueCount > 0 ? `${overdueCount} tagihan melewati jatuh tempo` : 'Semua tagihan aktif terpantau'}
-              </p>
-            </div>
-            <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-              <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">DP Masuk (Tagihan Aktif)</span>
-              <p className="financial-amount text-lg sm:text-xl font-bold text-[#389E0D] mt-1 tabular-nums">
-                {formatRupiah(totalDpPaidOutstanding)}
-              </p>
-              <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
-                Dari total nilai tagihan {formatRupiah(totalNettoOutstanding)}
-              </p>
-            </div>
-          </div>
 
           {/* Unpaid Bills Table - Read-Only (No Actions) */}
           <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
@@ -922,14 +852,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     const verifiedIncoming = incomingPayments.filter((t) => isTxVerified(t));
     const pendingIncoming = incomingPayments.filter((t) => t.verificationStatus === 'pending');
     const rejectedIncoming = incomingPayments.filter((t) => t.verificationStatus === 'rejected');
-    const todayStr = getTodayDateString();
-    const todayPayments = verifiedIncoming.filter((t) => t.date === todayStr);
-    const totalIncomingAmount = verifiedIncoming.reduce((s, t) => s + t.amount, 0);
-    const todayIncomingAmount = todayPayments.reduce((s, t) => s + t.amount, 0);
-    const totalRemainingAll = outstandingBookings.reduce(
-      (s, b) => s + Math.max(0, b.totalPrice - b.dpPaid),
-      0
-    );
 
     const dpPaymentsCount = incomingPayments.filter((t) => t.category === 'dp').length;
     const settlementPaymentsCount = incomingPayments.filter((t) => t.category === 'pelunasan').length;
@@ -979,13 +901,11 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
             setReceiveNotice(
               `Pembayaran ${tx.receiptCode} (${formatRupiah(finalAmount)}) berhasil di-approve dan masuk ke kas.${blNote}${waSuffix}`
             );
-            toast.success(`Pembayaran ${tx.receiptCode} berhasil di-approve.`);
           } else {
             const waSuffix = res.clientNotified
               ? ' Info penolakan telah dikirim ke WhatsApp client.'
               : '';
             setReceiveNotice(`Bukti pembayaran ${tx.receiptCode} ditolak.${waSuffix}`);
-            toast.info(`Bukti pembayaran ${tx.receiptCode} ditolak.`);
           }
           setReviewTargetTx(null);
           setReviewRejectMode(false);
@@ -994,9 +914,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
           setRejectionReasonInput('');
           setTimeout(() => setReceiveNotice(''), 7000);
         } else {
-          const errMsg = res.error || 'Gagal memproses verifikasi pembayaran.';
-          setVerifyError(errMsg);
-          toast.error(errMsg);
+          setVerifyError(res.error || 'Gagal memproses verifikasi pembayaran.');
         }
       } finally {
         setVerifyingTxId(null);
@@ -1631,37 +1549,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
             </div>
           )}
 
-          {/* KPI Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-              <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Total Pembayaran Masuk</span>
-              <p className="financial-amount text-lg sm:text-xl font-bold text-[#389E0D] mt-1 tabular-nums">
-                {formatRupiah(totalIncomingAmount)}
-              </p>
-              <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
-                {incomingPayments.length} transaksi tercatat
-              </p>
-            </div>
-            <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-              <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Pembayaran Masuk Hari Ini</span>
-              <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
-                {formatRupiah(todayIncomingAmount)}
-              </p>
-              <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
-                {todayPayments.length} transaksi hari ini
-              </p>
-            </div>
-            <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-              <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Sisa Tagihan Belum Lunas</span>
-              <p className="financial-amount text-lg sm:text-xl font-bold text-[#D48806] mt-1 tabular-nums">
-                {formatRupiah(totalRemainingAll)}
-              </p>
-              <p className="text-[11px] text-[#8C8C8C] mt-1 tabular-nums">
-                {outstandingBookings.length} tagihan pada List Tagihan
-              </p>
-            </div>
-          </div>
-
           {/* Incoming Payment History Ledger - Standardized Clean Columns */}
           <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
             <div className="overflow-x-auto">
@@ -2077,7 +1964,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                         });
                         if (!ok) return;
                         onDeleteCashAccount(acc.id);
-                        toast.success(`Akun "${acc.name}" berhasil dihapus.`);
                       }}
                       className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded shrink-0"
                       title="Hapus akun"
@@ -2258,7 +2144,6 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                             });
                             if (!ok) return;
                             onDeletePaymentTransaction(tx.id);
-                            toast.success(`Mutasi ${tx.receiptCode || ''} berhasil dihapus.`);
                           }}
                           className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] rounded-lg hover:bg-[#FFF1F0] transition-colors"
                           title="Hapus catatan mutasi"

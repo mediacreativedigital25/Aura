@@ -7,7 +7,7 @@ import {
 } from '../../types/mua';
 import { buildAuthHeaders } from '../../lib/authSession';
 import { readAndCompressImage, uploadMediaAsset } from '../../lib/imageUpload';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
+import { useConfirm } from '../common/ConfirmDialog';
 import { DigitalSignaturePad } from '../common/DigitalSignaturePad';
 import { sortByNewestCodeOrDate } from '../../lib/documentCodes';
 import { getSafeHref } from '../../lib/safeUrl';
@@ -90,7 +90,6 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
   onActivated,
 }) => {
   const confirm = useConfirm();
-  const toast = useToast();
   const [orders, setOrders] = useState<TenantSubscriptionOrder[]>([]);
   const [billingConfig, setBillingConfig] = useState<PlatformBillingConfig>({
     bankName: 'Bank BCA',
@@ -222,12 +221,10 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = String(data?.error || 'Gagal mengonfirmasi pembayaran dan mengaktifkan layanan.');
         setBanner({
           type: 'err',
-          text: msg,
+          text: String(data?.error || 'Gagal mengonfirmasi pembayaran dan mengaktifkan layanan.'),
         });
-        toast.error(msg);
         return;
       }
       if (data?.order) {
@@ -236,21 +233,17 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
         setDetailOrder((prev) => (prev?.id === order.id ? updatedOrder : prev));
       }
       onActivated?.(data?.tenant as TenantRecord | undefined);
-      const okMsg = isDpApproval
-        ? `Pembayaran DP ${order.invoiceCode} terkonfirmasi. Tenant "${order.tenantName}" memasuki sesi Trial ${trialDays} Hari hingga pelunasan.`
-        : `Pembayaran lunas ${order.invoiceCode} terkonfirmasi. Layanan "${order.serviceName}" aktif penuh untuk "${order.tenantName}".`;
       setBanner({
         type: 'ok',
-        text: okMsg,
+        text: isDpApproval
+          ? `Pembayaran DP ${order.invoiceCode} terkonfirmasi. Tenant "${order.tenantName}" memasuki sesi Trial ${trialDays} Hari hingga pelunasan.`
+          : `Pembayaran lunas ${order.invoiceCode} terkonfirmasi. Layanan "${order.serviceName}" aktif penuh untuk "${order.tenantName}".`,
       });
-      toast.success(okMsg);
     } catch {
-      const msg = 'Terjadi kesalahan jaringan saat mengonfirmasi pembayaran.';
       setBanner({
         type: 'err',
-        text: msg,
+        text: 'Terjadi kesalahan jaringan saat mengonfirmasi pembayaran.',
       });
-      toast.error(msg);
     } finally {
       setProcessingId(null);
     }
@@ -272,12 +265,10 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = String(data?.error || 'Gagal menolak konfirmasi pembayaran.');
         setBanner({
           type: 'err',
-          text: msg,
+          text: String(data?.error || 'Gagal menolak konfirmasi pembayaran.'),
         });
-        toast.error(msg);
         return;
       }
       if (data?.order) {
@@ -285,21 +276,17 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
         setOrders((prev) => prev.map((o) => (o.id === targetOrder.id ? updatedOrder : o)));
         setDetailOrder((prev) => (prev?.id === targetOrder.id ? updatedOrder : prev));
       }
-      const rejectMsg = `Pembayaran ${targetOrder.invoiceCode} ditolak agar tenant dapat mengirim ulang bukti pembayaran yang valid.`;
       setBanner({
         type: 'ok',
-        text: rejectMsg,
+        text: `Pembayaran ${targetOrder.invoiceCode} ditolak agar tenant dapat mengirim ulang bukti pembayaran yang valid.`,
       });
-      toast.info(`Pembayaran ${targetOrder.invoiceCode} ditolak.`);
       setShowRejectBox(false);
       setRejectReason('');
     } catch {
-      const msg = 'Terjadi kesalahan jaringan saat memproses penolakan.';
       setBanner({
         type: 'err',
-        text: msg,
+        text: 'Terjadi kesalahan jaringan saat memproses penolakan.',
       });
-      toast.error(msg);
     } finally {
       setProcessingId(null);
     }
@@ -344,14 +331,6 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
 
   const handleSaveBillingConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = await confirm({
-      title: 'Simpan Pengaturan Billing Platform?',
-      description: 'Pengaturan rekening, minimal DP, masa Trial, dan tanda tangan penyedia akan diperbarui.',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
     setIsSavingBilling(true);
     setBanner(null);
     try {
@@ -369,12 +348,10 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = String(data?.error || 'Gagal menyimpan pengaturan platform.');
         setBanner({
           type: 'err',
-          text: msg,
+          text: String(data?.error || 'Gagal menyimpan pengaturan platform.'),
         });
-        toast.error(msg);
         return;
       }
       if (data?.platformBilling) {
@@ -393,21 +370,16 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
           providerSignatureDataUrl: saved.providerSignatureDataUrl || '',
         });
       }
-      const successMsg =
-        'Pengaturan rekening, minimal DP, Trial, & tanda tangan digital penyedia berhasil disimpan.';
       setBanner({
         type: 'ok',
-        text: successMsg,
+        text: 'Pengaturan rekening, minimal DP, Trial, & tanda tangan digital penyedia berhasil disimpan.',
       });
-      toast.success('Pengaturan billing platform berhasil disimpan.');
       setShowBillingForm(false);
     } catch {
-      const msg = 'Terjadi kesalahan jaringan saat menyimpan pengaturan platform.';
       setBanner({
         type: 'err',
-        text: msg,
+        text: 'Terjadi kesalahan jaringan saat menyimpan pengaturan platform.',
       });
-      toast.error(msg);
     } finally {
       setIsSavingBilling(false);
     }
@@ -424,14 +396,6 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
       });
       return;
     }
-    const ok = await confirm({
-      title: 'Simpan Tanda Tangan Penyedia Layanan?',
-      description: `Tanda tangan digital akan dibubuhkan pada kontrak ${targetOrder.invoiceCode}.`,
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
     setProcessingId(targetOrder.id);
     setBanner(null);
     try {
@@ -448,12 +412,10 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = String(data?.error || 'Gagal menyimpan pengesahan kontrak penyedia layanan.');
         setBanner({
           type: 'err',
-          text: msg,
+          text: String(data?.error || 'Gagal menyimpan pengesahan kontrak penyedia layanan.'),
         });
-        toast.error(msg);
         return;
       }
       if (data?.order) {
@@ -463,19 +425,15 @@ export const SubscriptionOrdersPanel: React.FC<SubscriptionOrdersPanelProps> = (
       }
       setShowProviderSignPad(false);
       setOrderProviderSigDraft('');
-      const successMsg = `Tanda tangan digital Penyedia Layanan berhasil dibubuhkan pada kontrak ${targetOrder.invoiceCode}.`;
       setBanner({
         type: 'ok',
-        text: successMsg,
+        text: `Tanda tangan digital Penyedia Layanan berhasil dibubuhkan pada kontrak ${targetOrder.invoiceCode}.`,
       });
-      toast.success(successMsg);
     } catch {
-      const msg = 'Terjadi kesalahan jaringan saat menyimpan tanda tangan penyedia layanan.';
       setBanner({
         type: 'err',
-        text: msg,
+        text: 'Terjadi kesalahan jaringan saat menyimpan tanda tangan penyedia layanan.',
       });
-      toast.error(msg);
     } finally {
       setProcessingId(null);
     }

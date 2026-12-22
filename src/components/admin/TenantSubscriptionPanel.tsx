@@ -13,7 +13,6 @@ import {
 import { buildAuthHeaders } from '../../lib/authSession';
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { DigitalSignaturePad } from '../common/DigitalSignaturePad';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
 import {
   CreditCard,
   CheckCircle2,
@@ -237,8 +236,6 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
   onNavigateSection,
   onSubscribed,
 }) => {
-  const confirm = useConfirm();
-  const toast = useToast();
   const [services, setServices] = useState<GlobalServiceItem[]>([]);
   const [currentTenant, setCurrentTenant] = useState<TenantRecord | null>(null);
   const [subMeta, setSubMeta] = useState<TenantSubscriptionMetaInfo | null>(null);
@@ -577,17 +574,6 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
       return;
     }
 
-    const ok = await confirm({
-      title: payNow ? 'Simpan & Kirim Konfirmasi Pembayaran?' : 'Simpan Tagihan Langganan?',
-      description: payNow
-        ? 'Bukti dan detail pembayaran Anda akan dikirim untuk diverifikasi Super Admin.'
-        : 'Tagihan langganan akan dibuat dan tersimpan di daftar tagihan (bayar nanti).',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
-
     setIsSubmitting(true);
     setUploadNotice(null);
     setBanner(null);
@@ -614,9 +600,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
         );
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const msg = String(data?.error || 'Gagal mengirim konfirmasi pembayaran.');
-          setUploadNotice(msg);
-          toast.error(msg);
+          setUploadNotice(String(data?.error || 'Gagal mengirim konfirmasi pembayaran.'));
           return;
         }
         const updatedOrder = data?.order as TenantSubscriptionOrder | undefined;
@@ -626,7 +610,6 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
           );
           setActiveOrderForWizard(updatedOrder);
         }
-        toast.success('Konfirmasi pembayaran berhasil dikirim.');
         setWizardStep('confirmation');
         await loadSubscriptionData();
         return;
@@ -653,9 +636,7 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = String(data?.error || 'Gagal memproses checkout langganan.');
-        setUploadNotice(msg);
-        toast.error(msg);
+        setUploadNotice(String(data?.error || 'Gagal memproses checkout langganan.'));
         return;
       }
       const createdOrder = data?.order as TenantSubscriptionOrder | undefined;
@@ -663,15 +644,10 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
         setTenantOrders((prev) => [createdOrder, ...prev]);
         setActiveOrderForWizard(createdOrder);
       }
-      toast.success(
-        payNow ? 'Konfirmasi pembayaran berhasil dikirim.' : 'Order langganan berhasil dibuat.'
-      );
       setWizardStep('confirmation');
       await loadSubscriptionData();
     } catch {
-      const msg = 'Terjadi kesalahan jaringan saat memproses transaksi langganan.';
-      setUploadNotice(msg);
-      toast.error(msg);
+      setUploadNotice('Terjadi kesalahan jaringan saat memproses transaksi langganan.');
     } finally {
       setIsSubmitting(false);
     }
@@ -1722,11 +1698,6 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
 
   // SUB-MENU: TAGIHAN
   if (section === 'bills') {
-    const totalUnpaidBalance = unpaidOrders.reduce(
-      (sum, o) => sum + (o.remainingAmount ?? o.amount ?? 0),
-      0
-    );
-
     return (
       <div className="max-w-6xl space-y-5">
         <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E6EBF1] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1759,36 +1730,6 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
               <Sparkles className="w-3.5 h-3.5" />
               <span>Upgrade &amp; Paket</span>
             </button>
-          </div>
-        </div>
-
-        {/* Summary KPI */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div className="bg-white p-4 rounded-xl border border-[#E6EBF1]">
-            <div className="text-[11px] text-slate-500">Total Sisa Tagihan Aktif</div>
-            <div className="font-mono font-bold text-lg text-[#1677FF] mt-1">
-              Rp {totalUnpaidBalance.toLocaleString('id-ID')}
-            </div>
-          </div>
-          <div className="bg-white p-4 rounded-xl border border-[#E6EBF1]">
-            <div className="text-[11px] text-slate-500">Tagihan Perlu Pembayaran / Pelunasan</div>
-            <div className="font-mono font-bold text-lg text-slate-900 mt-1">
-              {
-                unpaidOrders.filter(
-                  (o) =>
-                    o.status === 'pending_payment' ||
-                    o.status === 'trial_active' ||
-                    o.status === 'rejected'
-                ).length
-              }{' '}
-              invoice
-            </div>
-          </div>
-          <div className="bg-white p-4 rounded-xl border border-[#E6EBF1]">
-            <div className="text-[11px] text-slate-500">Menunggu Verifikasi Super Admin</div>
-            <div className="font-mono font-bold text-lg text-[#1677FF] mt-1">
-              {unpaidOrders.filter((o) => o.status === 'waiting_confirmation').length} pembayaran
-            </div>
           </div>
         </div>
 
@@ -2544,15 +2485,6 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
         return;
       }
 
-      const ok = await confirm({
-        title: 'Simpan Tanda Tangan & Ajukan Verifikasi Kontrak?',
-        description: 'Tanda tangan digital Owner akan dikunci ke Arsip dan diajukan untuk verifikasi Super Admin.',
-        confirmLabel: 'Ya, Simpan',
-        cancelLabel: 'Tidak',
-        variant: 'primary',
-      });
-      if (!ok) return;
-
       setIsSigningContract(true);
       setContractBanner(null);
       try {
@@ -2573,12 +2505,10 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const msg = String(data?.error || 'Gagal menyimpan tanda tangan digital kontrak.');
           setContractBanner({
             type: 'err',
-            text: msg,
+            text: String(data?.error || 'Gagal menyimpan tanda tangan digital kontrak.'),
           });
-          toast.error(msg);
           return;
         }
         if (data?.contract) {
@@ -2596,20 +2526,15 @@ export const TenantSubscriptionPanel: React.FC<TenantSubscriptionPanelProps> = (
         setIsEditingSignature(false);
         setContractSignatureDraft('');
         setContractViewMode('detail');
-        const okMsg =
-          'Kontrak berhasil ditandatangani Owner & dikunci ke Arsip. Saat ini menunggu proses verifikasi Super Admin.';
         setContractBanner({
           type: 'ok',
-          text: okMsg,
+          text: 'Kontrak berhasil ditandatangani Owner & dikunci ke Arsip. Saat ini menunggu proses verifikasi Super Admin.',
         });
-        toast.success('Tanda tangan digital kontrak berhasil disimpan.');
       } catch {
-        const msg = 'Terjadi kesalahan jaringan saat menyimpan tanda tangan digital kontrak.';
         setContractBanner({
           type: 'err',
-          text: msg,
+          text: 'Terjadi kesalahan jaringan saat menyimpan tanda tangan digital kontrak.',
         });
-        toast.error(msg);
       } finally {
         setIsSigningContract(false);
       }

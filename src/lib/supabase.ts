@@ -317,6 +317,27 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   public.mua_users,
   public.mua_tenants
 TO service_role;
+
+-- 11. Tabel Reset Kata Sandi OTP WhatsApp (Hanya diakses oleh Server via Service Role Key)
+CREATE TABLE IF NOT EXISTS mua_password_resets (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  otp_hash TEXT NOT NULL,
+  reset_token_hash TEXT,
+  attempts INT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  verified_at TIMESTAMPTZ,
+  used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_mua_password_resets_user_id ON mua_password_resets (user_id);
+CREATE INDEX IF NOT EXISTS idx_mua_password_resets_expires_at ON mua_password_resets (expires_at);
+
+ALTER TABLE mua_password_resets ENABLE ROW LEVEL SECURITY;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.mua_password_resets TO service_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
 `;
 

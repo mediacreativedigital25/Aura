@@ -18,7 +18,6 @@ import {
   Promotion,
   ServiceCategoryItem,
   EventTypeItem,
-  PackageAddon,
   MessageTemplateKey,
   ExpenseItem,
   TenantRecord,
@@ -34,7 +33,6 @@ import { PaymentPanel } from './PaymentPanel';
 import { ExpensesPanel } from './ExpensesPanel';
 import { PromotionsPanel } from './PromotionsPanel';
 import { PackageCatalogMetaPanel } from './PackageCatalogMetaPanel';
-import { PackageAddonsPanel } from './PackageAddonsPanel';
 import { ServiceCheckoutCatalogPanel } from './ServiceCheckoutCatalogPanel';
 import { MessageTemplatesPanel } from './MessageTemplatesPanel';
 import { ChangelogPanel } from './ChangelogPanel';
@@ -48,7 +46,7 @@ import { PlatformSeoSettingsCard } from './PlatformSeoSettingsCard';
 import { DashboardLoadingScreen } from './DashboardLoadingScreen';
 import { NotificationBell } from './NotificationBell';
 import { BookingCancelPage, ApprovalsPanel, getRefundPolicyLabel } from './CancellationPage';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   AdminFilterToolbar,
   AdminPaginationFooter,
@@ -211,10 +209,8 @@ interface AdminDashboardProps {
   onSavePromotions?: (promos: Promotion[]) => void;
   serviceCategories?: ServiceCategoryItem[];
   eventTypes?: EventTypeItem[];
-  packageAddons?: PackageAddon[];
   onSaveServiceCategories?: (categories: ServiceCategoryItem[]) => void;
   onSaveEventTypes?: (eventTypes: EventTypeItem[]) => void;
-  onSavePackageAddons?: (addons: PackageAddon[]) => void;
   expenses?: ExpenseItem[];
   onAddExpense?: (exp: ExpenseItem) => void;
   onUpdateExpense?: (exp: ExpenseItem) => void;
@@ -238,7 +234,6 @@ type TabType =
   | 'packages'
   | 'package-categories'
   | 'package-event-types'
-  | 'package-addons'
   | 'portfolio'
   | 'reviews'
   | 'settings-profile'
@@ -287,7 +282,6 @@ function mapUrlToTab(slug: string): TabType | null {
   if (s === 'paket' || s === 'packages') return 'packages';
   if (s === 'kategori-paket' || s === 'package-categories') return 'package-categories';
   if (s === 'jenis-acara' || s === 'package-event-types') return 'package-event-types';
-  if (s === 'addon-layanan' || s === 'add-on' || s === 'addon' || s === 'package-addons') return 'package-addons';
   if (s === 'portofolio' || s === 'portfolio') return 'portfolio';
   if (s === 'ulasan' || s === 'reviews') return 'reviews';
   if (s === 'tenant' || s === 'tenants' || s === 'multi-domain' || s === 'settings-tenants') return 'settings-tenants';
@@ -324,7 +318,7 @@ function mapUrlToTab(slug: string): TabType | null {
   const validTabs: TabType[] = [
     'overview', 'sales-new', 'sales-create', 'bookings', 'invoices', 'promotions',
     'payment-bills', 'payment-receive', 'payment-cashbank', 'payment-reports', 'payment-expenses', 'approvals',
-    'schedule', 'packages', 'package-categories', 'package-event-types', 'package-addons',
+    'schedule', 'packages', 'package-categories', 'package-event-types',
     'portfolio', 'reviews', 'settings-profile', 'settings-homepage',
     'settings-users', 'settings-templates', 'settings-documents', 'settings-subscription', 'subscription-active', 'subscription-packages', 'subscription-bills', 'subscription-history', 'subscription-contract', 'settings-tenants', 'super-admin-services', 'super-admin-invoices', 'super-admin-contracts', 'super-admin-customizer', 'settings-changelog', 'settings', 'account-security',
     'client-bookings', 'client-reviews', 'client-services'
@@ -350,7 +344,6 @@ function mapTabToUrl(tab: TabType): string {
   if (tab === 'packages') return 'paket';
   if (tab === 'package-categories') return 'kategori-paket';
   if (tab === 'package-event-types') return 'jenis-acara';
-  if (tab === 'package-addons') return 'addon-layanan';
   if (tab === 'portfolio') return 'portofolio';
   if (tab === 'reviews') return 'ulasan';
   if (tab === 'settings-changelog') return 'changelog';
@@ -409,8 +402,7 @@ function getMenuGroupForTab(
   if (
     tab === 'packages' ||
     tab === 'package-categories' ||
-    tab === 'package-event-types' ||
-    tab === 'package-addons'
+    tab === 'package-event-types'
   ) {
     return 'packages';
   }
@@ -495,10 +487,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onSavePromotions,
   serviceCategories = [],
   eventTypes = [],
-  packageAddons,
   onSaveServiceCategories,
   onSaveEventTypes,
-  onSavePackageAddons,
   expenses = [],
   onAddExpense,
   onUpdateExpense,
@@ -506,20 +496,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   // Authentication State in memory + restored from HttpOnly server cookie via /api/auth/me
   const confirm = useConfirm();
-  const toast = useToast();
   const [authToken, setAuthToken] = useState<string | null>(() => getAuthToken());
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getAuthUser());
   const [isCheckingSession, setIsCheckingSession] = useState<boolean>(
     () => !hasCompletedAuthRestore() && !(getAuthUser() && getAuthToken())
   );
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [loginIdentifier, setLoginIdentifier] = useState<string>('');
   const [loginPassword, setLoginPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [registerName, setRegisterName] = useState<string>('');
   const [registerUsername, setRegisterUsername] = useState<string>('');
   const [registerEmail, setRegisterEmail] = useState<string>('');
+  const [registerWhatsapp, setRegisterWhatsapp] = useState<string>('');
   const [registerPassword, setRegisterPassword] = useState<string>('');
+  const [forgotStep, setForgotStep] = useState<'request' | 'verify' | 'reset'>('request');
+  const [forgotIdentifier, setForgotIdentifier] = useState<string>('');
+  const [forgotOtp, setForgotOtp] = useState<string>('');
+  const [forgotResetToken, setForgotResetToken] = useState<string>('');
+  const [forgotNewPassword, setForgotNewPassword] = useState<string>('');
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState<string>('');
+  const [forgotCooldown, setForgotCooldown] = useState<number>(0);
+  const [authNotice, setAuthNotice] = useState<string>('');
   const [authError, setAuthError] = useState<string>('');
   const [isAuthSubmitting, setIsAuthSubmitting] = useState<boolean>(false);
   const [isOwnerSignLink] = useState<boolean>(() => {
@@ -1027,10 +1025,179 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  // Countdown timer for OTP resend cooldown
+  useEffect(() => {
+    if (forgotCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setForgotCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [forgotCooldown]);
+
+  const resetForgotState = (prefillIdentifier = '') => {
+    setForgotStep('request');
+    setForgotIdentifier(prefillIdentifier);
+    setForgotOtp('');
+    setForgotResetToken('');
+    setForgotNewPassword('');
+    setForgotConfirmPassword('');
+    setForgotCooldown(0);
+    setAuthError('');
+    setAuthNotice('');
+  };
+
+  // Handle Forgot Password - Step 1: Request OTP via WhatsApp (Fonnte Platform)
+  const handleForgotRequestOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const idValue = forgotIdentifier.trim();
+    if (!idValue) {
+      setAuthError('Masukkan email, username, atau nomor WhatsApp terdaftar.');
+      return;
+    }
+    setAuthError('');
+    setAuthNotice('');
+    setIsAuthSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password/request', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          ...buildTenantHeaders(),
+        },
+        body: JSON.stringify({ identifier: idValue }),
+      });
+      const rawText = await res.text();
+      let data: { ok?: boolean; error?: string; message?: string; cooldownSeconds?: number } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+      if (!res.ok) {
+        setAuthError(data.error || `Gagal meminta kode OTP (HTTP ${res.status}).`);
+        return;
+      }
+      setForgotStep('verify');
+      setForgotOtp('');
+      setForgotCooldown(Number(data.cooldownSeconds) > 0 ? Number(data.cooldownSeconds) : 60);
+      setAuthNotice(
+        data.message ||
+          'Jika akun terdaftar dan memiliki nomor WhatsApp aktif, kode OTP 6 digit telah dikirim. Kode berlaku 5 menit.'
+      );
+    } catch {
+      setAuthError('Tidak dapat terhubung ke server untuk mengirim kode OTP.');
+    } finally {
+      setIsAuthSubmitting(false);
+    }
+  };
+
+  // Handle Forgot Password - Step 2: Verify 6-digit OTP
+  const handleForgotVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanOtp = forgotOtp.replace(/\D/g, '').slice(0, 6);
+    if (cleanOtp.length !== 6) {
+      setAuthError('Masukkan 6 digit kode OTP yang diterima di WhatsApp.');
+      return;
+    }
+    setAuthError('');
+    setAuthNotice('');
+    setIsAuthSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password/verify', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          ...buildTenantHeaders(),
+        },
+        body: JSON.stringify({ identifier: forgotIdentifier.trim(), otp: cleanOtp }),
+      });
+      const rawText = await res.text();
+      let data: { ok?: boolean; error?: string; resetToken?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+      if (!res.ok || !data.resetToken) {
+        setAuthError(data.error || `Kode OTP tidak valid (HTTP ${res.status}).`);
+        return;
+      }
+      setForgotResetToken(data.resetToken);
+      setForgotStep('reset');
+      setForgotNewPassword('');
+      setForgotConfirmPassword('');
+      setAuthNotice('OTP terverifikasi. Silakan buat kata sandi baru Anda (minimal 6 karakter).');
+    } catch {
+      setAuthError('Tidak dapat terhubung ke server untuk memverifikasi OTP.');
+    } finally {
+      setIsAuthSubmitting(false);
+    }
+  };
+
+  // Handle Forgot Password - Step 3: Set New Password
+  const handleForgotResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (forgotNewPassword.length < 6) {
+      setAuthError('Kata sandi baru minimal 6 karakter.');
+      return;
+    }
+    if (forgotNewPassword !== forgotConfirmPassword) {
+      setAuthError('Konfirmasi kata sandi baru tidak cocok.');
+      return;
+    }
+    setAuthError('');
+    setAuthNotice('');
+    setIsAuthSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password/reset', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          ...buildTenantHeaders(),
+        },
+        body: JSON.stringify({
+          identifier: forgotIdentifier.trim(),
+          resetToken: forgotResetToken,
+          newPassword: forgotNewPassword,
+        }),
+      });
+      const rawText = await res.text();
+      let data: { ok?: boolean; error?: string; message?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+      if (!res.ok) {
+        setAuthError(data.error || `Gagal memperbarui kata sandi (HTTP ${res.status}).`);
+        return;
+      }
+      const savedId = forgotIdentifier.trim();
+      resetForgotState('');
+      setLoginIdentifier(savedId);
+      setLoginPassword('');
+      setAuthMode('login');
+      setAuthNotice(
+        data.message || 'Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru Anda.'
+      );
+    } catch {
+      setAuthError('Tidak dapat terhubung ke server untuk memperbarui kata sandi.');
+    } finally {
+      setIsAuthSubmitting(false);
+    }
+  };
+
   // Handle Public Client Registration
   const handleRegisterClient = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    setAuthNotice('');
     setIsAuthSubmitting(true);
     try {
       const res = await fetch('/api/auth/register', {
@@ -1045,6 +1212,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           name: registerName,
           username: registerUsername,
           email: registerEmail,
+          whatsapp: registerWhatsapp,
           password: registerPassword,
         }),
       });
@@ -1069,6 +1237,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setCurrentUser(data.user);
       await store.hydrateFromServer(data.token, true);
       setActiveTab('client-services');
+      setRegisterWhatsapp('');
       setRegisterPassword('');
     } catch {
       setAuthError('Tidak dapat terhubung ke server pendaftaran.');
@@ -1221,14 +1390,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Save Fonnte automation toggles (token stays strictly in server env)
   const handleSaveFonnteAutomation = async () => {
     if (!authToken) return;
-    const ok = await confirm({
-      title: 'Simpan Pengaturan Otomasi WhatsApp?',
-      description: 'Pengaturan kirim otomatis WhatsApp (Fonnte) akan disimpan.',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
     setFonnteBusy(true);
     setFonnteSaveNotice('');
     try {
@@ -1259,9 +1420,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        const msg = data.error || 'Gagal menyimpan pengaturan otomasi WhatsApp.';
-        setFonnteStatus(msg);
-        toast.error(msg);
+        setFonnteStatus(data.error || 'Gagal menyimpan pengaturan otomasi WhatsApp.');
         return;
       }
       if (data.env) setEnvDiagnostics(data.env);
@@ -1272,14 +1431,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         autoSendReminderH1,
         messageTemplates: mergedTemplates,
       });
-      const successMsg = 'Pengaturan otomasi WhatsApp berhasil disimpan.';
-      setFonnteSaveNotice(successMsg);
-      toast.success(successMsg);
+      setFonnteSaveNotice('Pengaturan otomasi WhatsApp berhasil disimpan.');
       setTimeout(() => setFonnteSaveNotice(''), 3000);
     } catch {
-      const msg = 'Gagal terhubung ke layanan aplikasi.';
-      setFonnteStatus(msg);
-      toast.error(msg);
+      setFonnteStatus('Gagal terhubung ke layanan aplikasi.');
     } finally {
       setFonnteBusy(false);
     }
@@ -1352,18 +1507,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Save Supabase config to server & settings
-  const handleSaveSupabase = async (nextAutoSync = supabaseSyncEnabled, skipConfirm = false) => {
+  const handleSaveSupabase = async (nextAutoSync = supabaseSyncEnabled) => {
     if (!authToken) return;
-    if (!skipConfirm) {
-      const ok = await confirm({
-        title: 'Simpan Konfigurasi Supabase?',
-        description: 'Pengaturan URL dan kunci koneksi database Supabase akan disimpan.',
-        confirmLabel: 'Ya, Simpan',
-        cancelLabel: 'Tidak',
-        variant: 'primary',
-      });
-      if (!ok) return;
-    }
     setSupabaseBusy(true);
     setSupabaseStatus('Menyimpan konfigurasi Supabase...');
     try {
@@ -1379,9 +1524,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        const msg = data.error || 'Gagal menyimpan konfigurasi Supabase.';
-        setSupabaseStatus(msg);
-        toast.error(msg);
+        setSupabaseStatus(data.error || 'Gagal menyimpan konfigurasi Supabase.');
         return;
       }
       if (data.env) setEnvDiagnostics(data.env);
@@ -1391,14 +1534,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         supabaseAnonKey: data.config?.supabaseAnonKey ?? supabaseAnonKey,
         supabaseSyncEnabled: Boolean(nextAutoSync),
       });
-      const successMsg = 'Konfigurasi Database Supabase berhasil disimpan.';
-      setSupabaseStatus(successMsg);
-      toast.success(successMsg);
+      setSupabaseStatus('Konfigurasi Database Supabase berhasil disimpan.');
       await store.hydrateFromServer(authToken, true);
     } catch {
-      const msg = 'Gagal terhubung ke server saat menyimpan konfigurasi.';
-      setSupabaseStatus(msg);
-      toast.error(msg);
+      setSupabaseStatus('Gagal terhubung ke server saat menyimpan konfigurasi.');
     } finally {
       setSupabaseBusy(false);
     }
@@ -1483,14 +1622,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Save R2 config to server & settings
   const handleSaveR2 = async () => {
     if (!authToken) return;
-    const ok = await confirm({
-      title: 'Simpan Konfigurasi Cloudflare R2?',
-      description: 'Pengaturan bucket penyimpanan media Cloudflare R2 akan disimpan.',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
     setR2Busy(true);
     setR2Status('Menyimpan konfigurasi Cloudflare R2...');
     try {
@@ -1506,9 +1637,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        const msg = data.error || 'Gagal menyimpan konfigurasi R2.';
-        setR2Status(msg);
-        toast.error(msg);
+        setR2Status(data.error || 'Gagal menyimpan konfigurasi R2.');
         return;
       }
       if (data.env) setEnvDiagnostics(data.env);
@@ -1518,13 +1647,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         r2BucketName: data.config?.r2BucketName ?? r2Bucket,
         r2PublicDomain: data.config?.r2PublicDomain ?? r2PublicDomain,
       });
-      const successMsg = 'Pengaturan Cloudflare R2 berhasil disimpan.';
-      setR2Status(successMsg);
-      toast.success(successMsg);
+      setR2Status('Pengaturan Cloudflare R2 berhasil disimpan.');
     } catch {
-      const msg = 'Gagal menyimpan konfigurasi R2.';
-      setR2Status(msg);
-      toast.error(msg);
+      setR2Status('Gagal menyimpan konfigurasi R2.');
     } finally {
       setR2Busy(false);
     }
@@ -1562,17 +1687,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Save Package Handler
-  const handleSavePackage = async (e: React.FormEvent) => {
+  const handleSavePackage = (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = await confirm({
-      title: editingPkg ? `Simpan Perubahan Paket "${pkgName.trim()}"?` : `Simpan Paket Baru "${pkgName.trim()}"?`,
-      description: 'Data paket layanan dan daftar harga akan disimpan ke katalog.',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
-
     const inclusions = pkgInclusions
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
@@ -1594,7 +1710,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         downPaymentMin,
         image: pkgImage.trim() || undefined,
       });
-      toast.success(`Paket "${pkgName.trim()}" berhasil disimpan.`);
     } else {
       const newPkg: ServicePackage = {
         id: `pkg-${Date.now()}`,
@@ -1609,7 +1724,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         image: pkgImage.trim() || undefined,
       };
       onAddPackage(newPkg);
-      toast.success(`Paket baru "${pkgName.trim()}" berhasil disimpan.`);
     }
 
     setPackageModalOpen(false);
@@ -1617,17 +1731,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Save Portfolio Handler
-  const handleSavePortfolio = async (e: React.FormEvent) => {
+  const handleSavePortfolio = (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = await confirm({
-      title: `Simpan Karya Portofolio "${portTitle.trim()}"?`,
-      description: 'Foto dan detail karya portofolio akan ditampilkan pada galeri publik.',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
-
     const products = portProducts
       .split(',')
       .map((s) => s.trim())
@@ -1649,7 +1754,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
 
     onAddPortfolio(newItem);
-    toast.success(`Portofolio "${portTitle.trim()}" berhasil disimpan.`);
     setPortfolioModalOpen(false);
     setPortTitle('');
     setPortClient('');
@@ -1658,23 +1762,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Block Schedule Handler
-  const handleAddBlock = async (e: React.FormEvent) => {
+  const handleAddBlock = (e: React.FormEvent) => {
     e.preventDefault();
     if (!blockDate || !blockReason) return;
-    const ok = await confirm({
-      title: 'Simpan Blokir Tanggal?',
-      description: `Tanggal ${formatIndonesianDate(blockDate)} akan diblokir ("${blockReason}") sehingga tidak bisa dipesan klien.`,
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
     onAddScheduleBlock({
       date: blockDate,
       reason: blockReason,
       isFullDayBlocked: true,
     });
-    toast.success('Blokir tanggal berhasil disimpan.');
     setBlockDate('');
     setBlockReason('');
   };
@@ -1703,7 +1798,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       store.getAppVersion() ||
       (settings?.changelogs && settings.changelogs.length > 0
         ? settings.changelogs[0].version
-        : DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.10');
+        : DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.11');
 
     return (
       <div className="min-h-screen w-full bg-[#FAFAFB] flex flex-col justify-between font-sans dashboard-font selection:bg-blue-100">
@@ -1743,21 +1838,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="bg-white rounded-2xl max-w-md w-full p-8 shadow-lg border border-[#E6EBF1]">
             <div className="text-center mb-6">
               <div className="w-12 h-12 bg-[#E6F4FF] text-[#1677FF] border border-[#91CAFF] rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-xs">
-                <Lock className="w-5 h-5" />
+                {authMode === 'forgot' ? (
+                  <KeyRound className="w-5 h-5" />
+                ) : (
+                  <Lock className="w-5 h-5" />
+                )}
               </div>
               <h3 className="font-sans text-2xl font-semibold tracking-tight text-[#262626]">
-                {homepageConfig?.showClientAuth === true && authMode === 'register'
+                {authMode === 'forgot'
+                  ? 'Lupa Kata Sandi'
+                  : homepageConfig?.showClientAuth === true && authMode === 'register'
                   ? 'Daftar Akun Client'
                   : 'Masuk ke Akun'}
               </h3>
               <p className="text-xs text-[#595959] mt-1.5 leading-relaxed">
-                {homepageConfig?.showClientAuth === true && authMode === 'register'
+                {authMode === 'forgot'
+                  ? forgotStep === 'request'
+                    ? 'Masukkan email, username, atau nomor WhatsApp terdaftar untuk menerima kode OTP.'
+                    : forgotStep === 'verify'
+                    ? 'Masukkan 6 digit kode OTP yang dikirim ke WhatsApp Anda (berlaku 5 menit).'
+                    : 'Buat kata sandi baru untuk mengamankan akun Anda.'
+                  : homepageConfig?.showClientAuth === true && authMode === 'register'
                   ? 'Buat akun Client untuk memantau pesanan dan membagikan ulasan.'
                   : 'Masuk menggunakan email atau username sesuai peran Anda di bisnis ini.'}
               </p>
             </div>
 
-            {isOwnerSignLink && (
+            {isOwnerSignLink && authMode !== 'forgot' && (
               <div className="mb-5 p-3.5 rounded-xl bg-[#E6F4FF] border border-[#91CAFF] text-xs text-[#0958D9] leading-relaxed">
                 <p className="font-semibold text-[#003EB3] mb-0.5">
                   Tautan Tanda Tangan Kontrak Khusus Owner Bisnis
@@ -1769,13 +1876,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
 
             {/* Mode Switcher (hanya tampil jika pendaftaran Client diaktifkan di Pengaturan Sistem) */}
-            {homepageConfig?.showClientAuth === true && (
+            {authMode !== 'forgot' && homepageConfig?.showClientAuth === true && (
               <div className="grid grid-cols-2 gap-1 p-1 bg-[#F5F5F5] rounded-xl mb-6 text-xs font-medium">
                 <button
                   type="button"
                   onClick={() => {
                     setAuthMode('login');
                     setAuthError('');
+                    setAuthNotice('');
                   }}
                   className={`py-2 rounded-lg transition-colors ${
                     authMode === 'login'
@@ -1790,6 +1898,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onClick={() => {
                     setAuthMode('register');
                     setAuthError('');
+                    setAuthNotice('');
                   }}
                   className={`py-2 rounded-lg transition-colors ${
                     authMode === 'register'
@@ -1802,13 +1911,196 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             )}
 
+            {authNotice && (
+              <div className="mb-4 p-3 rounded-xl bg-[#F6FFED] border border-[#B7EB8F] text-xs text-[#389E0D] font-medium flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{authNotice}</span>
+              </div>
+            )}
+
             {authError && (
               <div className="mb-4 p-3 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-xs text-[#CF1322] font-medium">
                 {authError}
               </div>
             )}
 
-            {!(homepageConfig?.showClientAuth === true && authMode === 'register') ? (
+            {authMode === 'forgot' ? (
+              <div className="space-y-4 text-xs">
+                <div className="flex items-center justify-center gap-2 text-[11px] text-[#8C8C8C]">
+                  <span className={forgotStep === 'request' ? 'font-semibold text-[#1677FF]' : ''}>
+                    1. Cari Akun
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className={forgotStep === 'verify' ? 'font-semibold text-[#1677FF]' : ''}>
+                    2. Verifikasi OTP
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className={forgotStep === 'reset' ? 'font-semibold text-[#1677FF]' : ''}>
+                    3. Sandi Baru
+                  </span>
+                </div>
+
+                {forgotStep === 'request' && (
+                  <form onSubmit={handleForgotRequestOtp} className="space-y-4">
+                    <div>
+                      <label className="block font-semibold text-[#595959] mb-1.5">
+                        Email, Username, atau Nomor WhatsApp *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        autoFocus
+                        placeholder="email@domain.com / username / 0812..."
+                        value={forgotIdentifier}
+                        onChange={(e) => {
+                          setForgotIdentifier(e.target.value);
+                          setAuthError('');
+                        }}
+                        className="w-full px-3.5 py-2.5 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF] text-[#262626]"
+                      />
+                      <p className="text-[11px] text-[#8C8C8C] mt-1.5 leading-relaxed">
+                        Kode OTP 6 digit akan dikirim melalui WhatsApp ke nomor yang terdaftar di profil akun Anda.
+                      </p>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isAuthSubmitting}
+                      className="w-full py-2.5 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors shadow-xs disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>{isAuthSubmitting ? 'Mengirim OTP...' : 'Kirim Kode OTP via WhatsApp'}</span>
+                    </button>
+                  </form>
+                )}
+
+                {forgotStep === 'verify' && (
+                  <form onSubmit={handleForgotVerifyOtp} className="space-y-4">
+                    <div>
+                      <label className="block font-semibold text-[#595959] mb-1.5 text-center">
+                        Masukkan Kode OTP (6 Digit)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        required
+                        autoFocus
+                        placeholder="••••••"
+                        value={forgotOtp}
+                        onChange={(e) => {
+                          setForgotOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                          setAuthError('');
+                        }}
+                        className="w-full px-4 py-3 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF] text-[#262626] font-mono text-xl font-bold tracking-[0.4em] text-center tabular-nums"
+                      />
+                      <p className="text-[11px] text-[#8C8C8C] mt-2 text-center">
+                        Berlaku selama 5 menit · Akun: <strong className="text-[#595959]">{forgotIdentifier}</strong>
+                      </p>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isAuthSubmitting || forgotOtp.length !== 6}
+                      className="w-full py-2.5 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors shadow-xs disabled:opacity-60"
+                    >
+                      {isAuthSubmitting ? 'Memverifikasi OTP...' : 'Verifikasi Kode OTP'}
+                    </button>
+                    <div className="flex items-center justify-between text-[11px] pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForgotStep('request');
+                          setAuthError('');
+                          setAuthNotice('');
+                        }}
+                        className="text-[#595959] hover:text-[#1677FF] font-medium"
+                      >
+                        Ganti Akun
+                      </button>
+                      <button
+                        type="button"
+                        disabled={forgotCooldown > 0 || isAuthSubmitting}
+                        onClick={() => handleForgotRequestOtp()}
+                        className="font-semibold text-[#1677FF] hover:text-[#0958D9] disabled:text-[#BFBFBF] disabled:cursor-not-allowed tabular-nums"
+                      >
+                        {forgotCooldown > 0 ? `Kirim ulang (${forgotCooldown}d)` : 'Kirim Ulang OTP'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {forgotStep === 'reset' && (
+                  <form onSubmit={handleForgotResetPassword} className="space-y-4">
+                    <div>
+                      <label className="block font-semibold text-[#595959] mb-1.5">
+                        Kata Sandi Baru *
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          autoFocus
+                          placeholder="Minimal 6 karakter"
+                          value={forgotNewPassword}
+                          onChange={(e) => {
+                            setForgotNewPassword(e.target.value);
+                            setAuthError('');
+                          }}
+                          className="w-full px-3.5 py-2.5 pr-10 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF] text-[#262626]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8C8C8C] hover:text-[#262626]"
+                          aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#595959] mb-1.5">
+                        Konfirmasi Kata Sandi Baru *
+                      </label>
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        placeholder="Ulangi kata sandi baru"
+                        value={forgotConfirmPassword}
+                        onChange={(e) => {
+                          setForgotConfirmPassword(e.target.value);
+                          setAuthError('');
+                        }}
+                        className="w-full px-3.5 py-2.5 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF] text-[#262626]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isAuthSubmitting}
+                      className="w-full py-2.5 text-xs font-medium text-white bg-[#1677FF] hover:bg-[#0958D9] rounded-lg transition-colors shadow-xs disabled:opacity-60"
+                    >
+                      {isAuthSubmitting ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}
+                    </button>
+                  </form>
+                )}
+
+                <div className="pt-3 border-t border-[#F0F0F0] text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetForgotState('');
+                      setAuthMode('login');
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#595959] hover:text-[#1677FF] transition-colors"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Kembali ke Halaman Masuk</span>
+                  </button>
+                </div>
+              </div>
+            ) : !(homepageConfig?.showClientAuth === true && authMode === 'register') ? (
               <form onSubmit={handleLogin} className="space-y-4 text-xs">
                 <div>
                   <label className="block font-semibold text-[#595959] mb-1.5">
@@ -1829,9 +2121,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-[#595959] mb-1.5">
-                    Password
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block font-semibold text-[#595959]">
+                      Password
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetForgotState(loginIdentifier.trim());
+                        setAuthMode('forgot');
+                      }}
+                      className="text-[11px] font-medium text-[#1677FF] hover:text-[#0958D9] transition-colors"
+                    >
+                      Lupa Kata Sandi?
+                    </button>
+                  </div>
                   <div className="relative">
                     <input
                       type={showPassword ? 'text' : 'password'}
@@ -1910,6 +2214,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
                 <div>
                   <label className="block font-semibold text-[#595959] mb-1">
+                    Nomor WhatsApp Aktif *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    placeholder="Contoh: 081234567890"
+                    value={registerWhatsapp}
+                    onChange={(e) => setRegisterWhatsapp(e.target.value)}
+                    className="w-full px-3.5 py-2 bg-[#FAFAFA] border border-[#E6EBF1] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF] text-[#262626] tabular-nums"
+                  />
+                  <p className="text-[11px] text-[#8C8C8C] mt-1">
+                    Digunakan untuk menerima kode OTP saat lupa kata sandi.
+                  </p>
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1">
                     Password *
                   </label>
                   <input
@@ -1982,7 +2302,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'packages',
         'package-categories',
         'package-event-types',
-        'package-addons',
         'portfolio',
         'reviews',
         'settings-profile',
@@ -2026,7 +2345,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'packages',
         'package-categories',
         'package-event-types',
-        'package-addons',
         'portfolio',
         'reviews',
         'settings-changelog',
@@ -2523,8 +2841,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
                     effectiveTab === 'packages' ||
                     effectiveTab === 'package-categories' ||
-                    effectiveTab === 'package-event-types' ||
-                    effectiveTab === 'package-addons'
+                    effectiveTab === 'package-event-types'
                       ? 'bg-slate-100/80 text-slate-900 font-semibold'
                       : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                   }`}
@@ -2534,8 +2851,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       className={`w-4 h-4 ${
                         effectiveTab === 'packages' ||
                         effectiveTab === 'package-categories' ||
-                        effectiveTab === 'package-event-types' ||
-                        effectiveTab === 'package-addons'
+                        effectiveTab === 'package-event-types'
                           ? 'text-[#1677FF]'
                           : 'text-slate-400 group-hover:text-[#1677FF]'
                       }`}
@@ -2619,28 +2935,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         }`}
                       />
                       <span>Jenis Acara</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('package-addons');
-                        setIsMobileMenuOpen(false);
-                      }}
-                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
-                        effectiveTab === 'package-addons'
-                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
-                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
-                      }`}
-                    >
-                      <Sparkles
-                        className={`w-3.5 h-3.5 ${
-                          effectiveTab === 'package-addons'
-                            ? 'text-[#1677FF]'
-                            : 'text-slate-400 group-hover:text-[#1677FF]'
-                        }`}
-                      />
-                      <span>Add On Layanan</span>
                     </button>
                   </div>
                 </div>
@@ -3593,8 +3887,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Kategori Paket' };
                 case 'package-event-types':
                   return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Jenis Acara' };
-                case 'package-addons':
-                  return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Add On Layanan' };
                 case 'settings-profile':
                   return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Profil & Alamat' };
                 case 'settings-homepage':
@@ -5266,8 +5558,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <p className="text-[11px]">
                                 Kebijakan: {getRefundPolicyLabel(bl.refundPolicy, bl.refundPercent)} · Refund:{' '}
                                 <strong>{formatRupiah(bl.refundAmount || 0)}</strong>
-                                {bl.refundReceiptCode ? ` (Ref: ${bl.refundReceiptCode})` : ''}
+                                {bl.refundExpenseCode ? ` · No. Pengeluaran: ${bl.refundExpenseCode}` : ''}
+                                {bl.refundReceiptCode ? ` · Kuitansi Kas: ${bl.refundReceiptCode}` : ''}
+                                {bl.refundBankRef ? ` · Ref Bank: ${bl.refundBankRef}` : ''}
                               </p>
+                              {(bl.refundAmount || 0) > 0 && !bl.refundReceiptCode && (
+                                <p className="text-[11px] font-semibold text-[#AD6800]">
+                                  Menunggu upload bukti transfer &amp; referensi bank pada nomor {bl.refundExpenseCode || 'CR'} di menu Pengeluaran.
+                                </p>
+                              )}
                             </div>
                           )}
 
@@ -5913,18 +6212,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </div>
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  const ok = await confirm({
-                                    title: 'Hapus Blokir Tanggal?',
-                                    description: `Blokir tanggal ${formatIndonesianDate(selectedDayBlock.date)} akan dihapus dan jadwal kembali tersedia.`,
-                                    confirmLabel: 'Ya, Hapus',
-                                    cancelLabel: 'Tidak',
-                                    variant: 'danger',
-                                  });
-                                  if (!ok) return;
-                                  onRemoveScheduleBlock(selectedDayBlock.date);
-                                  toast.success('Blokir tanggal berhasil dihapus.');
-                                }}
+                                onClick={() => onRemoveScheduleBlock(selectedDayBlock.date)}
                                 className="text-[11px] font-medium text-[#CF1322] underline hover:no-underline shrink-0"
                               >
                                 Buka Blokir
@@ -6218,19 +6506,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </span>
                               </div>
                               <button
-                                type="button"
-                                onClick={async () => {
-                                  const ok = await confirm({
-                                    title: 'Hapus Blokir Tanggal?',
-                                    description: `Blokir tanggal ${formatIndonesianDate(blk.date)} (${blk.reason}) akan dihapus.`,
-                                    confirmLabel: 'Ya, Hapus',
-                                    cancelLabel: 'Tidak',
-                                    variant: 'danger',
-                                  });
-                                  if (!ok) return;
-                                  onRemoveScheduleBlock(blk.date);
-                                  toast.success('Blokir tanggal berhasil dihapus.');
-                                }}
+                                onClick={() => onRemoveScheduleBlock(blk.date)}
                                 className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] rounded-lg hover:bg-[#FFF1F0] transition-colors shrink-0"
                                 title="Buka blokir tanggal ini"
                               >
@@ -6475,7 +6751,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           });
                                         }
                                         onDeletePackage(pkg.id);
-                                        toast.success(`Paket "${pkg.name}" berhasil dihapus.`);
                                       }}
                                       className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0] rounded-md transition-colors"
                                       title="Hapus Paket"
@@ -6551,17 +6826,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setPackageEventFilter(eventId);
                     setActiveTab('packages');
                   }}
-                />
-              )}
-
-              {/* TAB 4D: ADD ON LAYANAN */}
-              {effectiveTab === 'package-addons' && (
-                <PackageAddonsPanel
-                  addons={packageAddons}
-                  categories={serviceCategories}
-                  onSaveAddons={
-                    onSavePackageAddons || ((addons) => store.savePackageAddons(addons))
-                  }
                 />
               )}
 
@@ -6713,7 +6977,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     });
                                   }
                                   onDeletePortfolio(item.id);
-                                  toast.success(`Portofolio "${item.title}" berhasil dihapus.`);
                                 }}
                                 className="text-[#8C8C8C] hover:text-[#CF1322] p-1"
                                 title="Hapus portofolio"
@@ -6903,7 +7166,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 });
                                 if (!ok) return;
                                 onDeleteReview(rev.id);
-                                toast.success(`Ulasan dari "${rev.clientName}" berhasil dihapus.`);
                               }}
                               className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded"
                             >
@@ -7142,35 +7404,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         const json = await res.json().catch(() => ({}));
                         if (!res.ok) {
                           onUpdateSettings(previous);
-                          const msg = String(
-                            json?.error ||
-                              'Gagal menyimpan changelog ke server. Pastikan koneksi database aktif.'
-                          );
                           setChangelogSaveNotice({
                             type: 'error',
-                            text: msg,
+                            text: String(
+                              json?.error ||
+                                'Gagal menyimpan changelog ke server. Pastikan koneksi database aktif.'
+                            ),
                           });
-                          toast.error(msg);
                           return;
                         }
                         if (json?.config?.changelogs) {
                           onUpdateSettings({ ...nextSettings, changelogs: json.config.changelogs });
                         }
-                        const successMsg = 'Changelog berhasil disimpan ke server.';
                         setChangelogSaveNotice({
                           type: 'success',
-                          text: successMsg,
+                          text: 'Changelog berhasil disimpan ke server.',
                         });
-                        toast.success(successMsg);
                         setTimeout(() => setChangelogSaveNotice(null), 3500);
                       } catch {
                         onUpdateSettings(previous);
-                        const msg = 'Gagal menghubungi server saat menyimpan changelog.';
                         setChangelogSaveNotice({
                           type: 'error',
-                          text: msg,
+                          text: 'Gagal menghubungi server saat menyimpan changelog.',
                         });
-                        toast.error(msg);
                       }
                     }}
                     canManage={currentUser.role === 'Super Admin'}
@@ -7260,7 +7516,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           onChange={(e) => {
                             const checked = e.target.checked;
                             setSupabaseSyncEnabled(checked);
-                            handleSaveSupabase(checked, true);
+                            handleSaveSupabase(checked);
                           }}
                           className="rounded border-[#D9D9D9] text-[#262626] focus:ring-[#1677FF]/25"
                         />
@@ -8445,16 +8701,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
 
             <form
-              onSubmit={async (e) => {
+              onSubmit={(e) => {
                 e.preventDefault();
-                const ok = await confirm({
-                  title: 'Simpan Perubahan Data Pesanan?',
-                  description: `Perubahan data reservasi untuk "${editingBookingData.clientName}" akan disimpan.`,
-                  confirmLabel: 'Ya, Simpan',
-                  cancelLabel: 'Tidak',
-                  variant: 'primary',
-                });
-                if (!ok) return;
                 const cat = resolveBookingCategory(editingBookingData);
                 const extraCount = Math.max(0, editingBookingData.additionalMakeupCount ?? 0);
                 const decorAmt = hasDecorActive && cat === 'makeup' ? 0 : Math.max(0, editingBookingData.decorPrice || 0);
@@ -8489,7 +8737,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setSelectedInvoiceDetail(finalUpdated);
                 }
                 setEditingBookingData(null);
-                toast.success('Perubahan data pesanan berhasil disimpan.');
               }}
               className="p-6 overflow-y-auto flex-1 space-y-3"
             >

@@ -144,7 +144,6 @@ export interface AtelierDbPayload {
   promotions?: unknown[];
   serviceCategories?: unknown[];
   eventTypes?: unknown[];
-  packageAddons?: unknown[];
   expenses?: unknown[];
   updatedAt?: string;
 }
@@ -819,6 +818,7 @@ export const SUPABASE_REQUIRED_TABLES = [
   'mua_atelier_config',
   'mua_users',
   'mua_tenants',
+  'mua_password_resets',
 ];
 
 export function mapTenantRowToRecord(row: Record<string, unknown>): TenantServerRecord {
@@ -1286,6 +1286,22 @@ const BOOKING_META_KEYS = [
   'eventLocationLatitude',
   'eventLocationLongitude',
   'estimatedDistanceKm',
+  'cancelledAt',
+  'cancelledBy',
+  'cancellationReason',
+  'refundPolicy',
+  'refundPercent',
+  'refundAmount',
+  'refundAccountId',
+  'refundAccountName',
+  'refundMethod',
+  'refundDate',
+  'refundReceiptUrl',
+  'refundReceiptCode',
+  'refundExpenseId',
+  'refundExpenseCode',
+  'refundBankRef',
+  'cancellationRequest',
 ] as const;
 
 export function mapBookingToRow(b: Record<string, unknown>, tenantId = 'default') {
@@ -1815,7 +1831,6 @@ export async function pushStoreToSupabase(
       Array.isArray(payload.promotions) ||
       Array.isArray(payload.serviceCategories) ||
       Array.isArray(payload.eventTypes) ||
-      Array.isArray(payload.packageAddons) ||
       Array.isArray(payload.expenses)
   );
 
@@ -1854,9 +1869,6 @@ export async function pushStoreToSupabase(
     }
     if (Array.isArray(payload.eventTypes)) {
       nextCatalogMeta.eventTypes = payload.eventTypes;
-    }
-    if (Array.isArray(payload.packageAddons)) {
-      nextCatalogMeta.packageAddons = payload.packageAddons;
     }
     if (Array.isArray(payload.expenses)) {
       nextCatalogMeta.expenses = payload.expenses;
@@ -1950,9 +1962,6 @@ export async function pullStoreFromSupabase(
       ? catalogMeta.serviceCategories
       : [],
     eventTypes: Array.isArray(catalogMeta?.eventTypes) ? catalogMeta.eventTypes : [],
-    packageAddons: Array.isArray(catalogMeta?.packageAddons)
-      ? catalogMeta.packageAddons
-      : undefined,
     expenses: Array.isArray(catalogMeta?.expenses) ? catalogMeta.expenses : [],
     updatedAt:
       typeof configRow?.updated_at === 'string'
@@ -2068,6 +2077,59 @@ export async function sendFonnteServerMessage(
       status: false,
       source,
       message: err instanceof Error ? err.message : 'Gagal terhubung ke layanan WhatsApp otomatis.',
+    };
+  }
+}
+
+export async function sendFonntePlatformMessage(
+  targetPhone: string,
+  message: string
+): Promise<{ status: boolean; message?: string; id?: string[]; configured: boolean }> {
+  const token = process.env.FONNTE_API_TOKEN?.trim() || '';
+  if (!token) {
+    return {
+      status: false,
+      configured: false,
+      message: 'Layanan WhatsApp OTP Platform (FONNTE_API_TOKEN) belum dikonfigurasi di server.',
+    };
+  }
+
+  const normalized = normalizeServerPhone(targetPhone);
+  if (normalized.length < 9 || normalized.length > 16) {
+    return {
+      status: false,
+      configured: true,
+      message: 'Nomor WhatsApp tujuan tidak valid.',
+    };
+  }
+
+  try {
+    const formData = new FormData();
+    formData.append('target', normalized);
+    formData.append('message', String(message || '').slice(0, 4000));
+    formData.append('countryCode', '62');
+
+    const res = await fetch('https://api.fonnte.com/send', {
+      method: 'POST',
+      headers: { Authorization: token },
+      body: formData,
+    });
+    const data = await res.json();
+    return {
+      status: Boolean(data?.status),
+      configured: true,
+      message:
+        data?.message ||
+        (data?.status
+          ? 'Kode OTP berhasil dikirim ke WhatsApp melalui Fonnte Platform.'
+          : 'Gagal mengirim kode OTP via WhatsApp Platform.'),
+      id: data?.id,
+    };
+  } catch (err: unknown) {
+    return {
+      status: false,
+      configured: true,
+      message: err instanceof Error ? err.message : 'Gagal terhubung ke layanan WhatsApp OTP Platform.',
     };
   }
 }

@@ -118,13 +118,11 @@ export default function App() {
     promotions,
     serviceCategories,
     eventTypes,
-    packageAddons,
     cart,
     recentOrders,
     expenses,
     tenant,
     tenantSuspended,
-    isHydrated,
     store,
   } = useMUAStore();
 
@@ -412,10 +410,8 @@ export default function App() {
         onSavePromotions={(promos) => store.savePromotions(promos)}
         serviceCategories={serviceCategories}
         eventTypes={eventTypes}
-        packageAddons={packageAddons}
         onSaveServiceCategories={(cats) => store.saveServiceCategories(cats)}
         onSaveEventTypes={(evts) => store.saveEventTypes(evts)}
-        onSavePackageAddons={(addons) => store.savePackageAddons(addons)}
         expenses={expenses}
         onAddExpense={(exp) => store.addExpense(exp)}
         onUpdateExpense={(exp) => store.updateExpense(exp)}
@@ -597,7 +593,6 @@ export default function App() {
             config={homepageConfig.pricing}
             serviceCategories={serviceCategories}
             eventTypes={eventTypes}
-            packageAddons={packageAddons}
             cartItems={cart}
             schedule={schedule}
             bookings={bookings}

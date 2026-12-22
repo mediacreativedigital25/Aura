@@ -13,8 +13,7 @@ import {
   requestBookingCancellation,
   reviewBookingCancellation,
 } from '../../lib/store';
-import { uploadMediaAsset } from '../../lib/imageUpload';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -24,8 +23,6 @@ import {
   ExternalLink,
   Receipt,
   ShieldCheck,
-  Upload,
-  X,
   XCircle,
 } from 'lucide-react';
 
@@ -99,9 +96,6 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
   onDone,
 }) => {
   const confirm = useConfirm();
-  const toast = useToast();
-  const isOwnerOrSuperAdmin =
-    currentUser.role === 'Owner' || currentUser.role === 'Super Admin';
   const hasPendingRequest = booking.cancellationRequest?.status === 'pending';
 
   const verifiedTxs = useMemo(
@@ -144,34 +138,11 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
   const [method, setMethod] = useState<'Transfer Bank' | 'Tunai' | 'QRIS'>('Transfer Bank');
   const [refundDate, setRefundDate] = useState<string>(getTodayDateString);
   const [reason, setReason] = useState<string>('');
-  const [receiptUrl, setReceiptUrl] = useState<string>('');
   const [sendWhatsApp, setSendWhatsApp] = useState<boolean>(true);
-  const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const preview = computeRefundPreview(totalPaid, policy, percentInput, customAmountInput);
-
-  const handleUploadReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setErrorMsg('');
-    setIsUploading(true);
-    try {
-      const uploaded = await uploadMediaAsset(file, {
-        folder: 'receipts',
-        maxWidth: 1400,
-        quality: 0.82,
-        authToken,
-      });
-      setReceiptUrl(uploaded.url);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengunggah bukti refund.');
-    } finally {
-      setIsUploading(false);
-      e.target.value = '';
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -181,30 +152,26 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
       return;
     }
     const cleanReason = reason.trim();
-    if (!cleanReason) {
-      setErrorMsg('Alasan pembatalan wajib diisi.');
+    if (cleanReason.length < 3) {
+      setErrorMsg('Alasan pembatalan wajib diisi minimal 3 karakter.');
       return;
     }
     if (preview.refundAmount > 0 && !accountId) {
-      setErrorMsg('Pilih akun Kas / Bank untuk pengeluaran refund.');
+      setErrorMsg('Pilih akun Kas / Bank sumber untuk pengeluaran refund.');
       return;
     }
 
     const ok = await confirm({
-      title: isOwnerOrSuperAdmin
-        ? 'Batalkan Acara Ini?'
-        : 'Ajukan Pembatalan ke Approval Owner?',
-      description: isOwnerOrSuperAdmin
-        ? `Booking ${booking.blCode || booking.soCode || booking.bookingCode} (${booking.clientName}) akan dibatalkan.${
-            preview.refundAmount > 0
-              ? ` Refund sebesar ${formatRupiah(preview.refundAmount)} akan dicatat sebagai kas keluar.`
-              : totalPaid > 0
-              ? ` Dana masuk ${formatRupiah(totalPaid)} dinyatakan hangus (tidak dikembalikan).`
-              : ''
-          }${pendingTxs.length > 0 ? ` ${pendingTxs.length} bukti transfer pending akan otomatis ditolak.` : ''}`
-        : `Pengajuan pembatalan untuk ${booking.blCode || booking.soCode || booking.bookingCode} (${booking.clientName}) akan dikirim ke menu Approval Owner / Super Admin.`,
+      title: 'Ajukan Pembatalan ke Menu Approval?',
+      description: `Pengajuan pembatalan untuk ${booking.blCode || booking.soCode || booking.bookingCode} (${booking.clientName}) akan dikirim ke menu Approval untuk diverifikasi Owner / Super Admin.${
+        preview.refundAmount > 0
+          ? ` Usulan refund ${formatRupiah(preview.refundAmount)} belum memotong kas; bukti transfer & referensi bank diunggah pada nomor CR setelah disetujui.`
+          : totalPaid > 0
+          ? ` Dana masuk ${formatRupiah(totalPaid)} diusulkan hangus (0% refund).`
+          : ''
+      }`,
       variant: 'danger',
-      confirmLabel: isOwnerOrSuperAdmin ? 'Ya, Batalkan' : 'Ya, Ajukan',
+      confirmLabel: 'Ya, Ajukan',
       cancelLabel: 'Tidak',
     });
     if (!ok) return;
@@ -221,21 +188,13 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
         refundAccountId: preview.refundAmount > 0 ? accountId : undefined,
         refundMethod: preview.refundAmount > 0 ? method : undefined,
         refundDate: preview.refundAmount > 0 ? refundDate : undefined,
-        refundReceiptUrl: preview.refundAmount > 0 ? receiptUrl || undefined : undefined,
         sendWhatsApp,
       });
       if (!res.ok || !res.booking) {
-        const msg = res.error || 'Gagal memproses pembatalan acara.';
-        setErrorMsg(msg);
-        toast.error(msg);
+        setErrorMsg(res.error || 'Gagal mengajukan pembatalan acara.');
         return;
       }
-      toast.success(
-        res.mode === 'requested'
-          ? 'Pengajuan pembatalan berhasil dikirim ke Approval Owner.'
-          : 'Pembatalan acara berhasil diproses dan disimpan.'
-      );
-      onDone(res.booking, res.mode === 'requested');
+      onDone(res.booking, true);
     } finally {
       setIsSubmitting(false);
     }
@@ -253,23 +212,9 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
           <span>Kembali ke Booking List</span>
         </button>
 
-        <span
-          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
-            isOwnerOrSuperAdmin
-              ? 'bg-[#FFF1F0] border-[#FFA39E] text-[#CF1322]'
-              : 'bg-[#FFFBE6] border-[#FFE58F] text-[#AD6800]'
-          }`}
-        >
-          {isOwnerOrSuperAdmin ? (
-            <Ban className="w-3.5 h-3.5" />
-          ) : (
-            <Clock className="w-3.5 h-3.5" />
-          )}
-          <span>
-            {isOwnerOrSuperAdmin
-              ? 'Eksekusi Langsung (Owner / Super Admin)'
-              : 'Perlu Approval Owner / Super Admin'}
-          </span>
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-[#FFFBE6] border-[#FFE58F] text-[#AD6800]">
+          <Clock className="w-3.5 h-3.5" />
+          <span>Wajib Verifikasi di Menu Approval</span>
         </span>
       </div>
 
@@ -568,46 +513,11 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="block text-[11px] font-semibold text-[#595959]">
-                  Bukti Transfer Refund (Opsional)
-                </label>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <label className="px-3 py-2 rounded-lg border border-[#D9D9D9] bg-[#FAFAFA] hover:bg-[#F0F0F0] text-[#595959] font-medium cursor-pointer inline-flex items-center gap-1.5">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>
-                      {isUploading
-                        ? 'Mengunggah...'
-                        : receiptUrl
-                        ? 'Ganti Bukti Refund'
-                        : 'Upload Bukti Refund'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      disabled={isUploading}
-                      onChange={handleUploadReceipt}
-                      className="hidden"
-                    />
-                  </label>
-                  {receiptUrl && (
-                    <div className="flex items-center gap-2 p-1.5 rounded-lg border border-[#E6EBF1] bg-white">
-                      <img
-                        src={receiptUrl}
-                        alt="Bukti Refund"
-                        className="w-10 h-10 object-cover rounded"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setReceiptUrl('')}
-                        className="p-1 text-[#CF1322] hover:bg-[#FFF1F0] rounded"
-                        title="Hapus bukti"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
+              <div className="p-3 rounded-lg bg-[#F0F7FF] border border-[#D6E4FF] text-[#0958D9] text-[11px] flex items-start gap-2">
+                <Receipt className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Upload bukti transfer refund dilakukan setelah Approval.</strong> Saat pengajuan ini disetujui Owner / Super Admin, sistem otomatis membuat nomor Pengeluaran (<strong>CR...</strong>) — kas baru terpotong setelah bukti transfer dan nomor referensi bank diunggah pada menu Pengeluaran.
+                </span>
               </div>
             </div>
           )}
@@ -636,8 +546,7 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
                 className="accent-[#1677FF]"
               />
               <span>
-                Kirim notifikasi WhatsApp otomatis ke Client
-                {isOwnerOrSuperAdmin ? ' (saat pembatalan selesai)' : ' (setelah di-approve Owner)'}
+                Kirim notifikasi WhatsApp otomatis ke Client (setelah di-approve &amp; saat refund ditransfer)
               </span>
             </label>
           </div>
@@ -652,25 +561,11 @@ export const BookingCancelPage: React.FC<BookingCancelPageProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || isUploading}
-              className={`px-5 py-2.5 rounded-lg text-white font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors ${
-                isOwnerOrSuperAdmin
-                  ? 'bg-[#CF1322] hover:bg-[#A8071A]'
-                  : 'bg-[#D48806] hover:bg-[#AD6800]'
-              }`}
+              disabled={isSubmitting}
+              className="px-5 py-2.5 rounded-lg text-white font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors bg-[#D48806] hover:bg-[#AD6800]"
             >
-              {isOwnerOrSuperAdmin ? (
-                <Ban className="w-4 h-4" />
-              ) : (
-                <Clock className="w-4 h-4" />
-              )}
-              <span>
-                {isSubmitting
-                  ? 'Memproses...'
-                  : isOwnerOrSuperAdmin
-                  ? 'Batalkan Acara & Proses Refund'
-                  : 'Ajukan ke Approval Owner'}
-              </span>
+              <Clock className="w-4 h-4" />
+              <span>{isSubmitting ? 'Mengirim...' : 'Ajukan ke Approval Owner'}</span>
             </button>
           </div>
         </form>
@@ -703,7 +598,6 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
   onViewReceipt,
 }) => {
   const confirm = useConfirm();
-  const toast = useToast();
   const isOwnerOrSuperAdmin =
     currentUser.role === 'Owner' || currentUser.role === 'Super Admin';
   const activeAccounts = useMemo(
@@ -759,13 +653,11 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
     'Transfer Bank'
   );
   const [overrideDate, setOverrideDate] = useState<string>(getTodayDateString);
-  const [overrideReceiptUrl, setOverrideReceiptUrl] = useState<string>('');
   const [overrideSendWa, setOverrideSendWa] = useState<boolean>(true);
   const [rejectReason, setRejectReason] = useState<string>('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string>('');
-  const [isUploading, setIsUploading] = useState<boolean>(false);
 
   const openReviewer = (b: Booking) => {
     const req = b.cancellationRequest;
@@ -778,29 +670,7 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
     setOverrideAccountId(req?.refundAccountId || activeAccounts[0]?.id || cashAccounts[0]?.id || '');
     setOverrideMethod(req?.refundMethod || 'Transfer Bank');
     setOverrideDate(req?.refundDate || getTodayDateString());
-    setOverrideReceiptUrl(req?.refundReceiptUrl || '');
     setOverrideSendWa(req?.sendWhatsApp !== false);
-  };
-
-  const handleUploadOverrideReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setErrorMsg('');
-    setIsUploading(true);
-    try {
-      const uploaded = await uploadMediaAsset(file, {
-        folder: 'receipts',
-        maxWidth: 1400,
-        quality: 0.82,
-        authToken,
-      });
-      setOverrideReceiptUrl(uploaded.url);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengunggah bukti refund.');
-    } finally {
-      setIsUploading(false);
-      e.target.value = '';
-    }
   };
 
   const handleApprove = async (b: Booking, totalPaid: number) => {
@@ -816,7 +686,6 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
       : req?.refundAccountId || activeAccounts[0]?.id || '';
     const effMethod = isCustomOpen ? overrideMethod : req?.refundMethod || 'Transfer Bank';
     const effDate = isCustomOpen ? overrideDate : req?.refundDate || getTodayDateString();
-    const effReceipt = isCustomOpen ? overrideReceiptUrl : req?.refundReceiptUrl || '';
     const effWa = isCustomOpen ? overrideSendWa : req?.sendWhatsApp !== false;
 
     if (preview.refundAmount > 0 && !effAccountId) {
@@ -828,8 +697,8 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
       title: 'Setujui Pembatalan Acara?',
       description: `Booking ${b.blCode || b.soCode || b.bookingCode} (${b.clientName}) akan dibatalkan.${
         preview.refundAmount > 0
-          ? ` Refund ${formatRupiah(preview.refundAmount)} otomatis dicatat keluar kas.`
-          : ' Dana masuk dinyatakan hangus.'
+          ? ` Sistem otomatis membuat nomor Pengeluaran (CR...) sebesar ${formatRupiah(preview.refundAmount)}. Saldo kas BELUM terpotong sampai bukti transfer & referensi bank diunggah pada menu Pengeluaran.`
+          : ' Dana masuk dinyatakan hangus (tidak ada CR refund).'
       }`,
       variant: 'danger',
       confirmLabel: 'Ya, Setujui',
@@ -850,21 +719,22 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
         refundAccountId: preview.refundAmount > 0 ? effAccountId : undefined,
         refundMethod: preview.refundAmount > 0 ? effMethod : undefined,
         refundDate: preview.refundAmount > 0 ? effDate : undefined,
-        refundReceiptUrl: preview.refundAmount > 0 ? effReceipt || undefined : undefined,
         sendWhatsApp: effWa,
       });
       if (!res.ok || !res.booking) {
-        const msg = res.error || 'Gagal menyetujui pembatalan.';
-        setErrorMsg(msg);
-        toast.error(msg);
+        setErrorMsg(res.error || 'Gagal menyetujui pembatalan.');
         return;
       }
       onBookingUpdated(res.booking);
       setReviewingId(null);
-      const okMsg = `Pembatalan ${b.blCode || b.bookingCode} telah disetujui dan diproses.`;
-      setNotice(okMsg);
-      toast.success(okMsg);
-      setTimeout(() => setNotice(''), 6000);
+      if (res.createdExpense?.expenseCode) {
+        setNotice(
+          `Pembatalan ${b.blCode || b.bookingCode} disetujui. Nomor Pengeluaran ${res.createdExpense.expenseCode} telah dibuat — silakan buka menu Pengeluaran, klik Edit, upload bukti transfer & referensi bank agar kas terpotong.`
+        );
+      } else {
+        setNotice(`Pembatalan ${b.blCode || b.bookingCode} telah disetujui (DP hangus, tanpa refund).`);
+      }
+      setTimeout(() => setNotice(''), 9000);
     } finally {
       setBusyId(null);
     }
@@ -892,17 +762,13 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
         reviewNotes: reason,
       });
       if (!res.ok || !res.booking) {
-        const msg = res.error || 'Gagal menolak pengajuan pembatalan.';
-        setErrorMsg(msg);
-        toast.error(msg);
+        setErrorMsg(res.error || 'Gagal menolak pengajuan pembatalan.');
         return;
       }
       onBookingUpdated(res.booking);
       setReviewingId(null);
       setRejectReason('');
-      const rejMsg = `Pengajuan pembatalan ${b.blCode || b.bookingCode} ditolak. Acara tetap aktif.`;
-      setNotice(rejMsg);
-      toast.info(rejMsg);
+      setNotice(`Pengajuan pembatalan ${b.blCode || b.bookingCode} ditolak. Acara tetap aktif.`);
       setTimeout(() => setNotice(''), 6000);
     } finally {
       setBusyId(null);
@@ -1197,34 +1063,9 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
                       )}
 
                       {livePreview.refundAmount > 0 && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <label className="px-2.5 py-1.5 rounded-lg bg-white border border-[#D9D9D9] text-[#595959] font-medium cursor-pointer inline-flex items-center gap-1.5">
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>
-                              {isUploading
-                                ? 'Mengunggah...'
-                                : overrideReceiptUrl
-                                ? 'Ganti Bukti Refund'
-                                : 'Upload Bukti Refund'}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              disabled={isUploading}
-                              onChange={handleUploadOverrideReceipt}
-                              className="hidden"
-                            />
-                          </label>
-                          {overrideReceiptUrl && onViewReceipt && (
-                            <button
-                              type="button"
-                              onClick={() => onViewReceipt(overrideReceiptUrl)}
-                              className="text-[11px] font-semibold text-[#1677FF] hover:underline"
-                            >
-                              Lihat Bukti
-                            </button>
-                          )}
-                        </div>
+                        <p className="text-[11px] text-[#0958D9] bg-white/80 border border-[#D6E4FF] rounded-lg px-3 py-2">
+                          Setelah disetujui, sistem otomatis membuat dokumen Pengeluaran (<strong>CR...</strong>). Upload bukti transfer &amp; referensi bank dilakukan di menu <strong>Pengeluaran</strong> agar saldo kas terpotong.
+                        </p>
                       )}
 
                       <label className="inline-flex items-center gap-2 text-[11px] text-[#595959] cursor-pointer">
@@ -1274,7 +1115,7 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
                         </button>
                         <button
                           type="button"
-                          disabled={isBusy || isUploading}
+                          disabled={isBusy}
                           onClick={() => handleApprove(b, verifiedPaid)}
                           className="px-3.5 py-1.5 rounded-lg bg-[#CF1322] hover:bg-[#A8071A] text-white font-semibold inline-flex items-center gap-1 disabled:opacity-50"
                         >
@@ -1310,12 +1151,18 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
                     <th className="p-3">Tanggal</th>
                     <th className="p-3">Nama Client</th>
                     <th className="p-3">Kebijakan / Refund</th>
+                    <th className="p-3">CR / Bukti Transfer</th>
                     <th className="p-3">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F0F0F0]">
                   {historyCancels.map((b) => {
                     const isCancelled = b.status === 'cancelled';
+                    const crCode = b.refundExpenseCode || b.cancellationRequest?.refundExpenseCode;
+                    const rfCode = b.refundReceiptCode || b.cancellationRequest?.refundReceiptCode;
+                    const bankRef = b.refundBankRef || b.cancellationRequest?.refundBankRef;
+                    const receiptUrl = b.refundReceiptUrl || b.cancellationRequest?.refundReceiptUrl;
+                    const needsDisbursement = isCancelled && (b.refundAmount || 0) > 0 && !rfCode;
                     return (
                       <tr key={b.id} className="hover:bg-[#FAFAFA]">
                         <td className="p-3 font-mono font-semibold whitespace-nowrap">
@@ -1335,14 +1182,54 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
                             : b.cancellationRequest?.reviewNotes || 'Ditolak'}
                         </td>
                         <td className="p-3 whitespace-nowrap">
+                          {isCancelled && (b.refundAmount || 0) > 0 ? (
+                            <div className="space-y-0.5">
+                              <div className="font-mono font-semibold text-[#1677FF] text-[11px]">
+                                {crCode || '-'}
+                                {rfCode ? <span className="text-[#389E0D] ml-1.5">· {rfCode}</span> : null}
+                              </div>
+                              {bankRef && (
+                                <div className="text-[10.5px] text-[#595959]">Ref: {bankRef}</div>
+                              )}
+                              {needsDisbursement ? (
+                                <button
+                                  type="button"
+                                  onClick={onNavigateExpenses}
+                                  className="text-[10.5px] font-semibold text-[#AD6800] hover:underline inline-flex items-center gap-1"
+                                >
+                                  <span>Upload di Pengeluaran</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </button>
+                              ) : receiptUrl && onViewReceipt ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onViewReceipt(receiptUrl)}
+                                  className="text-[10.5px] font-semibold text-[#1677FF] hover:underline inline-flex items-center gap-1"
+                                >
+                                  <span>Lihat Bukti</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <span className="text-[#8C8C8C]">-</span>
+                          )}
+                        </td>
+                        <td className="p-3 whitespace-nowrap">
                           <span
                             className={`inline-flex px-2 py-0.5 rounded text-[10.5px] font-semibold border ${
-                              isCancelled
-                                ? 'bg-[#FFF1F0] text-[#CF1322] border-[#FFA39E]'
-                                : 'bg-[#F6FFED] text-[#389E0D] border-[#B7EB8F]'
+                              !isCancelled
+                                ? 'bg-[#F6FFED] text-[#389E0D] border-[#B7EB8F]'
+                                : needsDisbursement
+                                ? 'bg-[#FFFBE6] text-[#AD6800] border-[#FFE58F]'
+                                : 'bg-[#FFF1F0] text-[#CF1322] border-[#FFA39E]'
                             }`}
                           >
-                            {isCancelled ? 'Dibatalkan' : 'Pengajuan Ditolak'}
+                            {!isCancelled
+                              ? 'Pengajuan Ditolak'
+                              : needsDisbursement
+                              ? 'Menunggu Transfer CR'
+                              : 'Dibatalkan'}
                           </span>
                         </td>
                       </tr>

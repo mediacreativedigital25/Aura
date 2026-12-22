@@ -259,7 +259,6 @@ let currentPaymentTransactions: PaymentTransaction[] = [];
 let currentPromotions: Promotion[] = [];
 let currentServiceCategories: ServiceCategoryItem[] = [];
 let currentEventTypes: EventTypeItem[] = [];
-let currentPackageAddons: PackageAddon[] | undefined = undefined;
 let currentCart: CartItem[] = [];
 let currentRecentOrders: RecentOrderSummary[] = [];
 let currentExpenses: ExpenseItem[] = [];
@@ -274,7 +273,6 @@ let currentTenant: TenantSummary = {
   primaryDomain: '',
 };
 let currentTenantSuspended = false;
-let currentIsHydrated = false;
 
 let currentDatabaseConnected: boolean | null = null;
 let currentDbSyncError: string | null = null;
@@ -418,7 +416,6 @@ export interface StoreSnapshot {
   promotions?: Promotion[];
   serviceCategories?: ServiceCategoryItem[];
   eventTypes?: EventTypeItem[];
-  packageAddons?: PackageAddon[];
   expenses?: ExpenseItem[];
 }
 
@@ -428,9 +425,7 @@ let inFlightHydration: Promise<void> | null = null;
 let inFlightHasToken = false;
 
 export const store = {
-  getFullSnapshot: (): Required<Omit<StoreSnapshot, 'bookedSlots' | 'packageAddons'>> & {
-    packageAddons?: PackageAddon[];
-  } => ({
+  getFullSnapshot: (): Required<Omit<StoreSnapshot, 'bookedSlots'>> => ({
     packages: currentPackages,
     portfolio: currentPortfolio,
     reviews: currentReviews,
@@ -443,7 +438,6 @@ export const store = {
     promotions: currentPromotions,
     serviceCategories: currentServiceCategories,
     eventTypes: currentEventTypes,
-    packageAddons: currentPackageAddons,
     expenses: currentExpenses,
   }),
 
@@ -456,7 +450,6 @@ export const store = {
 
   getTenant: () => currentTenant,
   isTenantSuspended: () => currentTenantSuspended,
-  getIsHydrated: () => currentIsHydrated,
 
   clearDbSyncError: () => {
     currentDbSyncError = null;
@@ -515,10 +508,6 @@ export const store = {
     if (Array.isArray(data.eventTypes)) {
       currentEventTypes = data.eventTypes;
       notifyStoreUpdated('eventTypes');
-    }
-    if (Array.isArray(data.packageAddons)) {
-      currentPackageAddons = data.packageAddons;
-      notifyStoreUpdated('packageAddons');
     }
     if (Array.isArray(data.expenses)) {
       currentExpenses = data.expenses;
@@ -608,7 +597,6 @@ export const store = {
           currentPromotions = [];
           currentServiceCategories = [];
           currentEventTypes = [];
-          currentPackageAddons = undefined;
           currentExpenses = [];
           currentCart = [];
           currentRecentOrders = [];
@@ -665,7 +653,6 @@ export const store = {
           notifyStoreUpdated('promotions');
           notifyStoreUpdated('serviceCategories');
           notifyStoreUpdated('eventTypes');
-          notifyStoreUpdated('packageAddons');
           notifyStoreUpdated('expenses');
           notifyStoreUpdated('profile');
           notifyStoreUpdated('homepage');
@@ -782,8 +769,6 @@ export const store = {
           err instanceof Error ? err.message : 'Gagal terhubung ke layanan aplikasi.';
         notifyStoreUpdated('db_sync_status');
       } finally {
-        currentIsHydrated = true;
-        notifyStoreUpdated('hydration');
         inFlightHydration = null;
         inFlightHasToken = false;
       }
@@ -1124,13 +1109,6 @@ export const store = {
     void syncToServerDirect({ eventTypes });
   },
 
-  getPackageAddons: (): PackageAddon[] | undefined => currentPackageAddons,
-  savePackageAddons: (addons: PackageAddon[]) => {
-    currentPackageAddons = addons;
-    notifyStoreUpdated('packageAddons');
-    void syncToServerDirect({ packageAddons: addons });
-  },
-
   getCart: () => currentCart,
   saveCart: (items: CartItem[]) => {
     currentCart = items;
@@ -1277,9 +1255,6 @@ export function useMUAStore() {
     store.getServiceCategories()
   );
   const [eventTypes, setEventTypes] = useState<EventTypeItem[]>(store.getEventTypes());
-  const [packageAddons, setPackageAddons] = useState<PackageAddon[] | undefined>(
-    store.getPackageAddons()
-  );
   const [cart, setCart] = useState<CartItem[]>(store.getCart());
   const [recentOrders, setRecentOrders] = useState<RecentOrderSummary[]>(store.getRecentOrders());
   const [expenses, setExpenses] = useState<ExpenseItem[]>(store.getExpenses());
@@ -1293,7 +1268,6 @@ export function useMUAStore() {
   const [syncStatus, setSyncStatus] = useState(store.getSyncStatus());
   const [tenant, setTenant] = useState<TenantSummary>(store.getTenant());
   const [tenantSuspended, setTenantSuspended] = useState<boolean>(store.isTenantSuspended());
-  const [isHydrated, setIsHydrated] = useState<boolean>(store.getIsHydrated());
 
   useEffect(() => {
     store.hydrateFromServer();
@@ -1312,8 +1286,6 @@ export function useMUAStore() {
       setPromotions([...store.getPromotions()]);
       setServiceCategories([...store.getServiceCategories()]);
       setEventTypes([...store.getEventTypes()]);
-      const nextAddons = store.getPackageAddons();
-      setPackageAddons(nextAddons ? [...nextAddons] : undefined);
       setCart([...store.getCart()]);
       setRecentOrders([...store.getRecentOrders()]);
       setExpenses([...store.getExpenses()]);
@@ -1325,7 +1297,6 @@ export function useMUAStore() {
       setSyncStatus({ ...store.getSyncStatus() });
       setTenant({ ...store.getTenant() });
       setTenantSuspended(store.isTenantSuspended());
-      setIsHydrated(store.getIsHydrated());
     };
 
     const handleVisibility = () => {
@@ -1361,14 +1332,12 @@ export function useMUAStore() {
     promotions,
     serviceCategories,
     eventTypes,
-    packageAddons,
     cart,
     recentOrders,
     expenses,
     appVersion,
     tenant,
     tenantSuspended,
-    isHydrated,
     databaseConnected: syncStatus.databaseConnected,
     dbSyncError: syncStatus.dbSyncError,
     store,
@@ -1623,7 +1592,6 @@ export async function requestBookingCancellation(params: {
   refundAccountId?: string;
   refundMethod?: 'Transfer Bank' | 'Tunai' | 'QRIS';
   refundDate?: string;
-  refundReceiptUrl?: string;
   sendWhatsApp?: boolean;
 }): Promise<{
   ok: boolean;
@@ -1651,7 +1619,6 @@ export async function requestBookingCancellation(params: {
           refundAccountId: params.refundAccountId,
           refundMethod: params.refundMethod,
           refundDate: params.refundDate,
-          refundReceiptUrl: params.refundReceiptUrl,
           sendWhatsApp: params.sendWhatsApp !== false,
         }),
       }
@@ -1671,9 +1638,6 @@ export async function requestBookingCancellation(params: {
         ];
         notifyStoreUpdated('payments');
       }
-      if (json.mode === 'cancelled') {
-        void store.hydrateFromServer(params.authToken, true);
-      }
       return {
         ok: true,
         mode: json.mode as 'requested' | 'cancelled',
@@ -1684,9 +1648,9 @@ export async function requestBookingCancellation(params: {
         ownerNotified: Boolean(json.ownerNotified),
       };
     }
-    return { ok: false, error: String(json?.error || 'Gagal memproses pembatalan acara.') };
+    return { ok: false, error: String(json?.error || 'Gagal mengajukan pembatalan acara.') };
   } catch {
-    return { ok: false, error: 'Gagal terhubung saat memproses pembatalan acara.' };
+    return { ok: false, error: 'Gagal terhubung saat mengajukan pembatalan acara.' };
   }
 }
 
@@ -1701,16 +1665,17 @@ export async function reviewBookingCancellation(params: {
   refundAccountId?: string;
   refundMethod?: 'Transfer Bank' | 'Tunai' | 'QRIS';
   refundDate?: string;
-  refundReceiptUrl?: string;
   sendWhatsApp?: boolean;
 }): Promise<{
   ok: boolean;
   action?: 'approve' | 'reject';
   booking?: Booking;
+  createdExpense?: ExpenseItem | null;
   refundTransaction?: PaymentTransaction | null;
   rejectedPendingCount?: number;
   clientNotified?: boolean;
   ownerNotified?: boolean;
+  requesterNotified?: boolean;
   error?: string;
 }> {
   if (!params.authToken) return { ok: false, error: 'Sesi login diperlukan.' };
@@ -1730,7 +1695,6 @@ export async function reviewBookingCancellation(params: {
           refundAccountId: params.refundAccountId,
           refundMethod: params.refundMethod,
           refundDate: params.refundDate,
-          refundReceiptUrl: params.refundReceiptUrl,
           sendWhatsApp: params.sendWhatsApp,
         }),
       }
@@ -1741,6 +1705,11 @@ export async function reviewBookingCancellation(params: {
         const updated = json.booking as Booking;
         currentBookings = currentBookings.map((b) => (b.id === updated.id ? updated : b));
         notifyStoreUpdated('bookings');
+      }
+      if (json.createdExpense) {
+        const crExp = json.createdExpense as ExpenseItem;
+        currentExpenses = [crExp, ...currentExpenses.filter((e) => e.id !== crExp.id)];
+        notifyStoreUpdated('expenses');
       }
       if (json.refundTransaction) {
         const rfTx = json.refundTransaction as PaymentTransaction;
@@ -1757,15 +1726,95 @@ export async function reviewBookingCancellation(params: {
         ok: true,
         action: json.action as 'approve' | 'reject',
         booking: json.booking as Booking,
+        createdExpense: (json.createdExpense as ExpenseItem) || null,
         refundTransaction: (json.refundTransaction as PaymentTransaction) || null,
         rejectedPendingCount: Number(json.rejectedPendingCount) || 0,
         clientNotified: Boolean(json.clientNotified),
         ownerNotified: Boolean(json.ownerNotified),
+        requesterNotified: Boolean(json.requesterNotified),
       };
     }
     return { ok: false, error: String(json?.error || 'Gagal memproses approval pembatalan.') };
   } catch {
     return { ok: false, error: 'Gagal terhubung saat memproses persetujuan pembatalan.' };
+  }
+}
+
+export async function disburseRefundExpense(params: {
+  authToken: string;
+  expenseId: string;
+  receiptUrl: string;
+  bankReference: string;
+  cashAccountId?: string;
+  refundMethod?: 'Transfer Bank' | 'Tunai' | 'QRIS';
+  date?: string;
+  description?: string;
+  sendWhatsApp?: boolean;
+}): Promise<{
+  ok: boolean;
+  expense?: ExpenseItem;
+  booking?: Booking | null;
+  refundTransaction?: PaymentTransaction | null;
+  clientNotified?: boolean;
+  ownerNotified?: boolean;
+  error?: string;
+}> {
+  if (!params.authToken) return { ok: false, error: 'Sesi login diperlukan.' };
+  try {
+    const res = await fetch(
+      `/api/expenses/${encodeURIComponent(params.expenseId)}/disburse-refund`,
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }, params.authToken),
+        body: JSON.stringify({
+          receiptUrl: params.receiptUrl,
+          bankReference: params.bankReference,
+          cashAccountId: params.cashAccountId,
+          refundMethod: params.refundMethod,
+          date: params.date,
+          description: params.description,
+          sendWhatsApp: params.sendWhatsApp !== false,
+        }),
+      }
+    );
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json?.ok) {
+      if (json.expense) {
+        const updatedExp = json.expense as ExpenseItem;
+        currentExpenses = currentExpenses.some((e) => e.id === updatedExp.id)
+          ? currentExpenses.map((e) => (e.id === updatedExp.id ? updatedExp : e))
+          : [updatedExp, ...currentExpenses];
+        notifyStoreUpdated('expenses');
+      }
+      if (json.booking) {
+        const updatedBooking = json.booking as Booking;
+        currentBookings = currentBookings.map((b) =>
+          b.id === updatedBooking.id ? updatedBooking : b
+        );
+        notifyStoreUpdated('bookings');
+      }
+      if (json.refundTransaction) {
+        const rfTx = json.refundTransaction as PaymentTransaction;
+        currentPaymentTransactions = [
+          rfTx,
+          ...currentPaymentTransactions.filter((t) => t.id !== rfTx.id),
+        ];
+        notifyStoreUpdated('payments');
+      }
+      void store.hydrateFromServer(params.authToken, true);
+      return {
+        ok: true,
+        expense: json.expense as ExpenseItem,
+        booking: (json.booking as Booking) || null,
+        refundTransaction: (json.refundTransaction as PaymentTransaction) || null,
+        clientNotified: Boolean(json.clientNotified),
+        ownerNotified: Boolean(json.ownerNotified),
+      };
+    }
+    return { ok: false, error: String(json?.error || 'Gagal mencairkan refund.') };
+  } catch {
+    return { ok: false, error: 'Gagal terhubung saat mencairkan refund.' };
   }
 }
 

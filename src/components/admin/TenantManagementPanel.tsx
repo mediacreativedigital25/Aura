@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { TenantRecord, TenantStatus } from '../../types/mua';
 import { buildAuthHeaders } from '../../lib/authSession';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
 import {
   Building2,
   CheckCircle2,
@@ -71,8 +70,6 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
   onSwitchTenant,
   onTenantsChanged,
 }) => {
-  const confirm = useConfirm();
-  const toast = useToast();
   const [tenants, setTenants] = useState<TenantRecord[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [search, setSearch] = useState('');
@@ -243,17 +240,6 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       return;
     }
 
-    const ok = await confirm({
-      title: editingTenant ? `Simpan Perubahan Tenant "${formName.trim()}"?` : `Simpan Tenant Baru "${formName.trim()}"?`,
-      description: editingTenant
-        ? `Perubahan konfigurasi tenant (${cleanSlug}) akan diterapkan.`
-        : `Tenant baru (${cleanSlug}) dengan kode ${cleanCode} akan dibuat.`,
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
-
     setIsSaving(true);
     try {
       const payload: Record<string, unknown> = {
@@ -287,21 +273,17 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = String(data?.error || 'Gagal menyimpan data tenant bisnis.');
-        setFormError(msg);
-        toast.error(msg);
+        setFormError(String(data?.error || 'Gagal menyimpan data tenant bisnis.'));
         return;
       }
 
       setModalOpen(false);
-      const successMsg = editingTenant
-        ? `Tenant "${formName.trim()}" berhasil diperbarui.`
-        : `Tenant "${formName.trim()}" (${cleanSlug}) berhasil dibuat.`;
       setBanner({
         type: 'ok',
-        text: successMsg,
+        text: editingTenant
+          ? `Tenant "${formName.trim()}" berhasil diperbarui.`
+          : `Tenant "${formName.trim()}" (${cleanSlug}) berhasil dibuat.`,
       });
-      toast.success(successMsg);
       if (!editingTenant) {
         setCreatedCredentialData({
           tenant: (data?.tenant as TenantRecord) || {
@@ -321,9 +303,7 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       }
       await loadTenants();
     } catch {
-      const msg = 'Gagal menghubungi server saat menyimpan data bisnis.';
-      setFormError(msg);
-      toast.error(msg);
+      setFormError('Gagal menghubungi server saat menyimpan data bisnis.');
     } finally {
       setIsSaving(false);
     }
@@ -341,33 +321,26 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = String(data?.error || 'Gagal menghapus tenant bisnis.');
         setBanner({
           type: 'err',
-          text: msg,
+          text: String(data?.error || 'Gagal menghapus tenant bisnis.'),
         });
-        toast.error(msg);
         return;
       }
       if (activeTenantId === deleteTarget.id) {
         await onSwitchTenant('default');
       }
-      const deletedName = deleteTarget.name;
       setDeleteTarget(null);
-      const successMsg = `Tenant "${deletedName}" dan data terkait telah dihapus.`;
       setBanner({
         type: 'ok',
-        text: successMsg,
+        text: `Tenant "${deleteTarget.name}" dan data terkait telah dihapus.`,
       });
-      toast.success(successMsg);
       await loadTenants();
     } catch {
-      const msg = 'Gagal menghubungi server saat menghapus tenant.';
       setBanner({
         type: 'err',
-        text: msg,
+        text: 'Gagal menghubungi server saat menghapus tenant.',
       });
-      toast.error(msg);
     } finally {
       setIsDeleting(false);
     }

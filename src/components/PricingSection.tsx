@@ -19,6 +19,7 @@ import { formatRupiah } from '../lib/fonnte';
 import { getAddonsForPackage, getPackageDivision } from '../lib/bookingCategories';
 import { BookedSlotSummary } from '../lib/store';
 import { resolveSectionStyles } from '../lib/homepageStyles';
+import { ResponsiveFilterTabs } from './common/ResponsiveFilterTabs';
 import {
   Check,
   Clock,
@@ -37,7 +38,6 @@ interface PricingSectionProps {
   config?: HomepageConfig['pricing'];
   serviceCategories?: ServiceCategoryItem[];
   eventTypes?: EventTypeItem[];
-  packageAddons?: PackageAddon[];
   cartItems?: CartItem[];
   schedule?: ScheduleBlock[];
   bookings?: Booking[];
@@ -55,7 +55,6 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
   config = INITIAL_HOMEPAGE_CONFIG.pricing,
   serviceCategories = INITIAL_SERVICE_CATEGORIES,
   eventTypes = INITIAL_EVENT_TYPES,
-  packageAddons,
   cartItems = [],
   schedule = [],
   bookings = [],
@@ -176,8 +175,8 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
   };
 
   const detailAddons = useMemo(
-    () => (detailPkg ? getAddonsForPackage(detailPkg, packageAddons) : []),
-    [detailPkg, packageAddons]
+    () => (detailPkg ? getAddonsForPackage(detailPkg) : []),
+    [detailPkg]
   );
 
   const selectedAddons = useMemo(
@@ -238,22 +237,42 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
 
         {/* Compact Catalog Top Filter Bar: Tanggal Acara & Kategori (Semua / MUA / Dekorasi) */}
         <div className="mb-6 sm:mb-8 bg-white rounded-2xl border border-stone-200/90 p-3.5 sm:p-4 shadow-2xs space-y-3">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             {/* Tanggal Acara Filter */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 min-w-0 w-full lg:w-auto">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-800 shrink-0">
                 <Calendar className="w-3.5 h-3.5 text-stone-600" />
                 <span>Tanggal Acara</span>
               </div>
-              <div className="flex items-center gap-2 flex-1 max-w-xs">
-                <input
-                  type="date"
-                  min={todayStr}
-                  value={localDateFilter}
-                  onChange={(e) => handleDateChange(e.target.value)}
-                  aria-label="Filter Tanggal Acara"
-                  className="flex-1 h-9 px-3 text-xs bg-[#FAF8F5] border border-stone-200 rounded-lg text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
-                />
+              <div className="flex items-center gap-2 w-full sm:max-w-xs min-w-0">
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    type="date"
+                    min={todayStr}
+                    value={localDateFilter}
+                    onChange={(e) => handleDateChange(e.target.value)}
+                    aria-label="Filter Tanggal Acara"
+                    className={`w-full min-w-0 max-w-full block h-9 px-3 text-[16px] sm:text-xs bg-[#FAF8F5] border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-stone-400 text-left ${
+                      localDateFilter
+                        ? 'text-stone-900'
+                        : 'text-transparent sm:text-stone-600 max-sm:[&::-webkit-calendar-picker-indicator]:opacity-0'
+                    }`}
+                  />
+                  {!localDateFilter && (
+                    <span
+                      aria-hidden="true"
+                      className="sm:hidden pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-stone-400"
+                    >
+                      Pilih tanggal acara
+                    </span>
+                  )}
+                  {!localDateFilter && (
+                    <Calendar
+                      aria-hidden="true"
+                      className="sm:hidden pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-stone-400"
+                    />
+                  )}
+                </div>
                 {localDateFilter && (
                   <button
                     type="button"
@@ -281,62 +300,47 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
             </div>
 
             {/* Kategori Segmented Bar: Semua / MUA / Dekorasi */}
-            <div className="overflow-x-auto no-scrollbar">
-              <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-lg min-w-max">
-                {[
+            <div className="min-w-0 w-full lg:w-auto">
+              <ResponsiveFilterTabs
+                ariaLabel="Filter Kategori Paket"
+                variant="primary"
+                surface="card"
+                align="center"
+                activeId={activeDivision}
+                onChange={setActiveDivision}
+                activeStyle={
+                  config.style?.buttonBgColor || config.style?.buttonTextColor
+                    ? {
+                        backgroundColor: config.style?.buttonBgColor,
+                        color: config.style?.buttonTextColor,
+                      }
+                    : undefined
+                }
+                options={[
                   { id: 'all', label: 'Semua' },
                   ...activeCategories.map((c) => ({
                     id: c.id,
                     label: getDivisionShortLabel(c.id),
                   })),
-                ].map((div) => (
-                  <button
-                    key={div.id}
-                    type="button"
-                    onClick={() => setActiveDivision(div.id)}
-                    style={
-                      activeDivision === div.id &&
-                      (config.style?.buttonBgColor || config.style?.buttonTextColor)
-                        ? {
-                            backgroundColor: config.style?.buttonBgColor,
-                            color: config.style?.buttonTextColor,
-                          }
-                        : undefined
-                    }
-                    className={`h-8 px-3.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap shrink-0 ${
-                      activeDivision === div.id
-                        ? 'bg-stone-900 text-white shadow-xs'
-                        : 'text-stone-700 hover:text-stone-900'
-                    }`}
-                  >
-                    {div.label}
-                  </button>
-                ))}
-              </div>
+                ]}
+              />
             </div>
           </div>
 
           {/* Sub-Filter Jenis Acara */}
-          <div className="pt-2.5 border-t border-stone-100 overflow-x-auto no-scrollbar flex justify-start sm:justify-center">
-            <div className="inline-flex items-center gap-1 p-1 bg-stone-100/80 rounded-lg min-w-max">
-              {[
+          <div className="pt-2.5 border-t border-stone-100 min-w-0">
+            <ResponsiveFilterTabs
+              ariaLabel="Filter Jenis Acara"
+              variant="secondary"
+              surface="card"
+              align="center"
+              activeId={activeCategory}
+              onChange={setActiveCategory}
+              options={[
                 { id: 'all', label: 'Semua Acara' },
                 ...activeEventTypes.map((ev) => ({ id: ev.id, label: ev.name })),
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveCategory(tab.id)}
-                  className={`h-8 px-3 text-xs font-medium rounded-md transition-all whitespace-nowrap shrink-0 ${
-                    activeCategory === tab.id
-                      ? 'bg-white text-stone-900 shadow-xs'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+              ]}
+            />
           </div>
         </div>
 

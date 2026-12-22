@@ -4,6 +4,7 @@ import { formatRupiah } from '../../lib/fonnte';
 import { generateNextExpenseCode, sortByNewestCodeOrDate } from '../../lib/documentCodes';
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { isSafeDisplayUrl } from '../../lib/safeUrl';
+import { disburseRefundExpense } from '../../lib/store';
 import {
   AdminFilterToolbar,
   ADMIN_SELECT_CLS,
@@ -11,7 +12,7 @@ import {
   PageSizeOption,
   paginateList,
 } from './AdminFilterToolbar';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   Receipt,
   Plus,
@@ -46,8 +47,14 @@ const EXPENSE_TYPES = [
   'Honor & Gaji Tim',
   'Pemeliharaan & Maintenance',
   'Marketing & Promosi',
+  'Refund Pembatalan',
   'Lainnya',
 ];
+
+function isCrRefundExpense(exp?: ExpenseItem | null): boolean {
+  if (!exp) return false;
+  return Boolean(exp.isCancellationRefund) || exp.expenseCode.toUpperCase().startsWith('CR');
+}
 
 const ALLOWED_RECEIPT_MIME_TYPES = new Set([
   'image/jpeg',
@@ -73,7 +80,6 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
   authToken,
 }) => {
   const confirm = useConfirm();
-  const toast = useToast();
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -97,8 +103,13 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
   const [formStatus, setFormStatus] = useState<'pending' | 'approved' | 'rejected' | 'paid'>('pending');
   const [formDesc, setFormDesc] = useState('');
   const [formReceiptUrl, setFormReceiptUrl] = useState('');
+  const [formBankRef, setFormBankRef] = useState('');
+  const [formRefundMethod, setFormRefundMethod] = useState<'Transfer Bank' | 'Tunai' | 'QRIS'>('Transfer Bank');
+  const [formSendWa, setFormSendWa] = useState(true);
   const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
+  const [isDisbursing, setIsDisbursing] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
+  const [noticeBanner, setNoticeBanner] = useState('');
 
   const filteredExpenses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -107,12 +118,18 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
         const normalizedExpType =
           exp.expenseType === 'Operasional Studio' ? 'Operasional Bisnis' : exp.expenseType;
         const matchType = typeFilter === 'all' || normalizedExpType === typeFilter;
-        const matchStatus = statusFilter === 'all' || exp.status === statusFilter;
+        const isAwaitingCr = isCrRefundExpense(exp) && exp.status === 'approved';
+        const matchStatus =
+          statusFilter === 'all' ||
+          (statusFilter === 'awaiting_cr' ? isAwaitingCr : exp.status === statusFilter);
         const matchSearch =
           !q ||
           exp.expenseCode.toLowerCase().includes(q) ||
           exp.title.toLowerCase().includes(q) ||
           (exp.description || '').toLowerCase().includes(q) ||
+          (exp.bankReference || '').toLowerCase().includes(q) ||
+          (exp.linkedBookingCode || '').toLowerCase().includes(q) ||
+          (exp.refundReceiptCode || '').toLowerCase().includes(q) ||
           exp.expenseType.toLowerCase().includes(q);
         return matchType && matchStatus && matchSearch;
       }),
@@ -136,14 +153,6 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     );
   }, [filteredExpenses]);
 
-  const pendingCount = useMemo(() => {
-    return expenses.filter((e) => e.status === 'pending').length;
-  }, [expenses]);
-
-  const approvedCount = useMemo(() => {
-    return expenses.filter((e) => e.status === 'approved' || e.status === 'paid').length;
-  }, [expenses]);
-
   const openAddModal = () => {
     setEditingExpense(null);
     setFormDate(new Date().toISOString().split('T')[0]);
@@ -155,6 +164,9 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     setFormStatus(isOwnerOrSuperAdmin ? 'approved' : 'pending');
     setFormDesc('');
     setFormReceiptUrl('');
+    setFormBankRef('');
+    setFormRefundMethod('Transfer Bank');
+    setFormSendWa(true);
     setErrorBanner('');
     setModalOpen(true);
   };
@@ -175,6 +187,9 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     setFormStatus(exp.status || 'pending');
     setFormDesc(exp.description || '');
     setFormReceiptUrl(exp.receiptUrl && isSafeReceiptUrl(exp.receiptUrl) ? exp.receiptUrl : '');
+    setFormBankRef(exp.bankReference || '');
+    setFormRefundMethod(exp.refundMethod || 'Transfer Bank');
+    setFormSendWa(!exp.refundTransactionId);
     setErrorBanner('');
     setModalOpen(true);
   };
@@ -258,7 +273,6 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     };
     onUpdateExpense(updated);
     setModalOpen(false);
-    toast.success(`Pengeluaran "${updated.title}" berhasil disetujui.`);
   };
 
   const handleRejectFromModal = async () => {
@@ -288,11 +302,82 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     };
     onUpdateExpense(updated);
     setModalOpen(false);
-    toast.info(`Pengeluaran "${updated.title}" ditandai ditolak.`);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorBanner('');
+
+    const isEditingCr = isCrRefundExpense(editingExpense);
+    if (isEditingCr && editingExpense) {
+      if (!isOwnerOrSuperAdmin) {
+        setErrorBanner('Pencairan refund (CR) hanya dapat dilakukan oleh Owner atau Super Admin.');
+        return;
+      }
+      if (!authToken) {
+        setErrorBanner('Sesi login diperlukan. Silakan masuk ulang.');
+        return;
+      }
+      const safeReceipt =
+        formReceiptUrl && isSafeReceiptUrl(formReceiptUrl) ? formReceiptUrl : '';
+      const cleanRef = formBankRef.trim();
+      if (!safeReceipt) {
+        setErrorBanner('Bukti transfer refund wajib diunggah sebelum menyimpan.');
+        return;
+      }
+      if (cleanRef.length < 2) {
+        setErrorBanner('Nomor referensi bank wajib diisi.');
+        return;
+      }
+      if (!formAccountId) {
+        setErrorBanner('Pilih akun Kas / Bank sumber pencairan refund.');
+        return;
+      }
+
+      const alreadyPaid = editingExpense.status === 'paid' && Boolean(editingExpense.refundTransactionId);
+      const ok = await confirm({
+        title: alreadyPaid
+          ? `Perbarui Bukti Transfer ${editingExpense.expenseCode}?`
+          : `Simpan Bukti Transfer & Potong Kas (${editingExpense.expenseCode})?`,
+        description: alreadyPaid
+          ? `Data referensi bank (${cleanRef}) dan bukti transfer pada kuitansi ${editingExpense.refundReceiptCode || 'RF'} akan diperbarui tanpa memotong saldo kas dua kali.`
+          : `Refund sebesar ${formatRupiah(editingExpense.amount)} akan tercatat keluar dari kas/bank (${cashAccounts.find((a) => a.id === formAccountId)?.name || 'Kas'}) dengan referensi bank ${cleanRef}.`,
+        confirmLabel: alreadyPaid ? 'Ya, Perbarui' : 'Ya, Simpan & Potong Kas',
+        cancelLabel: 'Tidak',
+        variant: 'primary',
+      });
+      if (!ok) return;
+
+      setIsDisbursing(true);
+      try {
+        const res = await disburseRefundExpense({
+          authToken,
+          expenseId: editingExpense.id,
+          receiptUrl: safeReceipt,
+          bankReference: cleanRef,
+          cashAccountId: formAccountId,
+          refundMethod: formRefundMethod,
+          date: formDate,
+          description: formDesc.trim(),
+          sendWhatsApp: formSendWa,
+        });
+        if (!res.ok) {
+          setErrorBanner(res.error || 'Gagal menyimpan bukti transfer refund.');
+          return;
+        }
+        setModalOpen(false);
+        setNoticeBanner(
+          alreadyPaid
+            ? `Bukti transfer & referensi bank untuk ${editingExpense.expenseCode} berhasil diperbarui.`
+            : `Refund ${editingExpense.expenseCode} selesai dicairkan (Kuitansi Kas: ${res.refundTransaction?.receiptCode || '-'}). Saldo kas/bank telah terpotong.`
+        );
+        setTimeout(() => setNoticeBanner(''), 8000);
+      } finally {
+        setIsDisbursing(false);
+      }
+      return;
+    }
+
     if (!formTitle.trim()) {
       setErrorBanner('Judul / keperluan pengeluaran wajib diisi.');
       return;
@@ -302,31 +387,20 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
       return;
     }
 
-    if (
-      editingExpense &&
-      !isOwnerOrSuperAdmin &&
-      (editingExpense.status === 'approved' || editingExpense.status === 'paid')
-    ) {
-      setErrorBanner(
-        'Pengeluaran yang sudah disetujui hanya dapat diubah oleh Owner atau Super Admin.'
-      );
-      return;
-    }
-
-    const ok = await confirm({
-      title: editingExpense ? 'Simpan Perubahan Pengeluaran?' : 'Simpan Klaim Pengeluaran Baru?',
-      description: `Pengeluaran "${formTitle.trim()}" sebesar ${formatRupiah(Number(formAmount) || 0)} akan disimpan.`,
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
-
     const selectedAccount = cashAccounts.find((a) => a.id === formAccountId);
     const safeReceipt =
       formReceiptUrl && isSafeReceiptUrl(formReceiptUrl) ? formReceiptUrl : undefined;
 
     if (editingExpense) {
+      if (
+        !isOwnerOrSuperAdmin &&
+        (editingExpense.status === 'approved' || editingExpense.status === 'paid')
+      ) {
+        setErrorBanner(
+          'Pengeluaran yang sudah disetujui hanya dapat diubah oleh Owner atau Super Admin.'
+        );
+        return;
+      }
       // If admin edits a non-approved expense, preserve its previous status (never self-approve)
       const effectiveStatus: ExpenseItem['status'] = !isOwnerOrSuperAdmin
         ? editingExpense.status === 'rejected'
@@ -355,7 +429,6 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
             : editingExpense.approvedAt,
       };
       onUpdateExpense(updated);
-      toast.success('Perubahan pengeluaran berhasil disimpan.');
     } else {
       // Role admin => otomatis status pending, Owner/Super Admin => otomatis disetujui (approved)
       const initialStatus: ExpenseItem['status'] = isOwnerOrSuperAdmin
@@ -383,7 +456,6 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
         createdAt: new Date().toISOString(),
       };
       onAddExpense(newExpense);
-      toast.success('Pengeluaran baru berhasil disimpan.');
     }
     setModalOpen(false);
   };
@@ -427,8 +499,10 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
               aria-label="Filter Status"
             >
               <option value="all">Semua Status</option>
+              <option value="awaiting_cr">Menunggu Transfer Refund (CR)</option>
               <option value="pending">Menunggu Persetujuan (Pending)</option>
-              <option value="approved">Disetujui / Selesai</option>
+              <option value="approved">Disetujui</option>
+              <option value="paid">Lunas / Kas Terpotong</option>
               <option value="rejected">Ditolak</option>
             </select>
           </>
@@ -462,34 +536,21 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
         }
       />
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Total Pengeluaran Disetujui</span>
-          <p className="financial-amount text-lg sm:text-xl font-bold text-[#CF1322] mt-1 tabular-nums">
-            {formatRupiah(totalExpenseAmount)}
-          </p>
-        </div>
-        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Menunggu Approval</span>
-            {pendingCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-[#FFFBE6] text-[#AD6800] border border-[#FFE58F] text-[10px] font-semibold">
-                Perlu Review
-              </span>
-            )}
+      {noticeBanner && (
+        <div className="p-3 rounded-xl bg-[#F6FFED] border border-[#B7EB8F] text-[#389E0D] text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{noticeBanner}</span>
           </div>
-          <p className="financial-amount text-lg sm:text-xl font-bold text-[#D48806] mt-1 tabular-nums">
-            {pendingCount} Klaim
-          </p>
+          <button
+            type="button"
+            onClick={() => setNoticeBanner('')}
+            className="p-0.5 hover:bg-[#D9F7BE] rounded"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
-        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">Klaim Disetujui</span>
-          <p className="financial-amount text-lg sm:text-xl font-bold text-[#389E0D] mt-1 tabular-nums">
-            {approvedCount} Transaksi
-          </p>
-        </div>
-      </div>
+      )}
 
       {/* Expenses Data Table */}
       <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
@@ -512,18 +573,36 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
               {pagedExpenses.map((exp) => {
                 const account = cashAccounts.find((a) => a.id === exp.cashAccountId);
                 const isPending = exp.status === 'pending';
+                const isCr = isCrRefundExpense(exp);
+                const isAwaitingCrTransfer = isCr && exp.status === 'approved';
+                const isCrPaid = isCr && exp.status === 'paid';
 
                 return (
                   <tr key={exp.id} className="hover:bg-[#FAFAFA] transition-colors">
                     <td className="p-3.5">
                       <div className="font-mono font-semibold text-[#1677FF] text-xs">{exp.expenseCode}</div>
                       <div className="text-[11px] text-[#8C8C8C]">{exp.date}</div>
+                      {exp.refundReceiptCode && (
+                        <div className="text-[10px] font-mono font-semibold text-[#389E0D] mt-0.5">
+                          Kas: {exp.refundReceiptCode}
+                        </div>
+                      )}
                     </td>
                     <td className="p-3.5 font-medium text-[#262626]">
                       {exp.expenseType}
+                      {exp.linkedBookingCode && (
+                        <div className="text-[10.5px] font-mono text-[#8C8C8C] mt-0.5">
+                          Ref: {exp.linkedBookingCode}
+                        </div>
+                      )}
                     </td>
                     <td className="p-3.5 max-w-xs">
                       <div className="font-semibold text-[#262626] line-clamp-1">{exp.title}</div>
+                      {exp.bankReference && (
+                        <div className="text-[10.5px] font-semibold text-[#0958D9] mt-0.5">
+                          Ref Bank: {exp.bankReference}
+                        </div>
+                      )}
                       {exp.description && (
                         <div className="text-[11px] text-slate-600 line-clamp-1 mt-0.5">{exp.description}</div>
                       )}
@@ -545,22 +624,30 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                     <td className="p-3.5 text-center">
                       <span
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium ${
-                          exp.status === 'approved' || exp.status === 'paid'
+                          isCrPaid || exp.status === 'paid'
                             ? 'bg-[#F6FFED] text-[#389E0D] border border-[#B7EB8F]'
-                            : exp.status === 'pending'
+                            : isAwaitingCrTransfer || exp.status === 'pending'
                             ? 'bg-[#FFFBE6] text-[#AD6800] border border-[#FFE58F]'
+                            : exp.status === 'approved'
+                            ? 'bg-[#F6FFED] text-[#389E0D] border border-[#B7EB8F]'
                             : 'bg-[#FFF1F0] text-[#CF1322] border border-[#FFA39E]'
                         }`}
                       >
-                        {exp.status === 'approved' || exp.status === 'paid' ? (
-                          <CheckCircle2 className="w-3 h-3" />
-                        ) : exp.status === 'pending' ? (
+                        {isAwaitingCrTransfer || exp.status === 'pending' ? (
                           <Clock className="w-3 h-3" />
-                        ) : (
+                        ) : exp.status === 'rejected' ? (
                           <XCircle className="w-3 h-3" />
+                        ) : (
+                          <CheckCircle2 className="w-3 h-3" />
                         )}
                         <span>
-                          {exp.status === 'approved' || exp.status === 'paid'
+                          {isAwaitingCrTransfer
+                            ? 'Menunggu Transfer'
+                            : isCrPaid
+                            ? 'Lunas (Kas Terpotong)'
+                            : exp.status === 'paid'
+                            ? 'Dibayar'
+                            : exp.status === 'approved'
                             ? 'Disetujui'
                             : exp.status === 'pending'
                             ? 'Pending'
@@ -589,6 +676,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                         const isApprovedLocked =
                           !isOwnerOrSuperAdmin &&
                           (exp.status === 'approved' || exp.status === 'paid');
+                        const isDeleteLocked = isApprovedLocked || isCr;
                         return (
                           <div className="inline-flex items-center gap-1 justify-end">
                             <button
@@ -598,6 +686,8 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                               className={`p-1.5 rounded-md transition-colors ${
                                 isApprovedLocked
                                   ? 'text-[#BFBFBF] cursor-not-allowed'
+                                  : isAwaitingCrTransfer && isOwnerOrSuperAdmin
+                                  ? 'text-[#AD6800] bg-[#FFFBE6] border border-[#FFE58F] hover:bg-[#FFF1B8]'
                                   : isPending && isOwnerOrSuperAdmin
                                   ? 'text-[#1677FF] bg-[#E6F4FF] hover:bg-[#BAE7FF]'
                                   : 'text-slate-600 hover:text-[#1677FF] hover:bg-[#F5F5F5]'
@@ -605,6 +695,8 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                               title={
                                 isApprovedLocked
                                   ? 'Sudah disetujui — hanya Owner/Super Admin yang dapat mengubah'
+                                  : isAwaitingCrTransfer && isOwnerOrSuperAdmin
+                                  ? 'Klik Edit untuk Upload Bukti Transfer & Referensi Bank (Potong Kas)'
                                   : isPending && isOwnerOrSuperAdmin
                                   ? 'Klik Edit untuk Menyetujui (Approval Owner)'
                                   : 'Ubah / Review Pengeluaran'
@@ -614,9 +706,9 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                             </button>
                             <button
                               type="button"
-                              disabled={isApprovedLocked}
+                              disabled={isDeleteLocked}
                               onClick={async () => {
-                                if (isApprovedLocked) return;
+                                if (isDeleteLocked) return;
                                 const ok = await confirm({
                                   title: `Hapus Pengeluaran "${exp.title}"?`,
                                   description: `Catatan pengeluaran (${exp.expenseCode}) akan dihapus permanen.`,
@@ -626,15 +718,16 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                                 });
                                 if (!ok) return;
                                 onDeleteExpense(exp.id);
-                                toast.success(`Pengeluaran "${exp.title}" berhasil dihapus.`);
                               }}
                               className={`p-1.5 rounded-md transition-colors ${
-                                isApprovedLocked
+                                isDeleteLocked
                                   ? 'text-[#BFBFBF] cursor-not-allowed'
                                   : 'text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0]'
                               }`}
                               title={
-                                isApprovedLocked
+                                isCr
+                                  ? 'Dokumen refund pembatalan (CR) terhubung ke booking dan tidak dapat dihapus'
+                                  : isApprovedLocked
                                   ? 'Sudah disetujui — hanya Owner/Super Admin yang dapat menghapus'
                                   : 'Hapus Pengeluaran'
                               }
@@ -677,11 +770,17 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
             <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3">
               <div>
                 <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
-                  {editingExpense ? 'Edit Klaim Pengeluaran' : 'Buat Klaim Pengeluaran Baru'}
+                  {isCrRefundExpense(editingExpense)
+                    ? 'Pencairan Refund Pembatalan (CR)'
+                    : editingExpense
+                    ? 'Edit Klaim Pengeluaran'
+                    : 'Buat Klaim Pengeluaran Baru'}
                 </h4>
                 {editingExpense && (
                   <p className="text-[11px] text-[#8C8C8C] font-mono mt-0.5">
-                    {editingExpense.expenseCode} · Diajukan oleh {editingExpense.submittedBy || 'Admin'}
+                    {editingExpense.expenseCode}
+                    {editingExpense.linkedBookingCode ? ` · Booking ${editingExpense.linkedBookingCode}` : ''}
+                    {' · '}Diajukan oleh {editingExpense.submittedBy || 'Admin'}
                   </p>
                 )}
               </div>
@@ -754,6 +853,21 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                 </div>
               )}
 
+              {isCrRefundExpense(editingExpense) && editingExpense && (
+                <div className="p-3.5 bg-[#FFFBE6] border border-[#FFE58F] rounded-xl text-[#AD6800] text-[11.5px] space-y-1">
+                  <p className="font-semibold text-[#874D00]">
+                    {editingExpense.status === 'paid'
+                      ? `Sudah Ditransfer · Kuitansi Kas: ${editingExpense.refundReceiptCode || '-'}`
+                      : 'Wajib Upload Bukti Transfer & Referensi Bank'}
+                  </p>
+                  <p>
+                    {editingExpense.status === 'paid'
+                      ? 'Saldo kas sudah terpotong. Menyimpan perubahan hanya akan memperbarui bukti transfer dan nomor referensi bank.'
+                      : 'Saldo Kas / Bank belum terpotong. Setelah bukti transfer dan nomor referensi bank diunggah & disimpan, sistem otomatis mencatat kas keluar (RF...).'}
+                  </p>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block font-semibold text-[#595959] mb-1">Tanggal *</label>
@@ -768,9 +882,10 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                 <div>
                   <label className="block font-semibold text-[#595959] mb-1">Jenis Pengeluaran *</label>
                   <select
+                    disabled={isCrRefundExpense(editingExpense)}
                     value={formType}
                     onChange={(e) => setFormType(e.target.value)}
-                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] bg-white focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] bg-white disabled:bg-[#FAFAFA] disabled:text-[#8C8C8C] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                   >
                     {EXPENSE_TYPES.map((t) => (
                       <option key={t} value={t}>
@@ -786,10 +901,11 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                 <input
                   type="text"
                   required
+                  disabled={isCrRefundExpense(editingExpense)}
                   placeholder="Contoh: Pembelian Perlengkapan & Bahan Operasional"
                   value={formTitle}
                   onChange={(e) => setFormTitle(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] disabled:bg-[#FAFAFA] disabled:text-[#8C8C8C] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                 />
               </div>
 
@@ -801,20 +917,27 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                     min="0"
                     step="1000"
                     required
+                    disabled={isCrRefundExpense(editingExpense)}
                     placeholder="350000"
                     value={formAmount || ''}
                     onChange={(e) => setFormAmount(Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] font-semibold financial-amount focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] font-semibold financial-amount disabled:bg-[#FAFAFA] disabled:text-[#8C8C8C] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-[#595959] mb-1">Sumber Akun Kas / Bank</label>
+                  <label className="block font-semibold text-[#595959] mb-1">Sumber Akun Kas / Bank *</label>
                   <select
+                    required={isCrRefundExpense(editingExpense)}
                     value={formAccountId}
                     onChange={(e) => setFormAccountId(e.target.value)}
                     className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] bg-white focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                   >
-                    <option value="">Kas Tunai / Umum</option>
+                    {!isCrRefundExpense(editingExpense) && (
+                      <option value="">Kas Tunai / Umum</option>
+                    )}
+                    {isCrRefundExpense(editingExpense) && cashAccounts.length === 0 && (
+                      <option value="">Tidak ada akun kas/bank</option>
+                    )}
                     {cashAccounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
                         {acc.name} ({acc.type === 'bank' ? 'Bank' : 'Kas'})
@@ -824,40 +947,72 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block font-semibold text-[#595959] mb-1">Status Pengeluaran</label>
-                {isOwnerOrSuperAdmin ? (
-                  <select
-                    value={formStatus}
-                    onChange={(e) => setFormStatus(e.target.value as any)}
-                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] bg-white focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
-                  >
-                    <option value="approved">Disetujui / Selesai (Approved)</option>
-                    <option value="pending">Menunggu Persetujuan (Pending)</option>
-                    <option value="rejected">Ditolak (Rejected)</option>
-                  </select>
-                ) : (
-                  <div className="px-3 py-2 border border-[#E6EBF1] rounded-xl bg-[#FAFAFA] text-slate-700 font-medium flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      {formStatus === 'approved' || formStatus === 'paid' ? (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#389E0D]" />
-                      ) : formStatus === 'rejected' ? (
-                        <XCircle className="w-3.5 h-3.5 text-[#CF1322]" />
-                      ) : (
-                        <Clock className="w-3.5 h-3.5 text-[#AD6800]" />
-                      )}
-                      <span>
-                        {formStatus === 'approved' || formStatus === 'paid'
-                          ? 'Disetujui (Approved)'
-                          : formStatus === 'rejected'
-                          ? 'Ditolak (Rejected)'
-                          : 'Pending (Menunggu Persetujuan Owner)'}
-                      </span>
-                    </span>
-                    <span className="text-[10px] text-[#8C8C8C]">Hanya Owner yang dapat mengubah</span>
+              {isCrRefundExpense(editingExpense) ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block font-semibold text-[#595959] mb-1">Metode Refund *</label>
+                    <select
+                      value={formRefundMethod}
+                      onChange={(e) =>
+                        setFormRefundMethod(e.target.value as 'Transfer Bank' | 'Tunai' | 'QRIS')
+                      }
+                      className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] bg-white focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                    >
+                      <option value="Transfer Bank">Transfer Bank</option>
+                      <option value="Tunai">Tunai</option>
+                      <option value="QRIS">QRIS</option>
+                    </select>
                   </div>
-                )}
-              </div>
+                  <div>
+                    <label className="block font-semibold text-[#595959] mb-1">
+                      Nomor Referensi Bank *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formBankRef}
+                      onChange={(e) => setFormBankRef(e.target.value)}
+                      placeholder="Contoh: TRF-20261222-88412"
+                      className="w-full px-3 py-2 border border-[#91CAFF] rounded-xl text-[#262626] font-mono focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1">Status Pengeluaran</label>
+                  {isOwnerOrSuperAdmin ? (
+                    <select
+                      value={formStatus}
+                      onChange={(e) => setFormStatus(e.target.value as any)}
+                      className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] bg-white focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                    >
+                      <option value="approved">Disetujui / Selesai (Approved)</option>
+                      <option value="pending">Menunggu Persetujuan (Pending)</option>
+                      <option value="rejected">Ditolak (Rejected)</option>
+                    </select>
+                  ) : (
+                    <div className="px-3 py-2 border border-[#E6EBF1] rounded-xl bg-[#FAFAFA] text-slate-700 font-medium flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        {formStatus === 'approved' || formStatus === 'paid' ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#389E0D]" />
+                        ) : formStatus === 'rejected' ? (
+                          <XCircle className="w-3.5 h-3.5 text-[#CF1322]" />
+                        ) : (
+                          <Clock className="w-3.5 h-3.5 text-[#AD6800]" />
+                        )}
+                        <span>
+                          {formStatus === 'approved' || formStatus === 'paid'
+                            ? 'Disetujui (Approved)'
+                            : formStatus === 'rejected'
+                            ? 'Ditolak (Rejected)'
+                            : 'Pending (Menunggu Persetujuan Owner)'}
+                        </span>
+                      </span>
+                      <span className="text-[10px] text-[#8C8C8C]">Hanya Owner yang dapat mengubah</span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block font-semibold text-[#595959] mb-1">Keterangan / Catatan Tambahan</label>
@@ -871,19 +1026,27 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-[#595959] mb-1">Upload Bukti Nota / Kuitansi</label>
+                <label className="block font-semibold text-[#595959] mb-1">
+                  {isCrRefundExpense(editingExpense)
+                    ? 'Upload Bukti Transfer Refund *'
+                    : 'Upload Bukti Nota / Kuitansi'}
+                </label>
                 <div className="flex items-center gap-3">
                   <label
-                    className={`flex-1 px-3 py-2 border border-dashed border-[#D9D9D9] hover:border-[#1677FF] rounded-xl bg-[#FAFAFA] text-slate-600 text-center flex items-center justify-center gap-2 transition-colors ${
-                      isUploadingReceipt ? 'opacity-60 cursor-wait' : 'cursor-pointer'
-                    }`}
+                    className={`flex-1 px-3 py-2 border border-dashed rounded-xl bg-[#FAFAFA] text-slate-600 text-center flex items-center justify-center gap-2 transition-colors ${
+                      isCrRefundExpense(editingExpense) && !formReceiptUrl
+                        ? 'border-[#FAAD14] hover:border-[#D48806]'
+                        : 'border-[#D9D9D9] hover:border-[#1677FF]'
+                    } ${isUploadingReceipt ? 'opacity-60 cursor-wait' : 'cursor-pointer'}`}
                   >
                     <Upload className="w-4 h-4 text-[#1677FF]" />
                     <span>
                       {isUploadingReceipt
                         ? 'Mengunggah file nota...'
                         : formReceiptUrl
-                        ? 'Ganti File Nota'
+                        ? 'Ganti File Bukti'
+                        : isCrRefundExpense(editingExpense)
+                        ? 'Pilih Bukti Transfer (Wajib)'
                         : 'Pilih Gambar / PDF Nota'}
                     </span>
                     <input
@@ -902,11 +1065,23 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                       className="px-3 py-2 bg-[#E6F4FF] text-[#1677FF] rounded-xl text-xs font-medium inline-flex items-center gap-1 shrink-0"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Lihat Nota</span>
+                      <span>Lihat Bukti</span>
                     </a>
                   )}
                 </div>
               </div>
+
+              {isCrRefundExpense(editingExpense) && editingExpense?.status !== 'paid' && (
+                <label className="inline-flex items-center gap-2 text-xs text-[#595959] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formSendWa}
+                    onChange={(e) => setFormSendWa(e.target.checked)}
+                    className="accent-[#1677FF]"
+                  />
+                  <span>Kirim notifikasi WhatsApp bukti transfer refund ke Client &amp; Owner</span>
+                </label>
+              )}
 
               <div className="flex items-center justify-between pt-3 border-t border-[#F0F0F0]">
                 {editingExpense && editingExpense.status === 'pending' && isOwnerOrSuperAdmin ? (
@@ -932,9 +1107,16 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors"
+                    disabled={isUploadingReceipt || isDisbursing}
+                    className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors disabled:opacity-50"
                   >
-                    Simpan Pengeluaran
+                    {isDisbursing
+                      ? 'Menyimpan...'
+                      : isCrRefundExpense(editingExpense)
+                      ? editingExpense?.status === 'paid'
+                        ? 'Perbarui Bukti & Ref Bank'
+                        : 'Simpan & Potong Kas'
+                      : 'Simpan Pengeluaran'}
                   </button>
                 </div>
               </div>

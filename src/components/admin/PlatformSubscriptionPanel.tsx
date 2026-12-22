@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { TenantRecord } from '../../types/mua';
 import { buildAuthHeaders } from '../../lib/authSession';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
 import {
   CreditCard,
   RefreshCw,
@@ -30,8 +29,6 @@ const PLAN_PRICING: Record<string, number> = {
 };
 
 export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps> = ({ authToken }) => {
-  const confirm = useConfirm();
-  const toast = useToast();
   const [tenants, setTenants] = useState<TenantRecord[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [search, setSearch] = useState('');
@@ -103,14 +100,6 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
   const handleSaveSubscription = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!modalTenant) return;
-    const ok = await confirm({
-      title: `Simpan Perubahan Langganan "${modalTenant.name}"?`,
-      description: `Paket (${editPlan}), status (${editStatus}), dan masa berlaku langganan akan diperbarui.`,
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
     setIsSaving(true);
     setBanner(null);
     try {
@@ -126,21 +115,14 @@ export const PlatformSubscriptionPanel: React.FC<PlatformSubscriptionPanelProps>
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = String(data?.error || 'Gagal memperbarui langganan tenant.');
-        setBanner({ type: 'err', text: msg });
-        toast.error(msg);
+        setBanner({ type: 'err', text: String(data?.error || 'Gagal memperbarui langganan tenant.') });
         return;
       }
-      const targetName = modalTenant.name;
       setModalTenant(null);
-      const successMsg = `Langganan tenant "${targetName}" berhasil diperbarui.`;
-      setBanner({ type: 'ok', text: successMsg });
-      toast.success(successMsg);
+      setBanner({ type: 'ok', text: `Langganan tenant "${modalTenant.name}" berhasil diperbarui.` });
       await loadTenants();
     } catch {
-      const msg = 'Terjadi kesalahan jaringan saat menyimpan langganan.';
-      setBanner({ type: 'err', text: msg });
-      toast.error(msg);
+      setBanner({ type: 'err', text: 'Terjadi kesalahan jaringan saat menyimpan langganan.' });
     } finally {
       setIsSaving(false);
     }

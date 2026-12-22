@@ -59,7 +59,6 @@ import {
   FinancialReportPaper,
   InvoiceDocumentPaper,
 } from '../common/PrintableDocumentTemplates';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
 
 interface DocumentCustomizerPanelProps {
   authToken: string | null;
@@ -194,8 +193,6 @@ export const DocumentCustomizerPanel: React.FC<DocumentCustomizerPanelProps> = (
   defaultScope,
   lockTenantScope = false,
 }) => {
-  const confirm = useConfirm();
-  const toast = useToast();
   const initialScope: 'global' | 'tenant' = lockTenantScope
     ? 'tenant'
     : defaultScope || (isSuperAdmin ? 'global' : 'tenant');
@@ -370,21 +367,6 @@ export const DocumentCustomizerPanel: React.FC<DocumentCustomizerPanelProps> = (
   };
 
   const handleSave = async () => {
-    const ok = await confirm({
-      title:
-        scope === 'global'
-          ? 'Simpan Default Dokumen Global?'
-          : 'Simpan Pengaturan Tampilan Dokumen?',
-      description:
-        scope === 'global'
-          ? 'Template standar global untuk seluruh tenant bisnis akan diperbarui.'
-          : 'Pengaturan tampilan dokumen dan ketentuan layanan bisnis Anda akan disimpan.',
-      variant: 'primary',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-    });
-    if (!ok) return;
-
     setIsSaving(true);
     setStatusBanner(null);
     try {
@@ -411,7 +393,6 @@ export const DocumentCustomizerPanel: React.FC<DocumentCustomizerPanelProps> = (
           type: 'success',
           text: 'Default Global Platform berhasil disimpan untuk seluruh Tenant Bisnis.',
         });
-        toast.success('Default Global Platform berhasil disimpan.');
       } else {
         const res = await fetch('/api/integrations/config', {
           method: 'PUT',
@@ -447,30 +428,19 @@ export const DocumentCustomizerPanel: React.FC<DocumentCustomizerPanelProps> = (
           type: 'success',
           text: 'Pengaturan tampilan dokumen & ketentuan layanan berhasil disimpan.',
         });
-        toast.success('Pengaturan dokumen & ketentuan layanan berhasil disimpan.');
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Gagal menyimpan pengaturan tampilan.';
       setStatusBanner({
         type: 'error',
-        text: msg,
+        text: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan tampilan.',
       });
-      toast.error(msg);
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleSaveTermsOnly = async () => {
+  const handleSaveTermsOnly = () => {
     if (!onSaveProfile) return;
-    const ok = await confirm({
-      title: 'Simpan Ketentuan Layanan?',
-      description: 'Perubahan daftar ketentuan layanan akan disimpan dan disinkronkan ke Invoice & Checkout.',
-      variant: 'primary',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-    });
-    if (!ok) return;
     const cleaned = draftTerms.map((t) => t.trim()).filter(Boolean);
     onSaveProfile({
       ...profile,
@@ -481,7 +451,6 @@ export const DocumentCustomizerPanel: React.FC<DocumentCustomizerPanelProps> = (
       type: 'success',
       text: 'Ketentuan Layanan berhasil disimpan dan disinkronkan ke Invoice & Checkout.',
     });
-    toast.success('Ketentuan Layanan berhasil disimpan.');
   };
 
   const effectivePreviewProfile = useMemo<MUAProfile>(() => {

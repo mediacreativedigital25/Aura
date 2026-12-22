@@ -3,7 +3,7 @@ import { MUAProfile, ScheduleBlock, Booking, HomepageConfig } from '../types/mua
 import { BookedSlotSummary } from '../lib/store';
 import { INITIAL_HOMEPAGE_CONFIG } from '../data/initialData';
 import { resolveSectionStyles } from '../lib/homepageStyles';
-import { Calendar, ArrowRight, CheckCircle2, ShieldCheck, HeartHandshake, Award, MessageCircle, Sparkles } from 'lucide-react';
+import { Calendar, ArrowRight, CheckCircle2, ShieldCheck, HeartHandshake, Award, MessageCircle } from 'lucide-react';
 
 interface HeroProps {
   profile: MUAProfile;
@@ -11,7 +11,6 @@ interface HeroProps {
   bookings: Booking[];
   bookedSlots?: BookedSlotSummary[] | null;
   config?: HomepageConfig['hero'];
-  isHydrated?: boolean;
   onOpenBookingWithDate?: (date: string) => void;
   onOpenBooking: () => void;
 }
@@ -22,7 +21,6 @@ export const Hero: React.FC<HeroProps> = ({
   bookings,
   bookedSlots,
   config = INITIAL_HOMEPAGE_CONFIG.hero,
-  isHydrated = true,
   onOpenBookingWithDate,
   onOpenBooking,
 }) => {
@@ -165,29 +163,50 @@ export const Hero: React.FC<HeroProps> = ({
             {/* Quick Interactive Date Checker Card */}
             {config.showDateChecker && (
               <div className="pt-2 sm:pt-4">
-                <div className="bg-white/85 backdrop-blur-xs border border-stone-200/80 rounded-xl p-4 sm:p-5 shadow-xs">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Calendar className="w-4 h-4 text-stone-600" />
+                <div className="bg-white/85 backdrop-blur-xs border border-stone-200/80 rounded-xl p-4 sm:p-5 shadow-xs text-left">
+                  <div className="flex items-center gap-2 mb-2.5">
+                    <Calendar className="w-4 h-4 text-stone-600 shrink-0" />
                     <span className="text-xs font-semibold text-stone-800 uppercase tracking-wider">
                       {config.dateCheckerTitle}
                     </span>
                   </div>
-                  <form onSubmit={handleCheckAvailability} className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="date"
-                      min={new Date().toISOString().split('T')[0]}
-                      value={checkDate}
-                      onChange={(e) => {
-                        setCheckDate(e.target.value);
-                        setCheckResult({ status: 'idle', message: '' });
-                      }}
-                      className="flex-1 h-9 px-3 text-xs bg-stone-50 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-stone-400 text-stone-800"
-                      required
-                    />
+                  <form onSubmit={handleCheckAvailability} className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div className="relative w-full min-w-0 sm:flex-1">
+                      <input
+                        type="date"
+                        min={new Date().toISOString().split('T')[0]}
+                        value={checkDate}
+                        aria-label="Pilih tanggal acara"
+                        onChange={(e) => {
+                          setCheckDate(e.target.value);
+                          setCheckResult({ status: 'idle', message: '' });
+                        }}
+                        className={`w-full min-w-0 max-w-full block h-9 px-3 text-[16px] sm:text-xs bg-stone-50 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-stone-400 text-left ${
+                          checkDate
+                            ? 'text-stone-800'
+                            : 'text-transparent sm:text-stone-500 max-sm:[&::-webkit-calendar-picker-indicator]:opacity-0'
+                        }`}
+                        required
+                      />
+                      {!checkDate && (
+                        <span
+                          aria-hidden="true"
+                          className="sm:hidden pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-stone-400"
+                        >
+                          Pilih tanggal acara
+                        </span>
+                      )}
+                      {!checkDate && (
+                        <Calendar
+                          aria-hidden="true"
+                          className="sm:hidden pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-stone-400"
+                        />
+                      )}
+                    </div>
                     <button
                       type="submit"
                       style={styles.buttonStyle}
-                      className={`h-9 px-3.5 bg-stone-800 text-white hover:bg-stone-950 rounded-lg transition-colors whitespace-nowrap ${styles.buttonTextClass}`}
+                      className={`w-full sm:w-auto h-9 px-3.5 text-xs bg-stone-800 text-white hover:bg-stone-950 rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center justify-center ${styles.buttonTextClass}`}
                     >
                       Periksa Slot
                     </button>
@@ -232,43 +251,23 @@ export const Hero: React.FC<HeroProps> = ({
           <div className="order-1 lg:order-2 lg:col-span-5 relative">
             <div className="relative mx-auto max-w-lg lg:max-w-none">
               <div className="overflow-hidden rounded-2xl border border-stone-200/80 shadow-md bg-stone-100 aspect-4/3 sm:aspect-3/4">
-                {!isHydrated ? (
-                  <div className="w-full h-full bg-stone-200 animate-pulse flex items-center justify-center text-stone-400 text-xs font-medium">
-                    Memuat galeri atelier...
-                  </div>
-                ) : profile.heroImage ? (
-                  <img
-                    src={profile.heroImage}
-                    alt={`Karya Dekorasi & Tata Rias Pengantin by ${profile.atelierName}`}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover object-top hover:scale-102 transition-transform duration-700"
-                  />
-                ) : (
-                  <div className="w-full h-full bg-gradient-to-br from-stone-100 via-stone-200 to-amber-50/50 flex flex-col items-center justify-center p-6 text-center text-stone-500">
-                    <Sparkles className="w-8 h-8 text-amber-600/60 mb-2" />
-                    <span className="text-xs font-medium text-stone-700">{profile.atelierName}</span>
-                    <span className="text-[10px] text-stone-400 mt-0.5">Atelier &amp; Bridal Gallery</span>
-                  </div>
-                )}
+                <img
+                  src={profile.heroImage}
+                  alt={`Karya Dekorasi & Tata Rias Pengantin by ${profile.atelierName}`}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover object-top hover:scale-102 transition-transform duration-700"
+                />
               </div>
 
               {/* Floating Artist Monograph Note (Inset cleanly inside mobile frame, offset on desktop) */}
               <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:-bottom-5 sm:-left-6 bg-white/95 backdrop-blur-md border border-stone-200/80 rounded-xl p-2.5 sm:p-3.5 shadow-lg sm:max-w-64">
                 <div className="flex items-center gap-2.5 sm:gap-3">
-                  {!isHydrated ? (
-                    <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-stone-200 animate-pulse shrink-0" />
-                  ) : profile.portraitImage ? (
-                    <img
-                      src={profile.portraitImage}
-                      alt={profile.artistName}
-                      referrerPolicy="no-referrer"
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border border-stone-200 shrink-0"
-                    />
-                  ) : (
-                    <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-stone-900 text-amber-200 flex items-center justify-center text-xs font-bold shrink-0">
-                      {profile.artistName?.[0] || 'A'}
-                    </div>
-                  )}
+                  <img
+                    src={profile.portraitImage}
+                    alt={profile.artistName}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border border-stone-200 shrink-0"
+                  />
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-stone-900 leading-tight truncate">
                       {profile.artistName}

@@ -2,6 +2,46 @@ import type { ChangelogCategory, ChangelogEntry, ChangelogItemType } from '../ty
 
 export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'chg-v1-0-11',
+    version: 'V1.0.11',
+    releaseDate: '2026-12-22',
+    title: 'Lupa Kata Sandi OTP WA, Alur Refund CR & Optimasi Mobile',
+    summary:
+      'Penambahan reset kata sandi 3 langkah via OTP WhatsApp (Fonnte Platform), penyempurnaan alur approval pembatalan dengan dokumen refund CR, perapihan tampilan mobile dashboard, serta perbaikan tab filter dan kolom tanggal di Beranda.',
+    category: 'fitur',
+    author: 'Tim Pengembang',
+    items: [
+      {
+        type: 'added',
+        text: 'Fitur Lupa Kata Sandi dengan OTP 6 digit via WhatsApp (Fonnte Platform) untuk semua role (Client, Admin, Owner, Super Admin), berlaku 5 menit dengan jeda kirim ulang 60 detik dan batas percobaan aman.',
+      },
+      {
+        type: 'added',
+        text: 'Kolom Nomor WhatsApp Aktif pada form Daftar Akun Client agar pengguna baru siap menerima kode OTP reset kata sandi.',
+      },
+      {
+        type: 'improved',
+        text: 'Alur pembatalan booking kini wajib melalui Approval untuk semua role tanpa unggah bukti saat pengajuan; saat disetujui otomatis terbit nomor pengeluaran CR tanpa memotong kas, dan kas baru terpotong (RF) setelah bukti transfer serta referensi bank diunggah pada menu Pengeluaran.',
+      },
+      {
+        type: 'fixed',
+        text: 'Pengajuan pembatalan booking dari Admin kini tersimpan permanen dan tampil pada menu Approval, badge sidebar, serta notifikasi Owner dan Super Admin.',
+      },
+      {
+        type: 'improved',
+        text: 'Penghapusan card ringkasan pada halaman Tagihan, Terima Pembayaran, Pengeluaran, Jenis Acara, Kategori Paket, dan Tagihan Langganan agar tampilan mobile lebih ringkas.',
+      },
+      {
+        type: 'improved',
+        text: 'Perapihan tab Kategori Paket dan Jenis Acara di Beranda (Paket & Harga serta Portofolio): geser horizontal halus dengan penanda tepi di mobile, dan otomatis melipat rapi (flex-wrap) di tablet maupun desktop.',
+      },
+      {
+        type: 'fixed',
+        text: 'Perbaikan tampilan kolom tanggal pada Cek Ketersediaan Tanggal di Hero dan filter Paket & Harga agar tidak gepeng, tidak auto-zoom di iOS Safari, tanpa ikon ganda di Android, serta ukuran tombol lebih ramping.',
+      },
+    ],
+  },
+  {
     id: 'chg-v1-0-10',
     version: 'V1.0.10',
     releaseDate: '2026-12-20',

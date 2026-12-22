@@ -3,7 +3,7 @@ import { BillingCycle, GlobalServiceItem } from '../../types/mua';
 import { buildAuthHeaders } from '../../lib/authSession';
 import { PlatformSubscriptionPanel } from './PlatformSubscriptionPanel';
 import { SubscriptionOrdersPanel } from './SubscriptionOrdersPanel';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   AdminFilterToolbar,
   ADMIN_SELECT_CLS,
@@ -82,7 +82,6 @@ function computeServicePricingSummary(item: GlobalServiceItem) {
 
 export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authToken }) => {
   const confirm = useConfirm();
-  const toast = useToast();
   const [subView, setSubView] = useState<'catalog' | 'tenants' | 'orders'>('catalog');
   const [services, setServices] = useState<GlobalServiceItem[]>([]);
   const [cycleFilter, setCycleFilter] = useState<'all' | 'dual' | BillingCycle>('all');
@@ -150,12 +149,10 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = String(data?.error || 'Gagal menyimpan perubahan layanan ke server.');
         setBanner({
           type: 'err',
-          text: msg,
+          text: String(data?.error || 'Gagal menyimpan perubahan layanan ke server.'),
         });
-        toast.error(msg);
         return false;
       }
       if (Array.isArray(data?.services)) {
@@ -164,16 +161,13 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
         setServices(nextList);
       }
       setBanner({ type: 'ok', text: successMsg });
-      toast.success(successMsg);
       setTimeout(() => setBanner(null), 3500);
       return true;
     } catch {
-      const msg = 'Terjadi kesalahan jaringan saat menyimpan layanan.';
       setBanner({
         type: 'err',
-        text: msg,
+        text: 'Terjadi kesalahan jaringan saat menyimpan layanan.',
       });
-      toast.error(msg);
       return false;
     } finally {
       setIsSaving(false);
@@ -259,15 +253,6 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
-
-    const okConfirm = await confirm({
-      title: editingService ? `Simpan Perubahan Layanan "${formName.trim()}"?` : `Simpan Layanan Baru "${formName.trim()}"?`,
-      description: 'Perubahan paket layanan langganan tenant akan langsung disimpan.',
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!okConfirm) return;
 
     const features = formFeaturesText
       .split('\n')
