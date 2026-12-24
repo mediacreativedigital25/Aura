@@ -284,7 +284,7 @@ let currentCart: CartItem[] = [];
 let currentRecentOrders: RecentOrderSummary[] = [];
 let currentExpenses: ExpenseItem[] = [];
 let currentAppVersion: string =
-  DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.13';
+  DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.14';
 let currentTenant: TenantSummary = {
   id: 'default',
   tenantCode: '01',
@@ -808,7 +808,7 @@ export const store = {
 
         if (typeof json?.appVersion === 'string' && json.appVersion.trim()) {
           const serverVer = normalizeChangelogVersion(json.appVersion.trim());
-          const builtInVer = DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.13';
+          const builtInVer = DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.14';
           currentAppVersion =
             compareChangelogVersionsDesc(serverVer, builtInVer) <= 0
               ? serverVer
@@ -868,7 +868,7 @@ export const store = {
           currentSettings = mergedSettings;
           if (mergedSettings.changelogs?.[0]?.version) {
             const mergedVer = normalizeChangelogVersion(mergedSettings.changelogs[0].version);
-            const builtInVer = DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.13';
+            const builtInVer = DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.14';
             currentAppVersion =
               compareChangelogVersionsDesc(mergedVer, builtInVer) <= 0
                 ? mergedVer

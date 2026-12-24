@@ -359,44 +359,52 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
                 <div className="relative aspect-4/3 w-full overflow-hidden bg-stone-100">
                   <img
                     src={item.image}
-                    alt={item.title}
+                    alt={item.title || 'Foto Galeri'}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-500"
                   />
                   <div className="hidden md:flex absolute inset-0 bg-stone-950/20 opacity-0 group-hover:opacity-100 transition-opacity items-center justify-center">
                     <span className="px-3 py-1.5 text-xs font-medium text-white bg-stone-900/85 backdrop-blur-xs rounded-lg shadow-xs">
-                      {isDecor ? 'Lihat Detail Dekorasi →' : 'Lihat Rincian Look →'}
+                      {item.title ? (isDecor ? 'Lihat Detail Dekorasi →' : 'Lihat Rincian Look →') : 'Lihat Foto →'}
                     </span>
                   </div>
                 </div>
 
-                <div className="p-2.5 sm:p-4 flex-1 flex flex-col justify-between w-full">
-                  <div>
-                    <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] text-stone-500 mb-1">
-                      <span className="uppercase font-semibold tracking-wider text-stone-700 truncate">
-                        {getDivisionLabel(division)} · {getCategoryLabel(item.category)}
-                      </span>
-                      <span className="truncate hidden sm:inline">{item.clientName}</span>
+                {(item.title || item.makeupLook || item.clientName) && (
+                  <div className="p-2.5 sm:p-4 flex-1 flex flex-col justify-between w-full">
+                    <div>
+                      <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] text-stone-500 mb-1">
+                        <span className="uppercase font-semibold tracking-wider text-stone-700 truncate">
+                          {getDivisionLabel(division)} · {getCategoryLabel(item.category)}
+                        </span>
+                        {item.clientName && (
+                          <span className="truncate hidden sm:inline">{item.clientName}</span>
+                        )}
+                      </div>
+                      {item.title && (
+                        <h4
+                          style={{ fontFamily: styles.headingStyle.fontFamily }}
+                          className="text-sm sm:text-lg font-normal text-stone-900 leading-snug group-hover:text-stone-700 transition-colors line-clamp-2"
+                        >
+                          {item.title}
+                        </h4>
+                      )}
+                      {item.makeupLook && (
+                        <p className="mt-0.5 text-[11px] sm:text-xs text-stone-500 line-clamp-1 italic">
+                          {item.makeupLook}
+                        </p>
+                      )}
                     </div>
-                    <h4
-                      style={{ fontFamily: styles.headingStyle.fontFamily }}
-                      className="text-sm sm:text-lg font-normal text-stone-900 leading-snug group-hover:text-stone-700 transition-colors line-clamp-2"
-                    >
-                      {item.title}
-                    </h4>
-                    <p className="mt-0.5 text-[11px] sm:text-xs text-stone-500 line-clamp-1 italic">
-                      {item.makeupLook}
-                    </p>
-                  </div>
 
-                  <div className="mt-2.5 pt-2.5 border-t border-stone-100 flex items-center justify-between text-[11px] sm:text-xs text-stone-500">
-                    <span className="truncate">{item.date}</span>
-                    <span className="text-stone-900 font-medium group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-0.5 shrink-0">
-                      <span className="hidden sm:inline">Detail</span>
-                      <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                    </span>
+                    <div className="mt-2.5 pt-2.5 border-t border-stone-100 flex items-center justify-between text-[11px] sm:text-xs text-stone-500">
+                      <span className="truncate">{item.date}</span>
+                      <span className="text-stone-900 font-medium group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-0.5 shrink-0">
+                        <span className="hidden sm:inline">Detail</span>
+                        <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                      </span>
+                    </div>
                   </div>
-                </div>
+                )}
               </button>
             );
           })}
@@ -480,74 +488,102 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
               <div className="aspect-4/3 sm:aspect-16/9 w-full bg-stone-100 overflow-hidden">
                 <img
                   src={selectedItem.image}
-                  alt={selectedItem.title}
+                  alt={selectedItem.title || 'Foto Galeri'}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
               </div>
 
               {/* Modal Content */}
-              <div className="p-5 sm:p-8 space-y-4">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
-                  <span className="uppercase tracking-wider font-semibold text-stone-800">
-                    {getDivisionLabel(getPortfolioDivision(selectedItem))}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="uppercase tracking-wider font-medium text-stone-700">
-                    {getCategoryLabel(selectedItem.category)}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{selectedItem.clientName}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{selectedItem.date}</span>
-                </div>
-
-                <h3
-                  style={{ fontFamily: styles.headingStyle.fontFamily }}
-                  className="text-2xl sm:text-3xl text-stone-900 font-normal leading-snug"
-                >
-                  {selectedItem.title}
-                </h3>
-
-                <p className="text-xs sm:text-sm text-stone-600 leading-relaxed">
-                  {selectedItem.description}
-                </p>
-
-                <div className="p-4 bg-stone-50 rounded-xl border border-stone-200/80 space-y-2.5 text-xs text-stone-700">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <span className="font-semibold text-stone-900 block mb-0.5">
-                        {selectedIsDecor ? 'Konsep & Tema Dekorasi:' : 'Konsep Riasan:'}
-                      </span>
-                      <span>{selectedItem.makeupLook}</span>
-                    </div>
-                    <div>
-                      <span className="font-semibold text-stone-900 block mb-0.5">
-                        {selectedIsDecor ? 'Area & Skala Instalasi:' : 'Karakter Kulit:'}
-                      </span>
-                      <span>{selectedItem.complexionType}</span>
-                    </div>
+              {(selectedItem.title ||
+                selectedItem.description ||
+                selectedItem.makeupLook ||
+                selectedItem.complexionType ||
+                (selectedItem.productsUsed && selectedItem.productsUsed.length > 0)) && (
+                <div className="p-5 sm:p-8 space-y-4">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
+                    <span className="uppercase tracking-wider font-semibold text-stone-800">
+                      {getDivisionLabel(getPortfolioDivision(selectedItem))}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="uppercase tracking-wider font-medium text-stone-700">
+                      {getCategoryLabel(selectedItem.category)}
+                    </span>
+                    {selectedItem.clientName && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{selectedItem.clientName}</span>
+                      </>
+                    )}
+                    {selectedItem.date && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{selectedItem.date}</span>
+                      </>
+                    )}
                   </div>
 
-                  {selectedItem.productsUsed && selectedItem.productsUsed.length > 0 && (
-                    <div className="pt-2 border-t border-stone-200/60">
-                      <span className="font-semibold text-stone-900 block mb-1.5">
-                        {selectedIsDecor ? 'Elemen & Properti Utama:' : 'Kombinasi Produk Utama:'}
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {selectedItem.productsUsed.map((prod, i) => (
-                          <span
-                            key={i}
-                            className="px-2.5 py-1 bg-white text-stone-700 border border-stone-200 rounded-md text-[11px]"
-                          >
-                            {prod}
+                  {selectedItem.title && (
+                    <h3
+                      style={{ fontFamily: styles.headingStyle.fontFamily }}
+                      className="text-2xl sm:text-3xl text-stone-900 font-normal leading-snug"
+                    >
+                      {selectedItem.title}
+                    </h3>
+                  )}
+
+                  {selectedItem.description && (
+                    <p className="text-xs sm:text-sm text-stone-600 leading-relaxed">
+                      {selectedItem.description}
+                    </p>
+                  )}
+
+                  {(selectedItem.makeupLook ||
+                    selectedItem.complexionType ||
+                    (selectedItem.productsUsed && selectedItem.productsUsed.length > 0)) && (
+                    <div className="p-4 bg-stone-50 rounded-xl border border-stone-200/80 space-y-2.5 text-xs text-stone-700">
+                      {(selectedItem.makeupLook || selectedItem.complexionType) && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {selectedItem.makeupLook && (
+                            <div>
+                              <span className="font-semibold text-stone-900 block mb-0.5">
+                                {selectedIsDecor ? 'Konsep & Tema Dekorasi:' : 'Konsep Riasan:'}
+                              </span>
+                              <span>{selectedItem.makeupLook}</span>
+                            </div>
+                          )}
+                          {selectedItem.complexionType && (
+                            <div>
+                              <span className="font-semibold text-stone-900 block mb-0.5">
+                                {selectedIsDecor ? 'Area & Skala Instalasi:' : 'Karakter Kulit:'}
+                              </span>
+                              <span>{selectedItem.complexionType}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {selectedItem.productsUsed && selectedItem.productsUsed.length > 0 && (
+                        <div className="pt-2 border-t border-stone-200/60">
+                          <span className="font-semibold text-stone-900 block mb-1.5">
+                            {selectedIsDecor ? 'Elemen & Properti Utama:' : 'Kombinasi Produk Utama:'}
                           </span>
-                        ))}
-                      </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {selectedItem.productsUsed.map((prod, i) => (
+                              <span
+                                key={i}
+                                className="px-2.5 py-1 bg-white text-stone-700 border border-stone-200 rounded-md text-[11px]"
+                              >
+                                {prod}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-              </div>
+              )}
             </div>
 
             {/* Footer CTA Bar */}

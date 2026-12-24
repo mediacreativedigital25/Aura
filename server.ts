@@ -3313,7 +3313,7 @@ async function startServer() {
           )
         : [];
 
-      const latestBuiltInVersion = DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.13';
+      const latestBuiltInVersion = DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.14';
       const storedTopVersion =
         Array.isArray(integrations.changelogs) && integrations.changelogs[0]?.version
           ? String(integrations.changelogs[0].version).trim()

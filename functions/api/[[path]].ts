@@ -7237,7 +7237,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         readEdgePlatformDocumentTemplatesConfig(env),
         readEdgePlatformSeoConfig(env),
       ]);
-      const latestBuiltInVersion = 'V1.0.13';
+      const latestBuiltInVersion = 'V1.0.14';
       const storedTopVersion =
         Array.isArray(integrations.changelogs) && integrations.changelogs[0]?.version
           ? String(integrations.changelogs[0].version).trim()

@@ -871,8 +871,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [packageDivisionFilter, setPackageDivisionFilter] = useState<string>('all');
   const [packageEventFilter, setPackageEventFilter] = useState<string>('all');
   const [packageSearch, setPackageSearch] = useState<string>('');
-  const [portfolioSearch, setPortfolioSearch] = useState<string>('');
-  const [portfolioEventFilter, setPortfolioEventFilter] = useState<string>('all');
   const [reviewSearch, setReviewSearch] = useState<string>('');
   const [reviewStatusFilter, setReviewStatusFilter] = useState<'all' | 'published' | 'hidden'>('all');
   const [reviewRatingFilter, setReviewRatingFilter] = useState<string>('all');
@@ -921,18 +919,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [pkgImage, setPkgImage] = useState<string>('');
   const [pkgUploadError, setPkgUploadError] = useState<string>('');
 
-  // New Portfolio Modal
+  // Portfolio Gallery Modal & Lightbox
   const [portfolioModalOpen, setPortfolioModalOpen] = useState<boolean>(false);
-  const [portTitle, setPortTitle] = useState<string>('');
-  const [portCategory, setPortCategory] = useState<ServicePackage['category']>('wedding');
-  const [portClient, setPortClient] = useState<string>('');
-  const [portDate, setPortDate] = useState<string>('');
   const [portImage, setPortImage] = useState<string>('');
-  const [portBeforeImage, setPortBeforeImage] = useState<string>('');
-  const [portLook, setPortLook] = useState<string>('');
-  const [portProducts, setPortProducts] = useState<string>('Dior, Charlotte Tilbury, NARS');
-  const [portDesc, setPortDesc] = useState<string>('');
+  const [portImages, setPortImages] = useState<string[]>([]);
+  const [portUploading, setPortUploading] = useState<boolean>(false);
+  const [portUploadProgress, setPortUploadProgress] = useState<string>('');
   const [portUploadError, setPortUploadError] = useState<string>('');
+  const [previewPortfolioItem, setPreviewPortfolioItem] = useState<PortfolioItem | null>(null);
 
   // Settings form states
   const [autoSendConfirmation, setAutoSendConfirmation] = useState<boolean>(
@@ -1779,32 +1773,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Save Portfolio Handler
   const handleSavePortfolio = (e: React.FormEvent) => {
     e.preventDefault();
-    const products = portProducts
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    if (portUploading) return;
+    const trimmedUrl = portImage.trim();
+    const urlsToAdd = Array.from(
+      new Set([...portImages, ...(trimmedUrl ? [trimmedUrl] : [])].map((u) => u.trim()).filter(Boolean))
+    );
+    if (urlsToAdd.length === 0) {
+      setPortUploadError('Silakan unggah atau masukkan minimal 1 foto terlebih dahulu.');
+      return;
+    }
 
-    const newItem: PortfolioItem = {
-      id: `port-${Date.now()}`,
-      title: portTitle,
-      category: portCategory,
-      clientName: portClient || 'Klien Privat',
-      date: portDate || new Date().toISOString().split('T')[0],
-      image: portImage,
-      beforeImage: portBeforeImage || undefined,
-      makeupLook: portLook || 'Soft Glam Glow',
-      complexionType: 'Normal to Dry / Velvet Skin',
-      productsUsed: products,
-      description: portDesc,
+    const today = new Date().toISOString().split('T')[0];
+    const defaultCategory =
+      eventTypes.find((ev) => ev.isActive)?.id || eventTypes[0]?.id || 'wedding';
+    const baseTs = Date.now();
+    const newItems: PortfolioItem[] = urlsToAdd.map((url, idx) => ({
+      id: `port-${baseTs}-${idx}`,
+      title: '',
+      category: defaultCategory,
+      clientName: '',
+      date: today,
+      image: url,
+      makeupLook: '',
+      complexionType: '',
+      productsUsed: [],
+      description: '',
       isFeatured: true,
-    };
+    }));
 
-    onAddPortfolio(newItem);
+    if (newItems.length === 1) {
+      onAddPortfolio(newItems[0]);
+    } else {
+      store.savePortfolio([...newItems, ...store.getPortfolio()]);
+    }
+
     setPortfolioModalOpen(false);
-    setPortTitle('');
-    setPortClient('');
-    setPortBeforeImage('');
-    setPortDesc('');
+    setPortImage('');
+    setPortImages([]);
+    setPortUploadError('');
+    setPortUploadProgress('');
   };
 
   // Block Schedule Handler
@@ -1844,7 +1851,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       store.getAppVersion() ||
       (settings?.changelogs && settings.changelogs.length > 0
         ? settings.changelogs[0].version
-        : DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.13');
+        : DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.14');
 
     return (
       <div className="min-h-screen w-full bg-[#FAFAFB] flex flex-col justify-between font-sans dashboard-font selection:bg-blue-100">
@@ -7160,169 +7167,109 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               )}
 
-              {/* TAB 5: PORTFOLIO */}
-              {effectiveTab === 'portfolio' && (() => {
-                const portQ = portfolioSearch.trim().toLowerCase();
-                const filteredPortfolio = portfolio.filter((item) => {
-                  if (portfolioEventFilter !== 'all' && item.category !== portfolioEventFilter) {
-                    return false;
-                  }
-                  if (!matchesDateRange(item.date, tableDateFrom, tableDateTo)) {
-                    return false;
-                  }
-                  if (portQ) {
-                    const matchTitle = item.title.toLowerCase().includes(portQ);
-                    const matchClient = item.clientName.toLowerCase().includes(portQ);
-                    if (!matchTitle && !matchClient) return false;
-                  }
-                  return true;
-                });
-                const hasPortFilters = Boolean(
-                  tableDateFrom || tableDateTo || portfolioSearch.trim() || portfolioEventFilter !== 'all'
-                );
-
-                return (
+              {/* TAB 5: PORTFOLIO (GALLERY) */}
+              {effectiveTab === 'portfolio' && (
                 <div className="space-y-4">
-                  <AdminFilterToolbar
-                    showDateRange
-                    dateLabel="Rentang Tanggal"
-                    dateFrom={tableDateFrom}
-                    dateTo={tableDateTo}
-                    onDateFromChange={setTableDateFrom}
-                    onDateToChange={setTableDateTo}
-                    searchValue={portfolioSearch}
-                    onSearchChange={setPortfolioSearch}
-                    searchPlaceholder="Cari judul portofolio atau nama klien..."
-                    filters={
-                      eventTypes.some((ev) => ev.isActive) ? (
-                        <select
-                          value={portfolioEventFilter}
-                          onChange={(e) => setPortfolioEventFilter(e.target.value)}
-                          className={ADMIN_SELECT_CLS}
-                          aria-label="Filter Jenis Acara Portofolio"
-                        >
-                          <option value="all">Semua Jenis Acara</option>
-                          {eventTypes
-                            .filter((ev) => ev.isActive)
-                            .map((ev) => (
-                              <option key={ev.id} value={ev.id}>
-                                {ev.name}
-                              </option>
-                            ))}
-                        </select>
-                      ) : undefined
-                    }
-                    hasActiveFilters={hasPortFilters}
-                    onReset={() => {
-                      setTableDateFrom('');
-                      setTableDateTo('');
-                      setPortfolioSearch('');
-                      setPortfolioEventFilter('all');
-                    }}
-                    actions={
+                  <div className="bg-white rounded-xl border border-[#E6EBF1] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs text-[#595959] tabular-nums">
+                      <strong className="text-[#262626]">{portfolio.length}</strong> foto di galeri
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPortImage('');
+                        setPortImages([]);
+                        setPortUploadError('');
+                        setPortUploadProgress('');
+                        setPortfolioModalOpen(true);
+                      }}
+                      className="h-9 px-4 text-xs font-medium bg-[#1677FF] text-white rounded-lg hover:bg-[#0958D9] transition-colors inline-flex items-center gap-1.5 shadow-xs"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Tambah Foto</span>
+                    </button>
+                  </div>
+
+                  {portfolio.length === 0 ? (
+                    <div className="bg-white rounded-xl border border-[#E6EBF1] p-12 text-center text-xs text-[#8C8C8C] space-y-3">
+                      <ImageIcon className="w-9 h-9 text-[#D9D9D9] mx-auto" />
+                      <p>Belum ada foto di galeri.</p>
                       <button
                         type="button"
-                        onClick={() => setPortfolioModalOpen(true)}
-                        className="h-9 px-4 text-xs font-medium bg-[#1677FF] text-white rounded-lg hover:bg-[#0958D9] transition-colors inline-flex items-center gap-1.5 shadow-xs"
+                        onClick={() => {
+                          setPortImage('');
+                          setPortImages([]);
+                          setPortUploadError('');
+                          setPortUploadProgress('');
+                          setPortfolioModalOpen(true);
+                        }}
+                        className="h-9 px-4 rounded-lg bg-[#E6F4FF] text-[#1677FF] font-medium hover:bg-[#BAE0FF] transition-colors inline-flex items-center gap-1.5"
                       >
-                        <Plus className="w-4 h-4" />
-                        <span>Tambah Portofolio</span>
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Upload Foto Pertama</span>
                       </button>
-                    }
-                    actionsRight={
-                      <span className="tabular-nums">
-                        <strong className="text-[#262626]">{filteredPortfolio.length}</strong> karya
-                      </span>
-                    }
-                  />
-
-                  {filteredPortfolio.length === 0 ? (
-                    <div className="bg-white rounded-xl border border-[#E6EBF1] p-10 text-center text-xs text-[#8C8C8C] space-y-2.5">
-                      <ImageIcon className="w-8 h-8 text-[#D9D9D9] mx-auto" />
-                      <p>
-                        {hasPortFilters
-                          ? 'Tidak ada karya portofolio yang cocok dengan filter atau pencarian Anda.'
-                          : 'Belum ada foto portofolio yang ditambahkan.'}
-                      </p>
-                      {hasPortFilters && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTableDateFrom('');
-                            setTableDateTo('');
-                            setPortfolioSearch('');
-                            setPortfolioEventFilter('all');
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-[#E6F4FF] text-[#1677FF] font-medium hover:bg-[#BAE0FF] transition-colors"
-                        >
-                          Reset Filter
-                        </button>
-                      )}
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
-                      {filteredPortfolio.map((item) => (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+                      {portfolio.map((item) => (
                         <div
                           key={item.id}
-                          className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:border-[#91CAFF] transition-colors flex flex-col justify-between"
+                          className="group relative aspect-square bg-[#F5F5F5] rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:border-[#91CAFF] transition-colors"
                         >
-                          <div className="h-36 bg-[#F5F5F5] relative border-b border-[#F0F0F0]">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewPortfolioItem(item)}
+                            className="w-full h-full block focus:outline-none focus:ring-2 focus:ring-[#1677FF] focus:ring-inset"
+                            aria-label="Lihat foto"
+                          >
                             <img
                               src={item.image}
-                              alt={item.title}
-                              className="w-full h-full object-cover"
+                              alt={item.title || 'Foto Galeri'}
+                              loading="lazy"
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             />
-                          </div>
-                          <div className="p-3 flex-1 flex flex-col justify-between">
-                            <div>
-                              <span className="text-[10px] uppercase font-semibold tracking-wider text-[#8C8C8C]">
-                                {eventTypes.find((ev) => ev.id === item.category)?.name || item.category}
-                              </span>
-                              <h4 className="font-sans text-sm font-semibold tracking-tight text-[#262626] leading-snug line-clamp-1 mt-0.5">
-                                {item.title}
-                              </h4>
-                              <p className="text-[11px] text-slate-600 mt-0.5 truncate">{item.clientName}</p>
-                            </div>
-                            <div className="mt-2.5 pt-2 border-t border-[#F0F0F0] flex items-center justify-between">
-                              <span className="text-[10px] text-[#8C8C8C]">{item.date}</span>
-                              <button
-                                onClick={async () => {
-                                  const ok = await confirm({
-                                    title: `Hapus Portofolio "${item.title}"?`,
-                                    description: 'Foto dan data portofolio ini akan dihapus permanen dari galeri.',
-                                    confirmLabel: 'Ya, Hapus',
-                                    cancelLabel: 'Tidak',
-                                    variant: 'danger',
-                                  });
-                                  if (!ok) return;
-                                  if (item.image) {
-                                    void deleteR2MediaAsset(item.image, {
-                                      authToken,
-                                      r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
-                                    });
-                                  }
-                                  if (item.beforeImage) {
-                                    void deleteR2MediaAsset(item.beforeImage, {
-                                      authToken,
-                                      r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
-                                    });
-                                  }
-                                  onDeletePortfolio(item.id);
-                                }}
-                                className="text-[#8C8C8C] hover:text-[#CF1322] p-1"
-                                title="Hapus portofolio"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              const ok = await confirm({
+                                title: 'Hapus Foto Galeri?',
+                                description: 'Foto ini akan dihapus permanen dari galeri.',
+                                confirmLabel: 'Ya, Hapus',
+                                cancelLabel: 'Tidak',
+                                variant: 'danger',
+                              });
+                              if (!ok) return;
+                              if (item.image) {
+                                void deleteR2MediaAsset(item.image, {
+                                  authToken,
+                                  r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
+                                });
+                              }
+                              if (item.beforeImage) {
+                                void deleteR2MediaAsset(item.beforeImage, {
+                                  authToken,
+                                  r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
+                                });
+                              }
+                              if (previewPortfolioItem?.id === item.id) {
+                                setPreviewPortfolioItem(null);
+                              }
+                              onDeletePortfolio(item.id);
+                            }}
+                            className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-black/55 hover:bg-[#CF1322] text-white flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-all backdrop-blur-xs"
+                            title="Hapus foto"
+                            aria-label="Hapus foto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       ))}
                     </div>
                   )}
                 </div>
-                );
-              })()}
+              )}
 
               {/* TAB 6: REVIEWS */}
               {effectiveTab === 'reviews' && (() => {
@@ -8960,178 +8907,118 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* PORTFOLIO ADD MODAL */}
+      {/* GALLERY ADD PHOTO MODAL */}
       {portfolioModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-xl max-w-md w-full shadow-2xl border border-[#E6EBF1] overflow-hidden my-auto max-h-[90vh] flex flex-col text-xs">
             <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between shrink-0">
               <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
-                Tambah Dokumentasi Portofolio
+                Tambah Foto Galeri
               </h4>
               <button
                 type="button"
                 onClick={() => setPortfolioModalOpen(false)}
                 className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
-                aria-label="Tutup modal portofolio"
+                aria-label="Tutup modal foto"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSavePortfolio} className="p-6 overflow-y-auto space-y-3.5">
-              <div>
-                <label className="block font-semibold text-[#595959] mb-1">Judul Riasan *</label>
+            <form onSubmit={handleSavePortfolio} className="p-6 overflow-y-auto space-y-4">
+              <label className={`w-full py-6 px-4 border-2 border-dashed rounded-xl flex flex-col items-center justify-center gap-2 text-center transition-colors ${
+                portUploading
+                  ? 'border-[#91CAFF] bg-[#E6F4FF]/40 cursor-wait'
+                  : 'border-[#D9D9D9] hover:border-[#1677FF] hover:bg-[#FAFAFA] cursor-pointer'
+              }`}>
+                <Upload className="w-6 h-6 text-[#1677FF]" />
+                <span className="font-semibold text-[#262626]">
+                  {portUploading ? portUploadProgress || 'Mengunggah foto...' : 'Pilih Foto (bisa lebih dari 1)'}
+                </span>
+                <span className="text-[11px] text-[#8C8C8C]">
+                  Otomatis dikonversi ke WebP dan disimpan ke galeri
+                </span>
                 <input
-                  type="text"
-                  required
-                  placeholder="Contoh: Modern Sundanese Siger Glow"
-                  value={portTitle}
-                  onChange={(e) => setPortTitle(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  disabled={portUploading}
+                  className="hidden"
+                  onChange={async (e) => {
+                    const files = Array.from(e.target.files || []);
+                    if (files.length === 0) return;
+                    setPortUploadError('');
+                    setPortUploading(true);
+                    const uploadedUrls: string[] = [];
+                    try {
+                      for (let i = 0; i < files.length; i++) {
+                        setPortUploadProgress(`Mengunggah ${i + 1} / ${files.length}...`);
+                        const uploaded = await uploadMediaAsset(files[i], {
+                          folder: 'portfolio',
+                          authToken,
+                        });
+                        uploadedUrls.push(uploaded.url);
+                      }
+                      setPortImages((prev) => Array.from(new Set([...prev, ...uploadedUrls])));
+                    } catch (err: unknown) {
+                      if (uploadedUrls.length > 0) {
+                        setPortImages((prev) => Array.from(new Set([...prev, ...uploadedUrls])));
+                      }
+                      setPortUploadError(
+                        err instanceof Error
+                          ? err.message
+                          : 'Gagal mengunggah foto. Silakan coba lagi.'
+                      );
+                    } finally {
+                      setPortUploading(false);
+                      setPortUploadProgress('');
+                      e.target.value = '';
+                    }
+                  }}
+                />
+              </label>
+
+              {(portImages.length > 0 || portImage.trim()) && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold text-[#595959]">
+                    Pratinjau ({portImages.length + (portImage.trim() && !portImages.includes(portImage.trim()) ? 1 : 0)} foto)
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1">
+                    {portImages.map((url, idx) => (
+                      <div key={`${url}-${idx}`} className="relative aspect-square rounded-lg overflow-hidden border border-[#E6EBF1] bg-[#F5F5F5]">
+                        <img src={url} alt="Pratinjau foto" className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => setPortImages((prev) => prev.filter((_, i) => i !== idx))}
+                          className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 hover:bg-[#CF1322] text-white flex items-center justify-center"
+                          aria-label="Hapus pratinjau"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block font-semibold text-[#595959] mb-1">
+                  Atau tempel URL foto langsung
+                </label>
+                <input
+                  type="url"
+                  value={portImage}
+                  onChange={(e) => setPortImage(e.target.value)}
+                  placeholder="https://contoh.com/foto.webp"
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans text-[11px]"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-semibold text-[#595959] mb-1">Kategori</label>
-                  <select
-                    value={portCategory}
-                    onChange={(e) => setPortCategory(e.target.value)}
-                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
-                  >
-                    {eventTypes
-                      .filter((ev) => ev.isActive)
-                      .map((ev) => (
-                        <option key={ev.id} value={ev.id}>
-                          {ev.name}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-[#595959] mb-1">Nama Klien</label>
-                  <input
-                    type="text"
-                    placeholder="Nadia S."
-                    value={portClient}
-                    onChange={(e) => setPortClient(e.target.value)}
-                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-[#595959] mb-1">
-                    Foto Setelah Rias (After) *
-                  </label>
-                  <label className="w-full mb-1.5 py-1.5 px-2.5 bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg text-[11px] font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-colors">
-                    <Upload className="w-3 h-3" />
-                    <span>Upload Foto After</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        setPortUploadError('');
-                        try {
-                          const uploaded = await uploadMediaAsset(file, {
-                            folder: 'portfolio',
-                            authToken,
-                          });
-                          setPortImage(uploaded.url);
-                        } catch (err: unknown) {
-                          setPortUploadError(
-                            err instanceof Error
-                              ? err.message
-                              : 'Gagal mengunggah foto portofolio. Silakan coba lagi.'
-                          );
-                        } finally {
-                          e.target.value = '';
-                        }
-                      }}
-                    />
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={portImage}
-                    onChange={(e) => setPortImage(e.target.value)}
-                    placeholder="URL / Upload foto After"
-                    className="w-full px-3 py-1.5 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans text-[11px]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-[#595959] mb-1">
-                    Foto Sebelum Rias (Before)
-                  </label>
-                  <label className="w-full mb-1.5 py-1.5 px-2.5 bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-800 rounded-lg text-[11px] font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-colors">
-                    <Upload className="w-3 h-3" />
-                    <span>Upload Foto Before</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        setPortUploadError('');
-                        try {
-                          const uploaded = await uploadMediaAsset(file, {
-                            folder: 'portfolio',
-                            authToken,
-                          });
-                          setPortBeforeImage(uploaded.url);
-                        } catch (err: unknown) {
-                          setPortUploadError(
-                            err instanceof Error
-                              ? err.message
-                              : 'Gagal mengunggah foto Before. Silakan coba lagi.'
-                          );
-                        } finally {
-                          e.target.value = '';
-                        }
-                      }}
-                    />
-                  </label>
-                  <input
-                    type="text"
-                    value={portBeforeImage}
-                    onChange={(e) => setPortBeforeImage(e.target.value)}
-                    placeholder="Opsional (URL / Upload Before)"
-                    className="w-full px-3 py-1.5 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans text-[11px]"
-                  />
-                </div>
-              </div>
               {portUploadError && (
                 <p className="text-[11px] text-[#CF1322] bg-[#FFF1F0] border border-[#FFA39E] rounded-lg px-2.5 py-1.5">
                   {portUploadError}
                 </p>
               )}
-
-              <div>
-                <label className="block font-semibold text-[#595959] mb-1">Look / Konsep Rias</label>
-                <input
-                  type="text"
-                  placeholder="Flawless Velvet Skin & Nude Terracotta Lip"
-                  value={portLook}
-                  onChange={(e) => setPortLook(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#595959] mb-1">Keterangan / Cerita</label>
-                <textarea
-                  rows={2}
-                  value={portDesc}
-                  onChange={(e) => setPortDesc(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626]"
-                ></textarea>
-              </div>
 
               <div className="pt-3 border-t border-[#F0F0F0] flex justify-end gap-2">
                 <button
@@ -9143,12 +9030,76 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-[#1677FF] text-white rounded-lg hover:bg-[#0958D9] font-medium transition-colors"
+                  disabled={portUploading || (portImages.length === 0 && !portImage.trim())}
+                  className="px-4 py-2 bg-[#1677FF] text-white rounded-lg hover:bg-[#0958D9] disabled:opacity-50 font-medium transition-colors"
                 >
-                  Simpan Portofolio
+                  {portImages.length > 1
+                    ? `Simpan ${portImages.length} Foto`
+                    : 'Simpan Foto'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* GALLERY LIGHTBOX PREVIEW */}
+      {previewPortfolioItem && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPreviewPortfolioItem(null)}
+        >
+          <div
+            className="relative max-w-4xl w-full flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-full flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = previewPortfolioItem;
+                  const ok = await confirm({
+                    title: 'Hapus Foto Galeri?',
+                    description: 'Foto ini akan dihapus permanen dari galeri.',
+                    confirmLabel: 'Ya, Hapus',
+                    cancelLabel: 'Tidak',
+                    variant: 'danger',
+                  });
+                  if (!ok) return;
+                  if (target.image) {
+                    void deleteR2MediaAsset(target.image, {
+                      authToken,
+                      r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
+                    });
+                  }
+                  if (target.beforeImage) {
+                    void deleteR2MediaAsset(target.beforeImage, {
+                      authToken,
+                      r2PublicDomain: r2PublicDomain || settings.r2PublicDomain,
+                    });
+                  }
+                  setPreviewPortfolioItem(null);
+                  onDeletePortfolio(target.id);
+                }}
+                className="h-9 px-3 rounded-lg bg-white/15 hover:bg-[#CF1322] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Hapus</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewPortfolioItem(null)}
+                className="w-9 h-9 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+                aria-label="Tutup pratinjau"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={previewPortfolioItem.image}
+              alt={previewPortfolioItem.title || 'Foto Galeri'}
+              className="max-h-[82vh] max-w-full w-auto object-contain rounded-xl shadow-2xl"
+            />
           </div>
         </div>
       )}

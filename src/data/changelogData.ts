@@ -2,6 +2,38 @@ import type { ChangelogCategory, ChangelogEntry, ChangelogItemType } from '../ty
 
 export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'chg-v1-0-14',
+    version: 'V1.0.14',
+    releaseDate: '2026-12-24',
+    title: 'Kebijakan DP Fleksibel Per Produk, Input Nominal Bertitik & Galeri Portofolio Sederhana',
+    summary:
+      'Penambahan pengaturan Minimal DP fleksibel (Default, Persen %, atau Nominal Rp) di form Tambah/Edit Paket, format titik pemisah ribuan otomatis pada seluruh input nominal Rupiah tanpa batas kelipatan Rp 50.000, sinkronisasi validasi DP di server & database, serta penyederhanaan halaman /dashboard/portofolio menjadi galeri foto murni.',
+    category: 'fitur',
+    author: 'Tim Pengembang',
+    items: [
+      {
+        type: 'added',
+        text: 'Pilihan Kebijakan Minimal DP fleksibel di form Tambah/Edit Paket Layanan dengan 3 mode: Default bisnis (%), Persen khusus (%) misalnya 10%, dan Nominal tetap (Rp) tanpa menimpa pengaturan DP saat paket diedit.',
+      },
+      {
+        type: 'improved',
+        text: 'Seluruh input nominal Rupiah (harga paket, minimal DP, biaya pesanan, layanan kustom, promo/diskon, pengeluaran, dan tarif langganan) kini bebas kelipatan dan otomatis menampilkan titik pemisah ribuan (contoh: 10.000, 175.000).',
+      },
+      {
+        type: 'improved',
+        text: 'Sinkronisasi validasi Minimal DP per produk pada server pembayaran publik, migrasi kolom down_payment_min pada tabel mua_packages, serta dukungan rentang DP default bisnis 1%–100% di Profil Studio.',
+      },
+      {
+        type: 'improved',
+        text: 'Halaman /dashboard/portofolio disederhanakan menjadi galeri foto murni dengan tampilan grid bersih, pratinjau lightbox layar penuh, hapus cepat dari sudut foto, serta upload banyak foto sekaligus (otomatis WebP).',
+      },
+      {
+        type: 'fixed',
+        text: 'Tampilan kartu dan pratinjau portofolio di halaman publik kini otomatis menyembunyikan blok metadata kosong agar foto galeri tanpa judul tetap tampil rapi.',
+      },
+    ],
+  },
+  {
     id: 'chg-v1-0-13',
     version: 'V1.0.13',
     releaseDate: '2026-12-24',
