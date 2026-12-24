@@ -2186,7 +2186,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                                 category: 'Tips Kecantikan',
                                 readTime: '3 Menit Baca',
                                 date: 'Desember 2026',
-                                image: '/src/assets/images/mua_hero_bridal_1796544176700.jpg',
+                                image: '',
                                 snippet: 'Ringkasan singkat artikel terbaru untuk calon pengantin.',
                                 content: ['Paragraf isi artikel dapat ditulis di sini.'],
                               },

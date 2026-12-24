@@ -3,7 +3,7 @@ import { MUAProfile, ScheduleBlock, Booking, HomepageConfig } from '../types/mua
 import { BookedSlotSummary } from '../lib/store';
 import { INITIAL_HOMEPAGE_CONFIG } from '../data/initialData';
 import { resolveSectionStyles } from '../lib/homepageStyles';
-import { Calendar, ArrowRight, CheckCircle2, ShieldCheck, HeartHandshake, Award, MessageCircle } from 'lucide-react';
+import { Calendar, ArrowRight, CheckCircle2, ShieldCheck, HeartHandshake, Award, MessageCircle, User } from 'lucide-react';
 
 interface HeroProps {
   profile: MUAProfile;
@@ -251,37 +251,53 @@ export const Hero: React.FC<HeroProps> = ({
           <div className="order-1 lg:order-2 lg:col-span-5 relative">
             <div className="relative mx-auto max-w-lg lg:max-w-none">
               <div className="overflow-hidden rounded-2xl border border-stone-200/80 shadow-md bg-stone-100 aspect-4/3 sm:aspect-3/4">
-                <img
-                  src={profile.heroImage}
-                  alt={`Karya Dekorasi & Tata Rias Pengantin by ${profile.atelierName}`}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover object-top hover:scale-102 transition-transform duration-700"
-                />
+                {profile.heroImage?.trim() ? (
+                  <img
+                    src={profile.heroImage}
+                    alt={`Karya Dekorasi & Tata Rias Pengantin by ${profile.atelierName}`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover object-top hover:scale-102 transition-transform duration-700"
+                  />
+                ) : null}
               </div>
 
               {/* Floating Artist Monograph Note (Inset cleanly inside mobile frame, offset on desktop) */}
-              <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:-bottom-5 sm:-left-6 bg-white/95 backdrop-blur-md border border-stone-200/80 rounded-xl p-2.5 sm:p-3.5 shadow-lg sm:max-w-64">
-                <div className="flex items-center gap-2.5 sm:gap-3">
-                  <img
-                    src={profile.portraitImage}
-                    alt={profile.artistName}
-                    referrerPolicy="no-referrer"
-                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border border-stone-200 shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-stone-900 leading-tight truncate">
-                      {profile.artistName}
-                    </p>
-                    <p className="text-[11px] text-stone-500 leading-tight truncate">
-                      {config.artistBadgeRole}
-                    </p>
-                    <div className="flex items-center gap-1 mt-0.5 text-amber-500 text-[11px]">
-                      <span>★★★★★</span>
-                      <span className="text-stone-600 font-medium text-[10px] truncate">{config.artistRatingLabel}</span>
+              {(profile.artistName || profile.portraitImage?.trim() || config.artistBadgeRole) && (
+                <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:-bottom-5 sm:-left-6 bg-white/95 backdrop-blur-md border border-stone-200/80 rounded-xl p-2.5 sm:p-3.5 shadow-lg sm:max-w-64">
+                  <div className="flex items-center gap-2.5 sm:gap-3">
+                    {profile.portraitImage?.trim() ? (
+                      <img
+                        src={profile.portraitImage}
+                        alt={profile.artistName || profile.atelierName}
+                        referrerPolicy="no-referrer"
+                        className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border border-stone-200 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-stone-100 border border-stone-200 shrink-0 flex items-center justify-center text-stone-400">
+                        <User className="w-4 h-4" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      {profile.artistName && (
+                        <p className="text-xs font-semibold text-stone-900 leading-tight truncate">
+                          {profile.artistName}
+                        </p>
+                      )}
+                      {config.artistBadgeRole && (
+                        <p className="text-[11px] text-stone-500 leading-tight truncate">
+                          {config.artistBadgeRole}
+                        </p>
+                      )}
+                      {config.artistRatingLabel && (
+                        <div className="flex items-center gap-1 mt-0.5 text-amber-500 text-[11px]">
+                          <span>★★★★★</span>
+                          <span className="text-stone-600 font-medium text-[10px] truncate">{config.artistRatingLabel}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </div>

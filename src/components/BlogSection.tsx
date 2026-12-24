@@ -11,7 +11,7 @@ interface BlogSectionProps {
 
 export const BlogSection: React.FC<BlogSectionProps> = ({
   config = INITIAL_HOMEPAGE_CONFIG.blog,
-  artistName = 'Adinda Larasati',
+  artistName = '',
 }) => {
   const [selectedPost, setSelectedPost] = useState<BlogPostItem | null>(null);
   const posts = config.posts || [];
@@ -57,14 +57,16 @@ export const BlogSection: React.FC<BlogSectionProps> = ({
               className="bg-white rounded-xl sm:rounded-2xl border border-stone-200/90 overflow-hidden shadow-xs hover:shadow-md transition-all duration-300 flex flex-col justify-between cursor-pointer group"
             >
               <div>
-                <div className="aspect-16/10 overflow-hidden bg-stone-100 relative">
-                  <img
-                    src={post.image}
-                    alt={post.title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-500"
-                  />
-                </div>
+                {post.image?.trim() && (
+                  <div className="aspect-16/10 overflow-hidden bg-stone-100 relative">
+                    <img
+                      src={post.image}
+                      alt={post.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-500"
+                    />
+                  </div>
+                )}
 
                 <div className="p-3 sm:p-5">
                   {/* Clean unboxed metadata with typographic separators */}
@@ -129,14 +131,16 @@ export const BlogSection: React.FC<BlogSectionProps> = ({
               {selectedPost.title}
             </h3>
 
-            <div className="aspect-16/9 rounded-xl overflow-hidden mb-6 bg-stone-100">
-              <img
-                src={selectedPost.image}
-                alt={selectedPost.title}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-            </div>
+            {selectedPost.image?.trim() && (
+              <div className="aspect-16/9 rounded-xl overflow-hidden mb-6 bg-stone-100">
+                <img
+                  src={selectedPost.image}
+                  alt={selectedPost.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
 
             <div className="space-y-4 text-xs sm:text-sm text-stone-700 leading-relaxed">
               {selectedPost.content.map((paragraph, pIdx) => (
@@ -147,7 +151,9 @@ export const BlogSection: React.FC<BlogSectionProps> = ({
             <div className="mt-8 pt-4 border-t border-stone-100 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs text-stone-500">
                 <User className="w-4 h-4 text-stone-400" />
-                <span>Ditulis oleh {artistName} · Tim Atelier</span>
+                <span>
+                  Ditulis oleh {artistName ? `${artistName} · ` : ''}Tim Atelier
+                </span>
               </div>
 
               <button

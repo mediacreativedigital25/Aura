@@ -123,6 +123,7 @@ export default function App() {
     cart,
     recentOrders,
     expenses,
+    isHydrated,
     tenant,
     tenantSuspended,
     store,
@@ -140,6 +141,7 @@ export default function App() {
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    if (!isHydrated && currentView !== 'dashboard') return;
     const origin = window.location.origin;
     const pathname = window.location.pathname || '/';
     const brandName = (profile?.atelierName || tenant?.name || 'Aura Atelier').trim();
@@ -241,7 +243,7 @@ export default function App() {
     } else if (existingLd) {
       existingLd.remove();
     }
-  }, [profile, homepageConfig, platformSeo, tenant?.name, tenantSuspended, currentView]);
+  }, [isHydrated, profile, homepageConfig, platformSeo, tenant?.name, tenantSuspended, currentView]);
 
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
   const [selectedCatalogDate, setSelectedCatalogDate] = useState<string>('');
@@ -443,6 +445,50 @@ export default function App() {
         onUpdateExpense={(exp) => store.updateExpense(exp)}
         onDeleteExpense={(id) => store.deleteExpense(id)}
       />
+    );
+  }
+
+  // Prevent flashing default photos/branding on refresh before server data arrives
+  if (!isHydrated) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] text-stone-800 flex flex-col">
+        <header className="sticky top-0 z-40 bg-[#FAF8F5]/95 border-b border-stone-200/70">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5">
+              <div className="h-7 w-7 sm:h-8 sm:w-8 rounded-lg bg-stone-200/70 animate-pulse" />
+              <div className="h-4 w-32 sm:w-40 rounded bg-stone-200/70 animate-pulse" />
+            </div>
+            <div className="hidden md:flex items-center gap-6">
+              <div className="h-3 w-20 rounded bg-stone-200/60 animate-pulse" />
+              <div className="h-3 w-16 rounded bg-stone-200/60 animate-pulse" />
+              <div className="h-3 w-20 rounded bg-stone-200/60 animate-pulse" />
+            </div>
+            <div className="h-8 w-20 rounded-lg bg-stone-200/60 animate-pulse" />
+          </div>
+        </header>
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-16">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-10 lg:gap-14 items-center">
+            <div className="order-2 lg:order-1 lg:col-span-7 space-y-4 sm:space-y-6">
+              <div className="h-3 w-48 rounded bg-stone-200/60 animate-pulse" />
+              <div className="space-y-2.5">
+                <div className="h-9 sm:h-12 w-full rounded-lg bg-stone-200/70 animate-pulse" />
+                <div className="h-9 sm:h-12 w-4/5 rounded-lg bg-stone-200/70 animate-pulse" />
+              </div>
+              <div className="space-y-2 max-w-xl">
+                <div className="h-4 w-full rounded bg-stone-200/50 animate-pulse" />
+                <div className="h-4 w-5/6 rounded bg-stone-200/50 animate-pulse" />
+              </div>
+              <div className="flex gap-2.5 pt-2">
+                <div className="h-9 w-40 rounded-lg bg-stone-200/80 animate-pulse" />
+                <div className="h-9 w-36 rounded-lg bg-stone-200/50 animate-pulse" />
+              </div>
+            </div>
+            <div className="order-1 lg:order-2 lg:col-span-5">
+              <div className="rounded-2xl border border-stone-200/70 bg-stone-200/50 aspect-4/3 sm:aspect-3/4 animate-pulse" />
+            </div>
+          </div>
+        </main>
+      </div>
     );
   }
 

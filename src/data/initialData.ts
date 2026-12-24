@@ -34,8 +34,8 @@ export const INITIAL_PROFILE: MUAProfile = {
   mapsUrl: 'https://maps.google.com/?q=Senayan+Kebayoran+Baru+Jakarta+Selatan',
   operationalHours: 'Selasa - Minggu: 05:00 - 19:00 WIB',
   dpPercentage: 30,
-  portraitImage: '/src/assets/images/mua_artist_portrait_1796544176326.jpg',
-  heroImage: '/src/assets/images/mua_hero_bridal_1796544176700.jpg',
+  portraitImage: '',
+  heroImage: '',
   termsAndConditions: [
     'Booking tanggal dianggap sah setelah pembayaran Uang Muka (DP) minimal 30% dan konfirmasi melalui sistem.',
     'Pelunasan dilakukan paling lambat H-3 sebelum waktu acara dimulai.',
@@ -153,8 +153,8 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
     sliderTitle: 'Akad Nikah Modern Sundanese Siger',
     sliderDesc:
       'Geser garis pembanding untuk melihat langsung bagaimana teknik skin prep dan complexion velvet kami mampu meratakan warna kulit dan menyamarkan pori tanpa menimbun lapisan tebal.',
-    sliderBeforeImage: '/src/assets/images/mua_artist_portrait_1796544176326.jpg',
-    sliderAfterImage: '/src/assets/images/portfolio_flawless_sundanese_1796544175807.jpg',
+    sliderBeforeImage: '',
+    sliderAfterImage: '',
   },
   whyChooseUs: {
     visible: true,
@@ -299,7 +299,7 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
         category: 'Tips Tata Rias',
         readTime: '4 Menit Baca',
         date: '15 November 2026',
-        image: '/src/assets/images/mua_hero_bridal_1796544176700.jpg',
+        image: '',
         snippet:
           'Rahasia complexion mulus tanpa retak di smile line dimulai dari kanvas kulit yang terhidrasi sehat seminggu sebelum hari-H.',
         content: [
@@ -315,7 +315,7 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
         category: 'Panduan Dekorasi',
         readTime: '4 Menit Baca',
         date: '02 November 2026',
-        image: '/src/assets/images/decor_lamaran_backdrop_1797433002723.jpg',
+        image: '',
         snippet:
           'Tips mengukur bidang dinding ruang tamu, jarak kursi, serta memilih panel lengkung agar ruangan rumah terasa lega di kamera.',
         content: [
@@ -331,7 +331,7 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
         category: 'Konsep Bundling',
         readTime: '5 Menit Baca',
         date: '28 Oktober 2026',
-        image: '/src/assets/images/decor_wedding_pelaminan_1797433002385.jpg',
+        image: '',
         snippet:
           'Mengapa palet bunga backdrop, suhu lampu sorot, dan tone riasan wajah harus dirancang bersamaan sejak awal.',
         content: [
@@ -347,7 +347,7 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
         category: 'Konsep & Budaya',
         readTime: '5 Menit Baca',
         date: '10 Oktober 2026',
-        image: '/src/assets/images/portfolio_flawless_sundanese_1796544175807.jpg',
+        image: '',
         snippet:
           'Memadukan mahkota tradisional dan dekorasi pengajian bernuansa tenang agar seluruh rangkaian acara tetap terasa modern dan personal.',
         content: [

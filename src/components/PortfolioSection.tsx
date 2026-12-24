@@ -103,6 +103,15 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
 
   const selectedIsDecor = selectedItem ? getPortfolioDivision(selectedItem) === 'decor' : false;
   const styles = resolveSectionStyles('portfolio', config.style);
+  const sliderAfterImg = (config.sliderAfterImage || signatureItem?.image || '').trim();
+  const sliderBeforeImg = (
+    config.sliderBeforeImage ||
+    signatureItem?.beforeImage ||
+    sliderAfterImg
+  ).trim();
+  const hasRealBeforeImage = Boolean(
+    (config.sliderBeforeImage || signatureItem?.beforeImage || '').trim()
+  );
 
   return (
     <section
@@ -112,7 +121,7 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Interactive Before & After Makeup Transformation Slider Section */}
-        {config.showBeforeAfterSlider && (config.sliderAfterImage || config.sliderBeforeImage || signatureItem) && (
+        {config.showBeforeAfterSlider && (sliderAfterImg || sliderBeforeImg) && (
           <div id="transformasi" className="mb-10 sm:mb-16 bg-white border border-stone-200/90 rounded-2xl p-4 sm:p-8 shadow-xs">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center">
               {/* Description */}
@@ -170,12 +179,14 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
               <div className="lg:col-span-7">
                 <div className="relative w-full max-w-xl mx-auto aspect-4/3 rounded-xl overflow-hidden select-none border border-stone-200 shadow-inner bg-stone-100 touch-pan-y">
                   {/* After Image (Full background) */}
-                  <img
-                    src={config.sliderAfterImage || signatureItem?.image}
-                    alt={`${config.sliderTitle || signatureItem?.title || 'Riasan'} - Selesai Dirias`}
-                    referrerPolicy="no-referrer"
-                    className="absolute inset-0 w-full h-full object-cover"
-                  />
+                  {sliderAfterImg && (
+                    <img
+                      src={sliderAfterImg}
+                      alt={`${config.sliderTitle || signatureItem?.title || 'Riasan'} - Selesai Dirias`}
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 w-full h-full object-cover"
+                    />
+                  )}
                   <div className="absolute top-2.5 right-2.5 sm:top-3.5 sm:right-3.5 bg-stone-950/75 backdrop-blur-sm text-stone-100 text-[10px] tracking-wider uppercase font-medium px-2 sm:px-2.5 py-1 rounded border border-white/10 z-10 pointer-events-none">
                     <span className="sm:hidden">After</span>
                     <span className="hidden sm:inline">Setelah Riasan (After)</span>
@@ -186,15 +197,17 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
                     className="absolute inset-0"
                     style={{ clipPath: `inset(0 ${100 - sliderPosition}% 0 0)` }}
                   >
-                    <img
-                      src={config.sliderBeforeImage || signatureItem?.beforeImage || config.sliderAfterImage || signatureItem?.image}
-                      alt={`${config.sliderTitle || signatureItem?.title || 'Riasan'} - Sebelum Dirias`}
-                      referrerPolicy="no-referrer"
-                      className="absolute inset-0 w-full h-full object-cover"
-                      style={{
-                        filter: config.sliderBeforeImage || signatureItem?.beforeImage ? 'none' : 'grayscale(60%) contrast(90%)',
-                      }}
-                    />
+                    {sliderBeforeImg && (
+                      <img
+                        src={sliderBeforeImg}
+                        alt={`${config.sliderTitle || signatureItem?.title || 'Riasan'} - Sebelum Dirias`}
+                        referrerPolicy="no-referrer"
+                        className="absolute inset-0 w-full h-full object-cover"
+                        style={{
+                          filter: hasRealBeforeImage ? 'none' : 'grayscale(60%) contrast(90%)',
+                        }}
+                      />
+                    )}
                     <div className="absolute top-2.5 left-2.5 sm:top-3.5 sm:left-3.5 bg-stone-950/75 backdrop-blur-sm text-stone-100 text-[10px] tracking-wider uppercase font-medium px-2 sm:px-2.5 py-1 rounded border border-white/10 z-10 pointer-events-none">
                       <span className="sm:hidden">Before</span>
                       <span className="hidden sm:inline">Sebelum Rias (Before)</span>
@@ -271,12 +284,14 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
                 className="text-left group cursor-pointer bg-white rounded-xl border border-stone-200/80 overflow-hidden shadow-xs hover:shadow-md active:scale-[0.99] transition-all duration-300 flex flex-col justify-between w-full"
               >
                 <div className="relative aspect-4/3 w-full overflow-hidden bg-stone-100">
-                  <img
-                    src={item.image}
-                    alt={item.title || 'Foto Galeri'}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-500"
-                  />
+                  {item.image?.trim() && (
+                    <img
+                      src={item.image}
+                      alt={item.title || 'Foto Galeri'}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-500"
+                    />
+                  )}
                   <div className="hidden md:flex absolute inset-0 bg-stone-950/20 opacity-0 group-hover:opacity-100 transition-opacity items-center justify-center">
                     <span className="px-3 py-1.5 text-xs font-medium text-white bg-stone-900/85 backdrop-blur-xs rounded-lg shadow-xs">
                       {item.title ? (isDecor ? 'Lihat Detail Dekorasi →' : 'Lihat Rincian Look →') : 'Lihat Foto →'}
@@ -399,14 +414,16 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
             {/* Scrollable Body */}
             <div className="overflow-y-auto flex-1">
               {/* Modal Image */}
-              <div className="aspect-4/3 sm:aspect-16/9 w-full bg-stone-100 overflow-hidden">
-                <img
-                  src={selectedItem.image}
-                  alt={selectedItem.title || 'Foto Galeri'}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
+              {selectedItem.image?.trim() && (
+                <div className="aspect-4/3 sm:aspect-16/9 w-full bg-stone-100 overflow-hidden">
+                  <img
+                    src={selectedItem.image}
+                    alt={selectedItem.title || 'Foto Galeri'}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              )}
 
               {/* Modal Content */}
               {(selectedItem.title ||

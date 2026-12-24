@@ -89,7 +89,17 @@ function mergeHomepageConfig(saved: Partial<HomepageConfig> | null): HomepageCon
     !saved.portfolio ||
     saved.portfolio.title === 'Koleksi Riasan Pengantin & Momen Berharga'
       ? INITIAL_HOMEPAGE_CONFIG.portfolio
-      : mergeSectionWithStyle(INITIAL_HOMEPAGE_CONFIG.portfolio, saved.portfolio);
+      : {
+          ...mergeSectionWithStyle(INITIAL_HOMEPAGE_CONFIG.portfolio, saved.portfolio),
+          sliderBeforeImage:
+            typeof saved.portfolio.sliderBeforeImage === 'string'
+              ? saved.portfolio.sliderBeforeImage
+              : '',
+          sliderAfterImage:
+            typeof saved.portfolio.sliderAfterImage === 'string'
+              ? saved.portfolio.sliderAfterImage
+              : '',
+        };
 
   const whyChooseUs =
     !saved.whyChooseUs ||
@@ -119,7 +129,10 @@ function mergeHomepageConfig(saved: Partial<HomepageConfig> | null): HomepageCon
     !saved.blog ||
     saved.blog.title === 'Tips Seputar Riasan & Perawatan Kulit Pengantin'
       ? INITIAL_HOMEPAGE_CONFIG.blog
-      : mergeSectionWithStyle(INITIAL_HOMEPAGE_CONFIG.blog, saved.blog);
+      : {
+          ...mergeSectionWithStyle(INITIAL_HOMEPAGE_CONFIG.blog, saved.blog),
+          posts: Array.isArray(saved.blog.posts) ? saved.blog.posts : [],
+        };
 
   const faq =
     !saved.faq ||
@@ -296,6 +309,7 @@ let currentTenant: TenantSummary = {
 };
 let currentTenantSuspended = false;
 
+let currentIsHydrated = false;
 let currentDatabaseConnected: boolean | null = null;
 let currentDbSyncError: string | null = null;
 let syncQueue: Promise<boolean> = Promise.resolve(true);
@@ -544,6 +558,7 @@ export const store = {
     dbSyncError: currentDbSyncError,
   }),
 
+  isHydrated: () => currentIsHydrated,
   getTenant: () => currentTenant,
   isTenantSuspended: () => currentTenantSuspended,
 
@@ -733,6 +748,15 @@ export const store = {
             };
             currentHomepageConfig = {
               ...INITIAL_HOMEPAGE_CONFIG,
+              portfolio: {
+                ...INITIAL_HOMEPAGE_CONFIG.portfolio,
+                sliderBeforeImage: '',
+                sliderAfterImage: '',
+              },
+              blog: {
+                ...INITIAL_HOMEPAGE_CONFIG.blog,
+                posts: [],
+              },
               footer: {
                 ...INITIAL_HOMEPAGE_CONFIG.footer,
                 copyrightText: `${currentTenant.name || 'Bisnis'}. Seluruh Hak Cipta Dilindungi.`,
@@ -884,6 +908,10 @@ export const store = {
       } finally {
         inFlightHydration = null;
         inFlightHasToken = false;
+        if (!currentIsHydrated) {
+          currentIsHydrated = true;
+          notifyStoreUpdated('hydrated');
+        }
       }
     })();
 
@@ -1390,6 +1418,7 @@ export function useMUAStore() {
     store.getLiveBookingProofs()
   );
   const [syncStatus, setSyncStatus] = useState(store.getSyncStatus());
+  const [isHydrated, setIsHydrated] = useState<boolean>(store.isHydrated());
   const [tenant, setTenant] = useState<TenantSummary>(store.getTenant());
   const [tenantSuspended, setTenantSuspended] = useState<boolean>(store.isTenantSuspended());
 
@@ -1420,6 +1449,7 @@ export function useMUAStore() {
       setBookedSlots(nextSlots ? [...nextSlots] : null);
       setLiveBookingProofs([...store.getLiveBookingProofs()]);
       setSyncStatus({ ...store.getSyncStatus() });
+      setIsHydrated(store.isHydrated());
       setTenant({ ...store.getTenant() });
       setTenantSuspended(store.isTenantSuspended());
     };
@@ -1462,6 +1492,7 @@ export function useMUAStore() {
     recentOrders,
     expenses,
     appVersion,
+    isHydrated,
     tenant,
     tenantSuspended,
     databaseConnected: syncStatus.databaseConnected,
