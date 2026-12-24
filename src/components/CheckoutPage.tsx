@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { getAuthToken } from '../lib/authSession';
+import { getAuthToken, getAuthUser } from '../lib/authSession';
 import {
   ServicePackage,
   Booking,
@@ -201,11 +201,15 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   }, [filteredQuickAddPackages, quickAddPkgId]);
 
   // Step 2 - Bagian 1 (Data Umum)
+  const loggedClientUser = useMemo(() => {
+    const u = getAuthUser();
+    return u && u.role === 'Client' ? u : null;
+  }, []);
   const todayStr = new Date().toISOString().split('T')[0];
-  const [clientName, setClientName] = useState<string>('');
+  const [clientName, setClientName] = useState<string>(() => loggedClientUser?.name || '');
   const [partnerName, setPartnerName] = useState<string>('');
-  const [clientPhone, setClientPhone] = useState<string>('');
-  const [clientEmail, setClientEmail] = useState<string>('');
+  const [clientPhone, setClientPhone] = useState<string>(() => loggedClientUser?.whatsapp || '');
+  const [clientEmail, setClientEmail] = useState<string>(() => loggedClientUser?.email || '');
   const [socialMediaHandle, setSocialMediaHandle] = useState<string>('');
   const [eventDate, setEventDate] = useState<string>(initialEventDate || '');
   const [decorEventPreset, setDecorEventPreset] = useState<string>(
@@ -354,7 +358,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           category: item.category,
           serviceDivision: item.serviceDivision,
           price: item.price,
-          durationHours: item.durationHours || 4,
+          durationHours: item.durationHours || 0,
           downPaymentMin: 0,
           description: '',
           inclusions: [],
@@ -423,8 +427,17 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const discountAmount = promoResult.isValid ? promoResult.discount : 0;
   const netTotal = Math.max(0, grossSubtotal - discountAmount);
 
-  const dpPercentage = profile.dpPercentage || 30;
-  const dpAmount = Math.round((netTotal * dpPercentage) / 100);
+  const defaultDpPercentage = profile.dpPercentage || 30;
+  const primaryPackageId = resolvedItems[0]?.packageId;
+  const matchedPkg = packages.find((p) => p.id === primaryPackageId);
+  const specificMinDp = matchedPkg && matchedPkg.downPaymentMin > 0 ? matchedPkg.downPaymentMin : 0;
+
+  const dpAmount = specificMinDp > 0 
+    ? Math.min(netTotal, specificMinDp) 
+    : Math.round((netTotal * defaultDpPercentage) / 100);
+  const dpPercentageLabel = specificMinDp > 0 
+    ? `Min. ${formatRupiah(specificMinDp)}` 
+    : `${defaultDpPercentage}%`;
   const amountDueNow = paymentPlan === 'full' ? netTotal : dpAmount;
   const remainingAmount = Math.max(0, netTotal - amountDueNow);
 
@@ -713,7 +726,11 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         reminderLogs: [],
       };
 
-      const staffAuthToken = getAuthToken();
+      const authToken = getAuthToken();
+      const authUser = getAuthUser();
+      const isStaffCaller = Boolean(
+        authUser && ['Super Admin', 'Owner', 'Admin'].includes(authUser.role)
+      );
       const orderCreatedTpl = getEffectiveTemplateForBooking(
         'order_created',
         settings,
@@ -721,9 +738,9 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         profile
       );
 
-      if (staffAuthToken && settings?.autoSendConfirmation && orderCreatedTpl.enabled) {
+      if (authToken && isStaffCaller && settings?.autoSendConfirmation && orderCreatedTpl.enabled) {
         const fonnteRes = await sendFonnteMessage(
-          staffAuthToken,
+          authToken,
           newBooking.clientPhone,
           orderCreatedTpl.rendered
         );
@@ -753,7 +770,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
 
       store.rememberRecentOrder(newBooking);
 
-      if (promoResult.appliedPromo && staffAuthToken) {
+      if (promoResult.appliedPromo && authToken && isStaffCaller) {
         const promo = promoResult.appliedPromo;
         store.updatePromotion({
           ...promo,
@@ -859,7 +876,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           <span>
             {paymentPlan === 'full'
               ? 'Bayar Lunas Sekarang (100%)'
-              : `Bayar DP Sekarang (${dpPercentage}%)`}
+              : `Bayar DP Sekarang (${dpPercentageLabel})`}
           </span>
           <span className="financial-amount text-sm font-semibold">
             {formatRupiah(amountDueNow)}
@@ -880,7 +897,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     cleanedTerms.length > 0
       ? cleanedTerms
       : [
-          `Pembayaran DP ${dpPercentage}% mengikat dan mengunci slot jadwal Anda di sistem kalender kami.`,
+          `Pembayaran DP (${dpPercentageLabel}) mengikat dan mengunci slot jadwal Anda di sistem kalender kami.`,
           'Pelunasan wajib dilakukan selambat-lambatnya H-3 sebelum hari pelaksanaan acara.',
           'Reschedule jadwal diperkenankan maksimal 1x hingga H-14 sebelum acara sesuai ketersediaan slot.',
         ];
@@ -1895,7 +1912,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                           />
                           <div className="min-w-0 flex-1">
                             <span className="text-xs font-semibold text-stone-900 block">
-                              Bayar DP ({dpPercentage}%)
+                              Bayar DP ({dpPercentageLabel})
                             </span>
                             <span className="text-sm financial-amount text-amber-800 font-semibold mt-0.5 block">
                               Bayar sekarang: {formatRupiah(dpAmount)}
@@ -1941,31 +1958,49 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                         Metode Pembayaran
                       </span>
 
-                      <div className="grid grid-cols-3 gap-2">
-                        {[
-                          { id: 'transfer_bank' as const, label: 'Transfer Bank', icon: Building2 },
-                          { id: 'virtual_account' as const, label: 'Virtual Account', icon: CreditCard },
-                          { id: 'qris' as const, label: 'QRIS', icon: QrCode },
-                        ].map((m) => {
-                          const Icon = m.icon;
-                          const active = paymentMethod === m.id;
+                      {(() => {
+                        const availableMethods = [
+                          ...(bankAccounts.length > 0 ? [
+                            { id: 'transfer_bank' as const, label: 'Transfer Bank', icon: Building2 },
+                            { id: 'virtual_account' as const, label: 'Virtual Account', icon: CreditCard },
+                          ] : []),
+                          ...(qrisAccounts.length > 0 ? [
+                            { id: 'qris' as const, label: 'QRIS', icon: QrCode },
+                          ] : []),
+                        ];
+
+                        if (availableMethods.length === 0) {
                           return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => setPaymentMethod(m.id)}
-                              className={`h-10 px-2.5 rounded-xl border text-[11px] sm:text-xs font-medium flex items-center justify-center gap-1.5 transition-all ${
-                                active
-                                  ? 'bg-stone-900 text-white border-stone-900 shadow-2xs'
-                                  : 'bg-white text-stone-700 border-stone-200 hover:border-stone-300'
-                              }`}
-                            >
-                              <Icon className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{m.label}</span>
-                            </button>
+                            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">
+                              Belum ada metode pembayaran aktif yang dikonfigurasi oleh admin.
+                            </div>
                           );
-                        })}
-                      </div>
+                        }
+
+                        return (
+                          <div className={`grid grid-cols-${Math.min(availableMethods.length, 3)} gap-2`}>
+                            {availableMethods.map((m) => {
+                              const Icon = m.icon;
+                              const active = paymentMethod === m.id;
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => setPaymentMethod(m.id)}
+                                  className={`h-10 px-2.5 rounded-xl border text-[11px] sm:text-xs font-medium flex items-center justify-center gap-1.5 transition-all ${
+                                    active
+                                      ? 'bg-stone-900 text-white border-stone-900 shadow-2xs'
+                                      : 'bg-white text-stone-700 border-stone-200 hover:border-stone-300'
+                                  }`}
+                                >
+                                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">{m.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
 
                       {/* Instruksi Metode Pembayaran Terpilih */}
                       {paymentMethod === 'transfer_bank' && (
@@ -2188,7 +2223,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                             >
                               Syarat &amp; Ketentuan Layanan
                             </button>{' '}
-                            mengenai ketentuan pembayaran DP ({dpPercentage}%), pelunasan, dan reschedule jadwal.
+                            mengenai ketentuan pembayaran DP ({dpPercentageLabel}), pelunasan, dan reschedule jadwal.
                           </span>
                         </div>
                       </label>

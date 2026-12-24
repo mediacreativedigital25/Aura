@@ -88,6 +88,8 @@ export type MessageTemplateKey =
   | 'reminder_h1'
   | 'reminder_h0'
   | 'event_completed_review'
+  | 'follow_up_dp'
+  | 'order_auto_cancelled'
   | 'tenant_created_credential'
   | 'user_created_credential';
 
@@ -458,6 +460,7 @@ export interface SeoConfig {
   description?: string;
   keywords?: string;
   ogImage?: string;
+  faviconUrl?: string;
 }
 
 export interface PlatformSeoConfig {
@@ -467,8 +470,25 @@ export interface PlatformSeoConfig {
   updatedBy?: string;
 }
 
+export interface LiveSalesNotificationConfig {
+  enabled: boolean;
+  sourceFilter: 'confirmed_only' | 'all_active';
+  nameFormat: 'first_name' | 'first_last_initial';
+}
+
+export interface PublicBookingProof {
+  id: string;
+  firstName: string;
+  lastInitial?: string;
+  packageId?: string;
+  serviceName: string;
+  createdAt: string;
+  isVerified: boolean;
+}
+
 export interface HomepageConfig {
   showClientAuth?: boolean;
+  liveSalesNotification?: LiveSalesNotificationConfig;
   seo?: SeoConfig;
   hero: {
     visible: boolean;
@@ -853,7 +873,7 @@ export interface ExpenseItem {
   amount: number;
   cashAccountId?: string;
   accountName?: string;
-  status: 'pending' | 'approved' | 'rejected' | 'paid';
+  status: 'pending' | 'approved' | 'rejected' | 'paid' | 'deleted';
   receiptUrl?: string; // upload bukti pengeluaran
   submittedBy?: string;
   submittedByRole?: string;
@@ -861,6 +881,9 @@ export interface ExpenseItem {
   approvedAt?: string;
   paidBy?: string;
   paidAt?: string;
+  deletedBy?: string;
+  deletedAt?: string;
+  deletedReason?: string;
   bankReference?: string;
   refundMethod?: 'Transfer Bank' | 'Tunai' | 'QRIS';
   isCancellationRefund?: boolean;
@@ -868,6 +891,9 @@ export interface ExpenseItem {
   linkedBookingCode?: string;
   refundTransactionId?: string;
   refundReceiptCode?: string;
+  cashTransactionId?: string;
+  reversalTransactionId?: string;
+  reversalReceiptCode?: string;
   createdAt: string;
 }
 

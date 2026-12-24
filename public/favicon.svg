@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#292524" />
+      <stop offset="100%" stop-color="#1C1917" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="112" y1="96" x2="400" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE68A" />
+      <stop offset="50%" stop-color="#D4AF37" />
+      <stop offset="100%" stop-color="#B48327" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bgGrad)" />
+  <rect x="28" y="28" width="456" height="456" rx="92" stroke="url(#goldGrad)" stroke-opacity="0.38" stroke-width="8" />
+  <path
+    d="M256 126L146 382H188L216 314H296L324 382H366L256 126ZM230 278L256 210L282 278H230Z"
+    fill="url(#goldGrad)"
+  />
+  <path
+    d="M372 114L381 139L406 148L381 157L372 182L363 157L338 148L363 139L372 114Z"
+    fill="#FDE68A"
+  />
+</svg>

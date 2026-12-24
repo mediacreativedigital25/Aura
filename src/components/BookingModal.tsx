@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { getAuthToken } from '../lib/authSession';
+import { getAuthToken, getAuthUser } from '../lib/authSession';
 import {
   ServicePackage,
   Booking,
@@ -794,14 +794,16 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
 
   const resetFormState = () => {
     const defaultEventName = activeEventTypes[0]?.name || 'Wedding';
+    const loggedAuth = getAuthUser();
+    const loggedClient = loggedAuth && loggedAuth.role === 'Client' ? loggedAuth : null;
     setStep(1);
     setIsServicePickerOpen(false);
-    setClientName('');
+    setClientName(loggedClient?.name || '');
     setPartnerName('');
     setParentsName('');
-    setClientPhone('');
+    setClientPhone(loggedClient?.whatsapp || '');
     setSocialMediaHandle('');
-    setClientEmail('');
+    setClientEmail(loggedClient?.email || '');
     setEventDate(preSelectedDate || new Date().toISOString().split('T')[0]);
     setAkadTime('08:00');
     setEventTime('06:00');
@@ -1128,7 +1130,11 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
       reminderLogs: [],
     };
 
-    const staffAuthToken = getAuthToken();
+    const authToken = getAuthToken();
+    const authUser = getAuthUser();
+    const isStaffCaller = Boolean(
+      authUser && ['Super Admin', 'Owner', 'Admin'].includes(authUser.role)
+    );
     const orderCreatedTpl = getEffectiveTemplateForBooking(
       'order_created',
       settings,
@@ -1136,9 +1142,9 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
       profile
     );
 
-    if (staffAuthToken && settings.autoSendConfirmation && orderCreatedTpl.enabled) {
+    if (authToken && isStaffCaller && settings.autoSendConfirmation && orderCreatedTpl.enabled) {
       const fonnteRes = await sendFonnteMessage(
-        staffAuthToken,
+        authToken,
         newBooking.clientPhone,
         orderCreatedTpl.rendered
       );
@@ -1182,7 +1188,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
       setIsSubmitting(false);
       return;
     }
-    if (promoResult.appliedPromo && staffAuthToken) {
+    if (promoResult.appliedPromo && authToken && isStaffCaller) {
       store.updatePromotion({
         ...promoResult.appliedPromo,
         usageCount: (promoResult.appliedPromo.usageCount || 0) + 1,

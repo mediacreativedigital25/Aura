@@ -86,6 +86,10 @@ import {
   type SeoInputProfile,
   type SeoInputHomepage,
 } from './src/lib/seo.ts';
+import {
+  DEFAULT_CHANGELOG_ENTRIES,
+  compareChangelogVersionsDesc,
+} from './src/data/changelogData.ts';
 import type {
   MessageTemplatesMap,
   ChangelogEntry,
@@ -2920,6 +2924,308 @@ async function startServer() {
 
   // --- PERSISTENT DATABASE STORE ROUTES (DIRECT SUPABASE ONLY) ---
 
+  const isCrRefundExpenseRecord = (exp?: Record<string, unknown> | null): boolean => {
+    if (!exp) return false;
+    return (
+      Boolean(exp.isCancellationRefund) ||
+      String(exp.expenseCode || '').trim().toUpperCase().startsWith('CR')
+    );
+  };
+
+  const buildLinkedExpenseTxId = (expenseId: string): string => `tx_exp_${expenseId}`;
+
+  const deleteSupabaseTxByIdAndTenant = async (
+    safeUrl: string,
+    apiKey: string,
+    txId: string,
+    tenantId: string
+  ): Promise<void> => {
+    const res = await fetch(
+      `${safeUrl}/rest/v1/mua_payment_transactions?id=eq.${encodeURIComponent(txId)}&tenant_id=eq.${encodeURIComponent(sanitizeTenantId(tenantId))}`,
+      {
+        method: 'DELETE',
+        headers: {
+          apikey: apiKey,
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error(`Gagal hapus transaksi kas expense (${res.status}): ${txt.slice(0, 140)}`);
+    }
+  };
+
+  const buildPaidExpenseCashTx = (
+    exp: Record<string, unknown>,
+    cashAccounts: Array<Record<string, unknown>>,
+    existingTx: Record<string, unknown> | undefined,
+    usedReceiptCodes: Set<string>,
+    nowIso: string
+  ): Record<string, unknown> | null => {
+    const expId = String(exp.id || '').trim();
+    const amount = Math.max(0, Math.round(Number(exp.amount) || 0));
+    if (!expId || amount <= 0 || isCrRefundExpenseRecord(exp) || exp.status !== 'paid') {
+      return null;
+    }
+    const requestedAccId = String(exp.cashAccountId || '').trim();
+    const requestedAccName = String(exp.accountName || '').trim().toLowerCase();
+    const matchedAcc =
+      (requestedAccId
+        ? cashAccounts.find((a) => String(a.id || '') === requestedAccId)
+        : undefined) ||
+      (requestedAccName
+        ? cashAccounts.find((a) => String(a.name || '').trim().toLowerCase() === requestedAccName)
+        : undefined) ||
+      cashAccounts[0];
+    if (!matchedAcc) return null;
+
+    const txId = buildLinkedExpenseTxId(expId);
+    let receiptCode = String(existingTx?.receiptCode || '').trim();
+    if (!receiptCode) {
+      const baseCode =
+        String(exp.expenseCode || '').trim() ||
+        `CE-${String(exp.date || nowIso.slice(0, 10)).replace(/-/g, '')}-${expId.slice(-4).toUpperCase()}`;
+      if (!usedReceiptCodes.has(baseCode)) {
+        receiptCode = baseCode;
+      } else {
+        const suffix =
+          expId.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase() ||
+          String(Date.now()).slice(-6);
+        let candidate = `${baseCode}-${suffix}`;
+        let counter = 1;
+        while (usedReceiptCodes.has(candidate)) {
+          candidate = `${baseCode}-${suffix}-${counter++}`;
+        }
+        receiptCode = candidate;
+      }
+    }
+    usedReceiptCodes.add(receiptCode);
+
+    const accType = String(matchedAcc.type || 'cash');
+    const method = accType === 'bank' ? 'Transfer Bank' : accType === 'qris' ? 'QRIS' : 'Tunai';
+    const title = String(exp.title || 'Claim Expense').trim();
+    const desc = String(exp.description || '').trim();
+    const codeLabel = String(exp.expenseCode || receiptCode).trim();
+    const notes = `${[title, desc].filter(Boolean).join(' — ')}${codeLabel ? ` (${codeLabel})` : ''}`;
+
+    return {
+      id: txId,
+      receiptCode,
+      date: /^\d{4}-\d{2}-\d{2}$/.test(String(exp.date || '').trim())
+        ? String(exp.date).trim()
+        : nowIso.slice(0, 10),
+      accountId: String(matchedAcc.id || ''),
+      accountName: String(matchedAcc.name || 'Kas'),
+      direction: 'out',
+      category: 'operasional',
+      amount,
+      method,
+      notes: notes.slice(0, 500),
+      verificationStatus: 'verified',
+      receiptUrl: sanitizeSafeDisplayUrl(exp.receiptUrl, { allowPdfDataUrl: false }),
+      submittedBy: exp.submittedBy ? String(exp.submittedBy) : undefined,
+      verifiedBy: exp.paidBy ? String(exp.paidBy) : exp.approvedBy ? String(exp.approvedBy) : undefined,
+      verifiedAt: exp.paidAt ? String(exp.paidAt) : nowIso,
+      createdAt: String(existingTx?.createdAt || exp.paidAt || exp.createdAt || nowIso),
+    };
+  };
+
+  const buildReversalExpenseTxId = (expenseId: string): string => `tx_exp_rev_${expenseId}`;
+
+  const buildReversalExpenseCashTx = (
+    exp: Record<string, unknown>,
+    origTx: Record<string, unknown>,
+    existingRevTx: Record<string, unknown> | undefined,
+    usedReceiptCodes: Set<string>,
+    nowIso: string
+  ): Record<string, unknown> | null => {
+    const expId = String(exp.id || '').trim();
+    const amount = Math.max(0, Math.round(Number(origTx.amount) || 0));
+    if (!expId || amount <= 0 || isCrRefundExpenseRecord(exp) || exp.status !== 'deleted') {
+      return null;
+    }
+
+    const revTxId = buildReversalExpenseTxId(expId);
+    let receiptCode = String(existingRevTx?.receiptCode || '').trim();
+    if (!receiptCode) {
+      const origCode = String(origTx.receiptCode || exp.expenseCode || expId.slice(-6).toUpperCase()).trim();
+      const baseCode = origCode.startsWith('RV-') ? origCode : `RV-${origCode}`;
+      if (!usedReceiptCodes.has(baseCode)) {
+        receiptCode = baseCode;
+      } else {
+        const suffix =
+          expId.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase() ||
+          String(Date.now()).slice(-6);
+        let candidate = `${baseCode}-${suffix}`;
+        let counter = 1;
+        while (usedReceiptCodes.has(candidate)) {
+          candidate = `${baseCode}-${suffix}-${counter++}`;
+        }
+        receiptCode = candidate;
+      }
+    }
+    usedReceiptCodes.add(receiptCode);
+
+    const deletedAt = typeof exp.deletedAt === 'string' && exp.deletedAt ? exp.deletedAt : nowIso;
+    const revDate = /^\d{4}-\d{2}-\d{2}/.test(deletedAt)
+      ? deletedAt.slice(0, 10)
+      : nowIso.slice(0, 10);
+    const title = String(exp.title || 'Claim Expense').trim();
+    const codeLabel = String(exp.expenseCode || origTx.receiptCode || '').trim();
+    const reason = String(exp.deletedReason || '').trim();
+    const notes =
+      `Reversal Hapus Claim Expense: ${title}` +
+      (codeLabel ? ` (${codeLabel})` : '') +
+      (reason ? ` — Alasan: ${reason}` : '');
+
+    return {
+      id: revTxId,
+      receiptCode,
+      date: revDate,
+      accountId: String(origTx.accountId || ''),
+      accountName: String(origTx.accountName || 'Kas'),
+      direction: 'in',
+      category: 'operasional',
+      amount,
+      method: String(origTx.method || 'Tunai'),
+      notes: notes.slice(0, 500),
+      verificationStatus: 'verified',
+      submittedBy: exp.deletedBy ? String(exp.deletedBy) : undefined,
+      verifiedBy: exp.deletedBy ? String(exp.deletedBy) : undefined,
+      verifiedAt: deletedAt,
+      createdAt: String(existingRevTx?.createdAt || deletedAt),
+    };
+  };
+
+  const syncPaidExpensesToLedger = async (
+    safeUrl: string,
+    serviceKey: string,
+    tid: string,
+    nextExpenses: Array<Record<string, unknown>>,
+    prevExpenses: Array<Record<string, unknown>>,
+    options?: { backfillMissingOnly?: boolean }
+  ): Promise<{
+    syncedExpenseTxs: Array<Record<string, unknown>>;
+    deletedExpenseTxIds: string[];
+  }> => {
+    const backfillOnly = Boolean(options?.backfillMissingOnly);
+    const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
+    const [cashRows, allTxCodes, tenantTxRows] = await Promise.all([
+      selectSupabaseTable(safeUrl, serviceKey, 'mua_cash_accounts', tenantFilter).catch(() => []),
+      selectSupabaseTable(safeUrl, serviceKey, 'mua_payment_transactions', 'select=id,receipt_code').catch(() => []),
+      selectSupabaseTable(safeUrl, serviceKey, 'mua_payment_transactions', tenantFilter).catch(() => []),
+    ]);
+
+    const cashAccounts = cashRows.map(mapRowToCashAccount) as Array<Record<string, unknown>>;
+    const existingTenantTxs = tenantTxRows.map(mapRowToTx) as Array<Record<string, unknown>>;
+    const existingTxById = new Map<string, Record<string, unknown>>();
+    for (const tx of existingTenantTxs) {
+      if (tx.id) existingTxById.set(String(tx.id), tx);
+    }
+    const usedReceiptCodes = new Set<string>();
+    for (const row of allTxCodes) {
+      if (row?.receipt_code) usedReceiptCodes.add(String(row.receipt_code).trim());
+    }
+
+    const nowIso = new Date().toISOString();
+    const toUpsert: Array<Record<string, unknown>> = [];
+    const desiredTxIds = new Set<string>();
+
+    for (const exp of nextExpenses) {
+      if (!exp || typeof exp !== 'object' || isCrRefundExpenseRecord(exp)) continue;
+      const expId = String(exp.id || '').trim();
+      if (!expId) continue;
+
+      if (exp.status === 'deleted') {
+        const origTxId = buildLinkedExpenseTxId(expId);
+        const origTx = existingTxById.get(origTxId);
+        if (origTx) {
+          // Preserve original cash-out tx permanently and emit balanced reversal cash-in tx
+          desiredTxIds.add(origTxId);
+          const revTxId = buildReversalExpenseTxId(expId);
+          desiredTxIds.add(revTxId);
+          const existingRevTx = existingTxById.get(revTxId);
+          if (!existingRevTx) {
+            const revBuilt = buildReversalExpenseCashTx(
+              exp,
+              origTx,
+              existingRevTx,
+              usedReceiptCodes,
+              nowIso
+            );
+            if (revBuilt) toUpsert.push(revBuilt);
+          }
+        }
+        continue;
+      }
+
+      if (exp.status !== 'paid') continue;
+
+      const txId = buildLinkedExpenseTxId(expId);
+      desiredTxIds.add(txId);
+      const existingTx = existingTxById.get(txId);
+      if (backfillOnly && existingTx) continue;
+
+      const built = buildPaidExpenseCashTx(exp, cashAccounts, existingTx, usedReceiptCodes, nowIso);
+      if (!built) continue;
+
+      const hasChanged =
+        !existingTx ||
+        existingTx.accountId !== built.accountId ||
+        existingTx.amount !== built.amount ||
+        existingTx.date !== built.date ||
+        existingTx.notes !== built.notes ||
+        existingTx.accountName !== built.accountName ||
+        existingTx.direction !== 'out' ||
+        existingTx.verificationStatus !== 'verified' ||
+        existingTx.receiptUrl !== built.receiptUrl;
+
+      if (hasChanged) {
+        toUpsert.push(built);
+      }
+    }
+
+    if (toUpsert.length > 0) {
+      await upsertSupabaseRows(
+        safeUrl,
+        serviceKey,
+        'mua_payment_transactions',
+        toUpsert.map((tx) => mapTxToRow(tx, tid))
+      );
+    }
+
+    const deletedExpenseTxIds: string[] = [];
+    if (!backfillOnly) {
+      const candidateDeleteIds = new Set<string>();
+      for (const exp of prevExpenses) {
+        if (!exp || typeof exp !== 'object' || isCrRefundExpenseRecord(exp)) continue;
+        const expId = String(exp.id || '').trim();
+        if (!expId) continue;
+        const txId = buildLinkedExpenseTxId(expId);
+        if (!desiredTxIds.has(txId) && existingTxById.has(txId)) {
+          candidateDeleteIds.add(txId);
+        }
+      }
+      for (const exp of nextExpenses) {
+        if (!exp || typeof exp !== 'object' || isCrRefundExpenseRecord(exp)) continue;
+        const expId = String(exp.id || '').trim();
+        if (!expId || exp.status === 'paid' || exp.status === 'deleted') continue;
+        const txId = buildLinkedExpenseTxId(expId);
+        if (existingTxById.has(txId)) {
+          candidateDeleteIds.add(txId);
+        }
+      }
+      for (const delId of candidateDeleteIds) {
+        await deleteSupabaseTxByIdAndTenant(safeUrl, serviceKey, delId, tid);
+        deletedExpenseTxIds.push(delId);
+      }
+    }
+
+    return { syncedExpenseTxs: toUpsert, deletedExpenseTxIds };
+  };
+
   app.get('/api/store/bootstrap', async (req: Request, res: Response) => {
     const authUser = await tryResolveAuthUser(req);
     const { effectiveTenant, effectiveTenantId, userMatchesDomain } = await resolveEffectiveTenant(
@@ -2941,7 +3247,7 @@ async function startServer() {
         tenantSuspended: true,
         tenant: tenantSummary,
         databaseError: 'Akun bisnis ini sedang dinonaktifkan sementara oleh pengelola platform.',
-        appVersion: 'V1.0.11',
+        appVersion: 'V1.0.12',
         data: {},
       });
       return;
@@ -2962,7 +3268,7 @@ async function startServer() {
         databaseError: isSuperAdminCaller
           ? 'Database Supabase belum terhubung di server (SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY belum diatur).'
           : 'Layanan sedang disiapkan. Silakan coba beberapa saat lagi.',
-        appVersion: 'V1.0.11',
+        appVersion: 'V1.0.12',
         globalDocumentTemplates,
         platformSeo,
         tenantDocumentTemplatesOverride: rawCfg.documentTemplatesOverride,
@@ -3007,12 +3313,66 @@ async function startServer() {
           )
         : [];
 
-      const appVersion =
+      const latestBuiltInVersion = DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.13';
+      const storedTopVersion =
         Array.isArray(integrations.changelogs) && integrations.changelogs[0]?.version
           ? String(integrations.changelogs[0].version).trim()
-          : 'V1.0.11';
+          : '';
+      const appVersion =
+        storedTopVersion &&
+        compareChangelogVersionsDesc(storedTopVersion, latestBuiltInVersion) <= 0
+          ? storedTopVersion
+          : latestBuiltInVersion;
 
       if (isStaff) {
+        // Automatic idempotent backfill for historical paid Claim Expenses missing linked cash ledger entries
+        try {
+          const staffExpenses = Array.isArray(db.expenses)
+            ? (db.expenses as Array<Record<string, unknown>>)
+            : [];
+          const staffTxs = Array.isArray(db.paymentTransactions)
+            ? (db.paymentTransactions as Array<Record<string, unknown>>)
+            : [];
+          const existingTxIdSet = new Set(staffTxs.map((t) => String(t?.id || '')));
+          const hasMissingPaidExpTx = staffExpenses.some((e) => {
+            if (!e || typeof e !== 'object' || isCrRefundExpenseRecord(e) || !e.id) return false;
+            const id = String(e.id);
+            const linkedId = buildLinkedExpenseTxId(id);
+            if (e.status === 'paid' && Number(e.amount) > 0 && !existingTxIdSet.has(linkedId)) {
+              return true;
+            }
+            if (
+              e.status === 'deleted' &&
+              existingTxIdSet.has(linkedId) &&
+              !existingTxIdSet.has(buildReversalExpenseTxId(id))
+            ) {
+              return true;
+            }
+            return false;
+          });
+          if (hasMissingPaidExpTx) {
+            const { syncedExpenseTxs } = await syncPaidExpensesToLedger(
+              creds.url,
+              creds.serviceKey,
+              effectiveTenantId,
+              staffExpenses,
+              [],
+              { backfillMissingOnly: true }
+            );
+            if (syncedExpenseTxs.length > 0) {
+              const merged = [...staffTxs];
+              for (const tx of syncedExpenseTxs) {
+                const idx = merged.findIndex((m) => String(m?.id || '') === String(tx.id));
+                if (idx >= 0) merged[idx] = tx;
+                else merged.unshift(tx);
+              }
+              db.paymentTransactions = merged;
+            }
+          }
+        } catch (backfillErr) {
+          console.error('[Expense Ledger Backfill]', backfillErr);
+        }
+
         res.json({
           roleScope: 'staff',
           databaseConnected: true,
@@ -3061,6 +3421,73 @@ async function startServer() {
           hasBlCode: Boolean(b.blCode),
         }));
 
+      const hpCfg =
+        db.homepageConfig && typeof db.homepageConfig === 'object'
+          ? (db.homepageConfig as Record<string, unknown>)
+          : {};
+      const liveCfg =
+        hpCfg.liveSalesNotification && typeof hpCfg.liveSalesNotification === 'object'
+          ? (hpCfg.liveSalesNotification as Record<string, unknown>)
+          : {};
+      const liveProofEnabled = liveCfg.enabled !== false;
+      const liveSourceFilter =
+        liveCfg.sourceFilter === 'all_active' ? 'all_active' : 'confirmed_only';
+      const liveNameFormat =
+        liveCfg.nameFormat === 'first_last_initial' ? 'first_last_initial' : 'first_name';
+
+      const liveBookingProofs = liveProofEnabled
+        ? [...allBookings]
+            .filter((b) => {
+              if (!b || typeof b !== 'object' || b.status === 'cancelled') return false;
+              const isVerified = Boolean(
+                b.blCode ||
+                  Number(b.dpPaid) > 0 ||
+                  b.status === 'confirmed' ||
+                  b.status === 'completed' ||
+                  b.status === 'reminder_sent'
+              );
+              return liveSourceFilter === 'all_active' || isVerified;
+            })
+            .sort((a, b) =>
+              String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+            )
+            .slice(0, 15)
+            .map((b, idx) => {
+              const parts = String(b.clientName || '').trim().split(/\s+/).filter(Boolean);
+              const firstName = parts[0] ? parts[0].slice(0, 24) : 'Pelanggan';
+              const lastPart = parts.length > 1 ? parts[parts.length - 1] : '';
+              const lastInitialMatch = lastPart.match(/[a-zA-Z0-9]/);
+              const lastInitial =
+                liveNameFormat === 'first_last_initial' && lastInitialMatch
+                  ? `${lastInitialMatch[0].toUpperCase()}.`
+                  : undefined;
+              const cartFirst =
+                Array.isArray(b.cartItems) && b.cartItems[0] && typeof b.cartItems[0] === 'object'
+                  ? (b.cartItems[0] as Record<string, unknown>)
+                  : undefined;
+              const packageId =
+                String(
+                  cartFirst?.packageId || b.decorPackageId || b.makeupPackageId || ''
+                ).trim() || undefined;
+              const isVerified = Boolean(
+                b.blCode ||
+                  Number(b.dpPaid) > 0 ||
+                  b.status === 'confirmed' ||
+                  b.status === 'completed' ||
+                  b.status === 'reminder_sent'
+              );
+              return {
+                id: `proof_${idx}_${String(b.createdAt || '').slice(0, 10)}`,
+                firstName,
+                ...(lastInitial ? { lastInitial } : {}),
+                ...(packageId ? { packageId } : {}),
+                serviceName: String(b.serviceName || 'Paket Layanan').trim(),
+                createdAt: String(b.createdAt || ''),
+                isVerified,
+              };
+            })
+        : [];
+
       const publicBankAccounts = Array.isArray(db.cashAccounts)
         ? (db.cashAccounts as Array<Record<string, unknown>>)
             .filter(
@@ -3103,6 +3530,7 @@ async function startServer() {
           cashAccounts: publicBankAccounts,
           bookings: isClient ? clientBookings : undefined,
           bookedSlots,
+          liveBookingProofs,
           updatedAt: db.updatedAt,
         },
       });
@@ -3207,7 +3635,8 @@ async function startServer() {
               rawStatus === 'pending' ||
               rawStatus === 'approved' ||
               rawStatus === 'rejected' ||
-              rawStatus === 'paid'
+              rawStatus === 'paid' ||
+              rawStatus === 'deleted'
                 ? rawStatus
                 : 'pending';
 
@@ -3224,6 +3653,11 @@ async function startServer() {
                   : new Date().toISOString();
 
             const prevIsRefund = Boolean(prev?.isCancellationRefund);
+            // Once soft-deleted, keep the record permanently immutable for audit trail
+            if (prev && prev.status === 'deleted') {
+              return prev;
+            }
+
             const refundMeta = prevIsRefund
               ? {
                   isCancellationRefund: true,
@@ -3252,9 +3686,27 @@ async function startServer() {
                 prev?.status === 'pending' ||
                 prev?.status === 'rejected' ||
                 prev?.status === 'approved' ||
-                prev?.status === 'paid'
+                prev?.status === 'paid' ||
+                prev?.status === 'deleted'
                   ? prev.status
                   : 'pending';
+              // Admin may soft-delete their own pending/rejected non-CR expense
+              const canAdminSoftDelete =
+                !prevIsRefund &&
+                Boolean(prev) &&
+                (prevStatus === 'pending' || prevStatus === 'rejected') &&
+                validStatus === 'deleted';
+              if (canAdminSoftDelete && prev) {
+                return {
+                  ...prev,
+                  status: 'deleted',
+                  deletedBy: String(req.authUser?.name || 'Admin').slice(0, 120),
+                  deletedAt: new Date().toISOString(),
+                  deletedReason: e.deletedReason
+                    ? String(e.deletedReason).trim().slice(0, 500)
+                    : undefined,
+                };
+              }
               const forcedStatus = prev ? prevStatus : 'pending';
               return {
                 id,
@@ -3283,17 +3735,45 @@ async function startServer() {
               };
             }
 
-            // Cancellation refund (CR) expenses can only be marked 'paid' via POST /api/expenses/:id/disburse-refund
+            // Cancellation refund (CR) expenses cannot be soft-deleted and can only be marked 'paid' via disburse-refund
+            if (!prevIsRefund && validStatus === 'deleted' && prev) {
+              const wasPaid = prev.status === 'paid';
+              return {
+                ...prev,
+                status: 'deleted',
+                deletedBy: String(req.authUser?.name || 'Owner').slice(0, 120),
+                deletedAt: new Date().toISOString(),
+                deletedReason: e.deletedReason
+                  ? String(e.deletedReason).trim().slice(0, 500)
+                  : undefined,
+                ...(wasPaid
+                  ? {
+                      cashTransactionId: String(
+                        prev.cashTransactionId || buildLinkedExpenseTxId(id)
+                      ),
+                      reversalTransactionId: buildReversalExpenseTxId(id),
+                    }
+                  : {}),
+              };
+            }
+
             const resolvedStatus =
-              prevIsRefund && validStatus === 'paid' && !prev?.refundTransactionId
-                ? prev?.status === 'rejected'
-                  ? 'rejected'
-                  : 'approved'
-                : prevIsRefund && prev?.status === 'paid' && validStatus !== 'paid'
-                  ? 'paid'
-                  : validStatus;
+              prevIsRefund && validStatus === 'deleted'
+                ? String(prev?.status || 'approved')
+                : prevIsRefund && validStatus === 'paid' && !prev?.refundTransactionId
+                  ? prev?.status === 'rejected'
+                    ? 'rejected'
+                    : 'approved'
+                  : prevIsRefund && prev?.status === 'paid' && validStatus !== 'paid'
+                    ? 'paid'
+                    : validStatus === 'deleted'
+                      ? 'pending'
+                      : validStatus;
             const wasApproved = prev?.status === 'approved' || prev?.status === 'paid';
             const isNowApproved = resolvedStatus === 'approved' || resolvedStatus === 'paid';
+            const isNowPaid = resolvedStatus === 'paid';
+            const linkedCashTxId =
+              !prevIsRefund && isNowPaid ? buildLinkedExpenseTxId(id) : undefined;
             return {
               id,
               expenseCode: String(
@@ -3337,6 +3817,22 @@ async function startServer() {
                 : resolvedStatus === 'rejected'
                   ? new Date().toISOString()
                   : undefined,
+              ...(!prevIsRefund && isNowPaid
+                ? {
+                    paidBy: String(
+                      (prev?.status === 'paid' ? prev?.paidBy : undefined) ||
+                        e.paidBy ||
+                        req.authUser?.name ||
+                        'Owner'
+                    ).slice(0, 120),
+                    paidAt: String(
+                      (prev?.status === 'paid' ? prev?.paidAt : undefined) ||
+                        e.paidAt ||
+                        new Date().toISOString()
+                    ).slice(0, 40),
+                    cashTransactionId: linkedCashTxId,
+                  }
+                : {}),
               ...refundMeta,
               createdAt,
             };
@@ -3346,10 +3842,24 @@ async function startServer() {
           const nextExpenses: Array<Record<string, unknown>> = [];
           const seenIds = new Set<string>();
 
+          // Always preserve soft-deleted expenses for immutable audit trail
+          for (const prev of existingExpenses) {
+            if (prev && prev.status === 'deleted' && prev.id) {
+              const pid = String(prev.id);
+              nextExpenses.push(prev);
+              seenIds.add(pid);
+            }
+          }
+
           if (!isApprover) {
             // Admin cannot edit or delete already approved/paid expenses
             for (const prev of existingExpenses) {
-              if (prev && (prev.status === 'approved' || prev.status === 'paid') && prev.id) {
+              if (
+                prev &&
+                (prev.status === 'approved' || prev.status === 'paid') &&
+                prev.id &&
+                !seenIds.has(String(prev.id))
+              ) {
                 const pid = String(prev.id);
                 nextExpenses.push(prev);
                 seenIds.add(pid);
@@ -3370,6 +3880,29 @@ async function startServer() {
           }
 
           patch.expenses = nextExpenses;
+
+          const { counts } = await pushStoreToSupabase(creds.url, creds.serviceKey, patch, tid);
+          let syncedExpenseTxs: Array<Record<string, unknown>> = [];
+          let deletedExpenseTxIds: string[] = [];
+          if (isApprover) {
+            const syncResult = await syncPaidExpensesToLedger(
+              creds.url,
+              creds.serviceKey,
+              tid,
+              nextExpenses,
+              existingExpenses
+            );
+            syncedExpenseTxs = syncResult.syncedExpenseTxs;
+            deletedExpenseTxIds = syncResult.deletedExpenseTxIds;
+          }
+          res.json({
+            ok: true,
+            updatedAt: new Date().toISOString(),
+            counts,
+            syncedExpenseTxs,
+            deletedExpenseTxIds,
+          });
+          return;
         }
 
         const { counts } = await pushStoreToSupabase(creds.url, creds.serviceKey, patch, tid);
@@ -3468,14 +4001,27 @@ async function startServer() {
     const rawCartItems = Array.isArray(booking.cartItems)
       ? (booking.cartItems as Array<Record<string, unknown>>)
           .slice(0, 30)
-          .map((item) => ({
-            packageId: String(item.packageId || '').slice(0, 80),
-            name: String(item.name || '').trim().slice(0, 160),
-            division: String(item.division || 'general').trim().slice(0, 60),
-            unitPrice: Math.max(0, Number(item.unitPrice) || 0),
-            quantity: Math.max(1, Math.min(99, Number(item.quantity) || 1)),
-            subtotal: Math.max(0, Number(item.subtotal) || 0),
-          }))
+          .map((item) => {
+            const rawAddons = Array.isArray(item.addons)
+              ? (item.addons as Array<Record<string, unknown>>)
+                  .slice(0, 30)
+                  .map((a) => ({
+                    id: String(a.id || '').trim().slice(0, 80),
+                    name: String(a.name || '').trim().slice(0, 120),
+                    price: Math.max(0, Number(a.price) || 0),
+                  }))
+                  .filter((a) => a.name)
+              : undefined;
+            return {
+              packageId: String(item.packageId || '').slice(0, 80),
+              name: String(item.name || '').trim().slice(0, 160),
+              division: String(item.division || 'general').trim().slice(0, 60),
+              unitPrice: Math.max(0, Number(item.unitPrice) || 0),
+              quantity: Math.max(1, Math.min(99, Number(item.quantity) || 1)),
+              subtotal: Math.max(0, Number(item.subtotal) || 0),
+              ...(rawAddons && rawAddons.length > 0 ? { addons: rawAddons } : {}),
+            };
+          })
       : undefined;
 
     const validPaymentPlan =
@@ -3484,9 +4030,11 @@ async function startServer() {
         : 'dp';
 
     const validPaymentMethod =
+      booking.paymentMethod === 'transfer_bank' ||
+      booking.paymentMethod === 'virtual_account' ||
+      booking.paymentMethod === 'qris' ||
       booking.paymentMethod === 'transfer' ||
-      booking.paymentMethod === 'cash' ||
-      booking.paymentMethod === 'qris'
+      booking.paymentMethod === 'cash'
         ? booking.paymentMethod
         : undefined;
 
@@ -3587,10 +4135,17 @@ async function startServer() {
       hairOrHijabStyle: booking.hairOrHijabStyle
         ? String(booking.hairOrHijabStyle).trim().slice(0, 160)
         : undefined,
+      skinNotes: booking.skinNotes ? String(booking.skinNotes).trim().slice(0, 500) : undefined,
       lookReferenceUrl: sanitizeSafeDisplayUrl(booking.lookReferenceUrl),
       paymentReceiptUrl: sanitizeSafeDisplayUrl(booking.paymentReceiptUrl, {
         allowPdfDataUrl: false,
       }),
+      paymentReceiptDate: sanitizeSafeDisplayUrl(booking.paymentReceiptUrl, {
+        allowPdfDataUrl: false,
+      })
+        ? new Date().toISOString()
+        : undefined,
+      termsAccepted: Boolean(booking.termsAccepted),
       subtotalPrice:
         booking.subtotalPrice !== undefined && booking.subtotalPrice !== null
           ? Math.max(0, Number(booking.subtotalPrice) || 0)
@@ -3626,22 +4181,59 @@ async function startServer() {
     const tid = domainTenant.id;
 
     try {
-      const [integrations, configRows, packageRows, resolvedFonnte] = await Promise.all([
-        readIntegrationConfig(tid),
-        selectSupabaseTable(
-          creds.url,
-          creds.serviceKey,
-          'mua_atelier_config',
-          `id=eq.${encodeURIComponent(tid)}&select=*`
-        ).catch(() => []),
-        selectSupabaseTable(
-          creds.url,
-          creds.serviceKey,
-          'mua_packages',
-          `tenant_id=eq.${encodeURIComponent(tid)}&select=id,price`
-        ).catch(() => []),
-        resolveEffectiveFonnteToken(tid),
-      ]);
+      const targetEventDate = String(sanitizedBooking.eventDate || '').trim();
+      const [integrations, configRows, packageRows, scheduleRows, dateBookingRows, resolvedFonnte] =
+        await Promise.all([
+          readIntegrationConfig(tid),
+          selectSupabaseTable(
+            creds.url,
+            creds.serviceKey,
+            'mua_atelier_config',
+            `id=eq.${encodeURIComponent(tid)}&select=*`
+          ).catch(() => []),
+          selectSupabaseTable(
+            creds.url,
+            creds.serviceKey,
+            'mua_packages',
+            `tenant_id=eq.${encodeURIComponent(tid)}&select=id,price`
+          ).catch(() => []),
+          selectSupabaseTable(
+            creds.url,
+            creds.serviceKey,
+            'mua_schedule_blocks',
+            `tenant_id=eq.${encodeURIComponent(tid)}&date=eq.${encodeURIComponent(targetEventDate)}&select=date,reason,is_full_day_blocked`
+          ).catch(() => []),
+          selectSupabaseTable(
+            creds.url,
+            creds.serviceKey,
+            'mua_bookings',
+            `tenant_id=eq.${encodeURIComponent(tid)}&event_date=eq.${encodeURIComponent(targetEventDate)}&select=id,status`
+          ).catch(() => []),
+          resolveEffectiveFonnteToken(tid),
+        ]);
+
+      const blockedDateRow = scheduleRows.find(
+        (s) => String(s.date || '') === targetEventDate && s.is_full_day_blocked !== false
+      );
+      if (blockedDateRow) {
+        const blockReason = blockedDateRow.reason
+          ? ` (${String(blockedDateRow.reason).trim()})`
+          : '';
+        res.status(409).json({
+          error: `Tanggal ${targetEventDate} tidak tersedia karena ditutup oleh studio${blockReason}. Silakan pilih tanggal lain.`,
+        });
+        return;
+      }
+
+      const activeDateSlots = dateBookingRows.filter(
+        (b) => String(b.status || '').toLowerCase() !== 'cancelled'
+      );
+      if (activeDateSlots.length >= 2) {
+        res.status(409).json({
+          error: `Kuota jadwal pada tanggal ${targetEventDate} sudah penuh (maks. 2 sesi). Silakan pilih tanggal lain.`,
+        });
+        return;
+      }
 
       // Server-side catalog price floor so clients cannot spoof package prices to Rp 0
       const packagePriceMap = new Map<string, number>();
@@ -3659,10 +4251,14 @@ async function startServer() {
             const pkgId = String(item.packageId || '').trim();
             const catalogPrice = packagePriceMap.get(pkgId);
             const qty = Math.max(1, Math.min(99, Number(item.quantity) || 1));
-            const unitPrice =
-              catalogPrice !== undefined
-                ? Math.max(catalogPrice, Math.round(Number(item.unitPrice) || 0))
-                : Math.max(0, Math.round(Number(item.unitPrice) || 0));
+            const addonsSum = Array.isArray(item.addons)
+              ? (item.addons as Array<Record<string, unknown>>).reduce(
+                  (s, a) => s + Math.max(0, Number(a.price) || 0),
+                  0
+                )
+              : 0;
+            const unitFloor = (catalogPrice !== undefined ? catalogPrice : 0) + addonsSum;
+            const unitPrice = Math.max(unitFloor, Math.round(Number(item.unitPrice) || 0));
             return {
               ...item,
               unitPrice,
@@ -4500,18 +5096,9 @@ async function startServer() {
       return;
     }
 
-    const serverReviewId = `review-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
-    const sanitizedReview: Record<string, unknown> = {
-      id: serverReviewId,
-      clientName: String(review.clientName).trim().slice(0, 100),
-      eventType: String(review.eventType || 'Layanan Rias').trim().slice(0, 80),
-      rating: Math.min(5, Math.max(1, Number(review.rating || 5))),
-      comment: String(review.comment).trim().slice(0, 1000),
-      eventDate: review.eventDate ? String(review.eventDate).trim().slice(0, 20) : '',
-      clientPhoto: sanitizeSafeDisplayUrl(review.clientPhoto),
-      isPublished: true,
-      createdAt: new Date().toISOString(),
-    };
+    const rawBookingCode = review.verifiedBookingCode
+      ? String(review.verifiedBookingCode).trim().toUpperCase().slice(0, 60)
+      : '';
 
     try {
       const domainTenant = await resolveDomainTenant(req);
@@ -4519,10 +5106,51 @@ async function startServer() {
         res.status(403).json({ error: 'Layanan bisnis ini sedang dinonaktifkan sementara.' });
         return;
       }
+
+      let verifiedCode: string | undefined;
+      if (rawBookingCode) {
+        const bookingRows = await selectSupabaseTable(
+          creds.url,
+          creds.serviceKey,
+          'mua_bookings',
+          `tenant_id=eq.${encodeURIComponent(domainTenant.id)}&select=status,booking_code,so_code,in_code,bl_code`
+        ).catch(() => []);
+        const matchedBooking = bookingRows.find((b) => {
+          if (String(b.status || '').toLowerCase() === 'cancelled') return false;
+          const codes = [b.so_code, b.booking_code, b.in_code, b.bl_code]
+            .filter(Boolean)
+            .map((c) => String(c).trim().toUpperCase());
+          return codes.includes(rawBookingCode);
+        });
+        if (matchedBooking) {
+          verifiedCode = rawBookingCode;
+        }
+      }
+
+      const serverReviewId = `review-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+      const isPublished = Boolean(verifiedCode);
+      const sanitizedReview: Record<string, unknown> = {
+        id: serverReviewId,
+        clientName: String(review.clientName).trim().slice(0, 100),
+        eventType: String(review.eventType || 'Layanan Rias').trim().slice(0, 80),
+        rating: Math.min(5, Math.max(1, Number(review.rating || 5))),
+        comment: String(review.comment).trim().slice(0, 1000),
+        eventDate: review.eventDate ? String(review.eventDate).trim().slice(0, 20) : '',
+        clientPhoto: sanitizeSafeDisplayUrl(review.clientPhoto),
+        ...(verifiedCode ? { verifiedBookingCode: verifiedCode } : {}),
+        isPublished,
+        createdAt: new Date().toISOString(),
+      };
+
       await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_reviews', [
         mapReviewToRow(sanitizedReview, domainTenant.id),
       ]);
-      res.status(201).json({ ok: true });
+      res.status(201).json({
+        ok: true,
+        isPublished,
+        requiresModeration: !isPublished,
+        verified: Boolean(verifiedCode),
+      });
     } catch (err: unknown) {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Gagal menyimpan ulasan ke database.',
@@ -4867,16 +5495,34 @@ async function startServer() {
               ? 'dp_paid'
               : 'unpaid';
 
+          let nextInCode = matchedBooking.inCode ? String(matchedBooking.inCode) : '';
+          let nextInCreatedAt = matchedBooking.inCreatedAt;
           let nextBlCode = matchedBooking.blCode ? String(matchedBooking.blCode) : '';
           let nextStatus = String(matchedBooking.status || 'pending');
           let nextSoConfirmedAt = matchedBooking.soConfirmedAt;
           let nextBlConfirmedAt = matchedBooking.blConfirmedAt;
 
-          // Auto-issue BL & upgrade pending -> confirmed when first payment is approved
+          // Auto-issue IN & BL & upgrade pending -> confirmed when first payment is approved (SO -> IN -> BL)
           if (action === 'verify' && verifiedIncomingTotal > 0) {
+            const tCode = normalizeTenantCode(String(tenantRows[0]?.tenant_code || '01')) || '01';
+            const ym = nowIso.slice(0, 7).replace('-', '');
+            if (!nextInCode) {
+              const inRegex =
+                tCode === '01'
+                  ? new RegExp(`^IN(?:01)?${ym}(\\d{4,})$`)
+                  : new RegExp(`^IN${tCode}${ym}(\\d{4,})$`);
+              let maxInSeq = 0;
+              for (const b of bookings) {
+                const m = String(b.inCode || '').trim().match(inRegex);
+                if (m) {
+                  const seq = parseInt(m[1], 10);
+                  if (!Number.isNaN(seq) && seq > maxInSeq) maxInSeq = seq;
+                }
+              }
+              nextInCode = `IN${tCode}${ym}${String(maxInSeq + 1).padStart(4, '0')}`;
+              nextInCreatedAt = nowIso;
+            }
             if (!nextBlCode) {
-              const tCode = normalizeTenantCode(String(tenantRows[0]?.tenant_code || '01')) || '01';
-              const ym = nowIso.slice(0, 7).replace('-', '');
               const blRegex =
                 tCode === '01'
                   ? new RegExp(`^BL(?:01)?${ym}(\\d{4,})$`)
@@ -4904,6 +5550,8 @@ async function startServer() {
             dpPaid: verifiedIncomingTotal,
             paymentStatus: nextPaymentStatus,
             status: nextStatus,
+            inCode: nextInCode || matchedBooking.inCode,
+            inCreatedAt: nextInCreatedAt || matchedBooking.inCreatedAt,
             blCode: nextBlCode || matchedBooking.blCode,
             soConfirmedAt: nextSoConfirmedAt,
             blConfirmedAt: nextBlConfirmedAt,
@@ -5339,8 +5987,8 @@ async function startServer() {
             creds.url,
             creds.serviceKey,
             'mua_atelier_config',
-            `id=eq.${encodeURIComponent(tid)}&select=profile,integration_config`
-          ).catch(() => []),
+            `id=eq.${encodeURIComponent(tid)}&select=profile,homepage_config,integration_config`
+          ),
           selectSupabaseTable(
             creds.url,
             creds.serviceKey,
@@ -5552,10 +6200,24 @@ async function startServer() {
               expenses: nextExpenses,
             },
           };
+          const existingConfigRow =
+            configRows[0] && typeof configRows[0] === 'object'
+              ? (configRows[0] as Record<string, unknown>)
+              : {};
+          const safeProfile =
+            existingConfigRow.profile && typeof existingConfigRow.profile === 'object'
+              ? existingConfigRow.profile
+              : { atelierName };
+          const safeHomepageConfig =
+            existingConfigRow.homepage_config && typeof existingConfigRow.homepage_config === 'object'
+              ? existingConfigRow.homepage_config
+              : {};
           await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_atelier_config', [
             {
               id: tid,
               tenant_id: sanitizeTenantId(tid),
+              profile: safeProfile,
+              homepage_config: safeHomepageConfig,
               integration_config: nextCfg,
               updated_at: nowIso,
             },
@@ -5709,7 +6371,7 @@ async function startServer() {
             creds.url,
             creds.serviceKey,
             'mua_atelier_config',
-            `id=eq.${encodeURIComponent(tid)}&select=profile,integration_config`
+            `id=eq.${encodeURIComponent(tid)}&select=profile,homepage_config,integration_config`
           ),
           selectSupabaseTable(creds.url, creds.serviceKey, 'mua_cash_accounts', tenantFilter).catch(() => []),
           selectSupabaseTable(creds.url, creds.serviceKey, 'mua_payment_transactions', tenantFilter),
@@ -5852,10 +6514,24 @@ async function startServer() {
           refundReceiptCode,
         };
         const nextExpenses = expenses.map((e, idx) => (idx === targetIdx ? updatedExpense : e));
+        const existingConfigRow =
+          configRows[0] && typeof configRows[0] === 'object'
+            ? (configRows[0] as Record<string, unknown>)
+            : {};
+        const safeProfile =
+          existingConfigRow.profile && typeof existingConfigRow.profile === 'object'
+            ? existingConfigRow.profile
+            : { atelierName: String(tenantRows[0]?.name || 'Aura Atelier Makeup') };
+        const safeHomepageConfig =
+          existingConfigRow.homepage_config && typeof existingConfigRow.homepage_config === 'object'
+            ? existingConfigRow.homepage_config
+            : {};
         await upsertSupabaseRows(creds.url, creds.serviceKey, 'mua_atelier_config', [
           {
             id: tid,
             tenant_id: sanitizeTenantId(tid),
+            profile: safeProfile,
+            homepage_config: safeHomepageConfig,
             integration_config: {
               ...existingCfg,
               catalogMeta: {

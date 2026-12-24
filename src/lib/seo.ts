@@ -34,6 +34,7 @@ export interface SeoInputHomepage {
     description?: string;
     keywords?: string;
     ogImage?: string;
+    faviconUrl?: string;
   };
 }
 
@@ -48,6 +49,7 @@ export interface ResolvedSeoMeta {
   keywords: string;
   siteName: string;
   ogImage: string;
+  faviconUrl: string;
   canonicalUrl: string;
   robots: string;
   locale: string;
@@ -88,6 +90,18 @@ export function sanitizeAbsoluteShareImageUrl(
   } catch {
     return '';
   }
+}
+
+export function sanitizeFaviconUrl(
+  rawUrl: unknown,
+  origin?: string
+): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (trimmed === '/favicon.svg') {
+    return origin ? `${origin.replace(/\/+$/, '')}/favicon.svg` : '/favicon.svg';
+  }
+  return sanitizeAbsoluteShareImageUrl(trimmed, origin);
 }
 
 export function resolveRobotsForPath(pathname: string): string {
@@ -173,6 +187,18 @@ export function resolveTenantSeoMeta(params: {
     }
   }
 
+  let faviconUrl = '';
+  for (const candidate of [seo.faviconUrl, profile.brandLogo, '/favicon.svg']) {
+    const safeIcon = sanitizeFaviconUrl(candidate, origin);
+    if (safeIcon) {
+      faviconUrl = safeIcon;
+      break;
+    }
+  }
+  if (!faviconUrl) {
+    faviconUrl = origin ? `${origin}/favicon.svg` : '/favicon.svg';
+  }
+
   const normalizedPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
   const canonicalUrl = origin ? `${origin}${normalizedPath === '/' ? '/' : normalizedPath}` : normalizedPath;
 
@@ -182,6 +208,7 @@ export function resolveTenantSeoMeta(params: {
     keywords,
     siteName,
     ogImage,
+    faviconUrl,
     canonicalUrl,
     robots: resolveRobotsForPath(normalizedPath),
     locale: 'id_ID',
@@ -268,17 +295,28 @@ export function injectSeoIntoHtml(
   const safeCanonical = escapeHtmlAttr(meta.canonicalUrl);
   const safeRobots = escapeHtmlAttr(meta.robots);
   const safeOgImage = meta.ogImage ? escapeHtmlAttr(meta.ogImage) : '';
+  const safeFavicon = escapeHtmlAttr(meta.faviconUrl || '/favicon.svg');
   const safeKeywords = meta.keywords ? escapeHtmlAttr(meta.keywords) : '';
+  const iconTypeAttr = /\.svg($|\?)/i.test(meta.faviconUrl || '')
+    ? ' type="image/svg+xml"'
+    : /\.webp($|\?)/i.test(meta.faviconUrl || '')
+      ? ' type="image/webp"'
+      : /\.png($|\?)/i.test(meta.faviconUrl || '')
+        ? ' type="image/png"'
+        : '';
 
-  // Remove existing SEO/OG/Twitter/JSON-LD tags we replace
+  // Remove existing SEO/OG/Twitter/JSON-LD/Favicon tags we replace
   out = out.replace(/<title>[\s\S]*?<\/title>/i, '');
   out = out.replace(/<meta\s+[^>]*name=["'](?:description|keywords|robots|twitter:[^"']+)["'][^>]*>\s*/gi, '');
   out = out.replace(/<meta\s+[^>]*property=["']og:[^"']+["'][^>]*>\s*/gi, '');
-  out = out.replace(/<link\s+[^>]*rel=["']canonical["'][^>]*>\s*/gi, '');
+  out = out.replace(/<link\s+[^>]*rel=["'](?:canonical|icon|shortcut icon|apple-touch-icon)["'][^>]*>\s*/gi, '');
   out = out.replace(/<script\s+[^>]*id=["']app-json-ld["'][^>]*>[\s\S]*?<\/script>\s*/gi, '');
 
   const tags = [
     `<title>${safeTitle}</title>`,
+    `<link rel="icon"${iconTypeAttr} href="${safeFavicon}" />`,
+    `<link rel="shortcut icon" href="${safeFavicon}" />`,
+    `<link rel="apple-touch-icon" href="${safeFavicon}" />`,
     `<meta name="description" content="${safeDesc}" />`,
     safeKeywords ? `<meta name="keywords" content="${safeKeywords}" />` : '',
     `<meta name="robots" content="${safeRobots}" />`,

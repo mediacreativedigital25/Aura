@@ -10,7 +10,7 @@ interface ReviewsSectionProps {
   eventTypes?: EventTypeItem[];
   onSubmitReview: (
     review: Omit<ClientReview, 'id' | 'createdAt' | 'isPublished'>
-  ) => void | boolean | Promise<boolean>;
+  ) => void | boolean | 'published' | 'moderated' | Promise<boolean | 'published' | 'moderated'>;
 }
 
 export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
@@ -32,7 +32,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
   const [comment, setComment] = useState('');
   const [eventDate, setEventDate] = useState('');
   const [bookingCode, setBookingCode] = useState('');
-  const [submittedToast, setSubmittedToast] = useState(false);
+  const [submittedToast, setSubmittedToast] = useState<null | 'published' | 'moderated'>(null);
   const [submitError, setSubmitError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -107,11 +107,11 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
       }
 
       setModalOpen(false);
-      setSubmittedToast(true);
+      setSubmittedToast(saved === 'moderated' ? 'moderated' : 'published');
       setClientName('');
       setComment('');
       setBookingCode('');
-      setTimeout(() => setSubmittedToast(false), 5000);
+      setTimeout(() => setSubmittedToast(null), 6000);
     } catch {
       setSubmitError('Terjadi kesalahan saat mengirim ulasan. Silakan coba lagi.');
     } finally {
@@ -185,7 +185,11 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
         {submittedToast && (
           <div className="mb-4 px-3.5 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
             <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Terima kasih! Ulasan Anda telah berhasil disimpan dan langsung ditambahkan ke galeri testimoni.</span>
+            <span>
+              {submittedToast === 'moderated'
+                ? 'Terima kasih! Ulasan Anda berhasil diterima dan sedang menunggu moderasi admin sebelum ditampilkan di halaman publik.'
+                : 'Terima kasih! Ulasan terverifikasi Anda telah berhasil disimpan dan langsung ditampilkan ke galeri testimoni.'}
+            </span>
           </div>
         )}
 

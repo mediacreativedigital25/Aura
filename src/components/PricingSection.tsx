@@ -419,11 +419,15 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
                         </span>
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] sm:text-xs text-stone-500">
-                        <span className="flex items-center gap-1">
-                          <Clock className="w-3 h-3 shrink-0" />
-                          <span>{pkg.durationHours} jam</span>
-                        </span>
-                        <span aria-hidden="true">·</span>
+                        {pkg.durationHours > 0 && (
+                          <>
+                            <span className="flex items-center gap-1">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              <span>{pkg.durationHours} jam</span>
+                            </span>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        )}
                         <span>DP {formatRupiah(pkg.downPaymentMin)}</span>
                       </div>
                     </div>
@@ -546,8 +550,12 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
                   </span>
                   <span aria-hidden="true">·</span>
                   <span>{getEventLabel(detailPkg.category)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{detailPkg.durationHours} jam layanan</span>
+                  {detailPkg.durationHours > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{detailPkg.durationHours} jam layanan</span>
+                    </>
+                  )}
                 </div>
                 <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
                   <h3

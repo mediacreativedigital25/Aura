@@ -5,6 +5,7 @@ import {
   MUAProfile,
   RecentOrderSummary,
   ServiceCategoryItem,
+  ServicePackage,
 } from '../types/mua';
 import {
   formatRupiah,
@@ -48,6 +49,7 @@ import {
 
 interface OrderTrackingPageProps {
   profile: MUAProfile;
+  packages?: ServicePackage[];
   cashAccounts?: CashBankAccount[];
   recentOrders?: RecentOrderSummary[];
   serviceCategories?: ServiceCategoryItem[];
@@ -62,6 +64,7 @@ type DetailTab = 'payment' | 'summary' | 'status';
 
 export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
   profile,
+  packages = [],
   cashAccounts = [],
   recentOrders = [],
   serviceCategories = [],
@@ -126,11 +129,33 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
   }>({ type: null, message: '' });
   const [copiedBankId, setCopiedBankId] = useState<string | null>(null);
 
+  const resolveBookingDpPolicy = (b: Booking) => {
+    const total = b.totalPrice || 0;
+    const defaultDpPct = profile.dpPercentage || 30;
+    const catalog = packages.length > 0 ? packages : store.getPackages();
+    const pkgIdCandidates = [
+      b.cartItems?.[0]?.packageId,
+      b.decorPackageId,
+      b.serviceId,
+    ].filter((v): v is string => Boolean(v));
+    const matchedPkg =
+      catalog.find((p) => pkgIdCandidates.includes(p.id)) ||
+      catalog.find((p) => p.name && b.serviceName?.toLowerCase().includes(p.name.toLowerCase()));
+    const specificMinDp = matchedPkg && matchedPkg.downPaymentMin > 0 ? matchedPkg.downPaymentMin : 0;
+    const dpTarget =
+      specificMinDp > 0
+        ? Math.min(total, specificMinDp)
+        : Math.round((total * defaultDpPct) / 100);
+    const dpLabel =
+      specificMinDp > 0 ? `Min. ${formatRupiah(dpTarget)}` : `${defaultDpPct}%`;
+    return { dpTarget, dpLabel, isSpecificPackageDp: specificMinDp > 0, defaultDpPct };
+  };
+
   const initDefaultPayInputs = (b: Booking) => {
     const total = b.totalPrice || 0;
     const paid = b.dpPaid || 0;
     const remaining = Math.max(0, total - paid);
-    const dpTarget = Math.round((total * (profile.dpPercentage || 30)) / 100);
+    const { dpTarget } = resolveBookingDpPolicy(b);
     const suggested = b.paymentPlan === 'full' ? remaining : paid > 0 ? remaining : Math.min(remaining, dpTarget);
     setPayAmountInput(String(Math.max(0, suggested)));
     setPayCategoryInput(b.paymentPlan === 'full' || (paid > 0 && suggested >= remaining) ? 'pelunasan' : 'dp');
@@ -298,13 +323,13 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
     const totalBill = activeBooking.totalPrice || 0;
     const paidSoFar = activeBooking.dpPaid || 0;
     const remainingBill = Math.max(0, totalBill - paidSoFar);
-    const dpPct = profile.dpPercentage || 30;
-    const minDpRequired = Math.min(remainingBill, Math.round((totalBill * dpPct) / 100));
+    const { dpTarget, dpLabel } = resolveBookingDpPolicy(activeBooking);
+    const minDpRequired = Math.min(remainingBill, dpTarget);
 
     if (paidSoFar === 0 && remainingBill > 0 && numericAmount < minDpRequired) {
       setUploadStatus({
         type: 'error',
-        message: `Pembayaran pertama minimal DP ${dpPct}% (${formatRupiah(minDpRequired)}). Setelah DP terverifikasi, sisa tagihan dapat dicicil bebas.`,
+        message: `Pembayaran pertama minimal DP (${dpLabel}: ${formatRupiah(minDpRequired)}). Setelah DP terverifikasi, sisa tagihan dapat dicicil bebas.`,
       });
       return;
     }
@@ -368,6 +393,10 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
   };
 
   const dpPercentage = profile.dpPercentage || 30;
+  const activeDpPolicy = useMemo(
+    () => (activeBooking ? resolveBookingDpPolicy(activeBooking) : { dpTarget: 0, dpLabel: `${dpPercentage}%`, isSpecificPackageDp: false, defaultDpPct: dpPercentage }),
+    [activeBooking, packages, dpPercentage]
+  );
 
   const sortedPaymentHistory = useMemo(
     () => sortByNewestCodeOrDate(paymentHistory, (item) => item.receiptCode),
@@ -378,7 +407,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
     if (!activeBooking) return null;
     const total = activeBooking.totalPrice || 0;
     const paid = activeBooking.dpPaid || 0;
-    const dpTarget = Math.round((total * dpPercentage) / 100);
+    const dpTarget = activeDpPolicy.dpTarget;
     const isFullPlan = activeBooking.paymentPlan === 'full';
     const initialTransferTarget = isFullPlan ? total : dpTarget;
     const remaining = Math.max(0, total - paid);
@@ -396,6 +425,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
       total,
       paid,
       dpTarget,
+      dpLabel: activeDpPolicy.dpLabel,
       isFullPlan,
       initialTransferTarget,
       remaining,
@@ -406,7 +436,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
       lastVerifiedPayment: verifiedItems[0] || null,
       lastPendingPayment: pendingItems[0] || null,
     };
-  }, [activeBooking, dpPercentage, sortedPaymentHistory]);
+  }, [activeBooking, activeDpPolicy, sortedPaymentHistory]);
 
   const timelineSteps = useMemo(() => {
     if (!activeBooking || !paymentSummary) return [];
@@ -895,7 +925,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                       <span className="text-xs font-medium text-stone-600 block">
                         {paymentSummary.isFullPlan
                           ? 'Target Pembayaran Lunas (100%)'
-                          : `Nominal Uang Muka / DP (${dpPercentage}%)`}
+                          : `Nominal Uang Muka / DP (${paymentSummary.dpLabel})`}
                       </span>
                       <p className="financial-amount text-2xl font-semibold text-stone-900">
                         {formatRupiah(
@@ -1426,7 +1456,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                       <span className="font-medium text-stone-900 text-right break-words">
                         {activeBooking.paymentPlan === 'full'
                           ? 'Lunas 100%'
-                          : `DP ${dpPercentage}%`}
+                          : `DP (${activeDpPolicy.dpLabel})`}
                         {activeBooking.paymentMethod
                           ? ` · ${
                               activeBooking.paymentMethod === 'virtual_account'

@@ -25,6 +25,7 @@ import {
   TenantDocumentTemplatesOverride,
   DocumentTemplateKind,
   PlatformSeoConfig,
+  PublicBookingProof,
 } from '../types/mua';
 import {
   INITIAL_PROFILE,
@@ -46,8 +47,13 @@ import {
   sanitizeGlobalDocumentTemplatesConfig,
   sanitizeTenantDocumentTemplatesOverride,
 } from './documentTemplates';
-import { sanitizeChangelogEntries } from '../data/changelogData';
-import { buildAuthHeaders, buildTenantHeaders, getAuthToken } from './authSession';
+import {
+  DEFAULT_CHANGELOG_ENTRIES,
+  compareChangelogVersionsDesc,
+  normalizeChangelogVersion,
+  sanitizeChangelogEntries,
+} from '../data/changelogData';
+import { buildAuthHeaders, buildTenantHeaders, getAuthToken, getAuthUser } from './authSession';
 
 function notifyStoreUpdated(key: string): void {
   if (typeof window === 'undefined') return;
@@ -138,6 +144,20 @@ function mergeHomepageConfig(saved: Partial<HomepageConfig> | null): HomepageCon
     faq,
     footer,
     showClientAuth: saved.showClientAuth === true,
+    liveSalesNotification:
+      saved.liveSalesNotification && typeof saved.liveSalesNotification === 'object'
+        ? {
+            enabled: saved.liveSalesNotification.enabled !== false,
+            sourceFilter:
+              saved.liveSalesNotification.sourceFilter === 'all_active'
+                ? 'all_active'
+                : 'confirmed_only',
+            nameFormat:
+              saved.liveSalesNotification.nameFormat === 'first_last_initial'
+                ? 'first_last_initial'
+                : 'first_name',
+          }
+        : INITIAL_HOMEPAGE_CONFIG.liveSalesNotification,
     seo:
       saved.seo && typeof saved.seo === 'object'
         ? {
@@ -145,6 +165,7 @@ function mergeHomepageConfig(saved: Partial<HomepageConfig> | null): HomepageCon
             description: typeof saved.seo.description === 'string' ? saved.seo.description : '',
             keywords: typeof saved.seo.keywords === 'string' ? saved.seo.keywords : '',
             ogImage: typeof saved.seo.ogImage === 'string' ? saved.seo.ogImage : '',
+            faviconUrl: typeof saved.seo.faviconUrl === 'string' ? saved.seo.faviconUrl : '',
           }
         : undefined,
   };
@@ -262,7 +283,8 @@ let currentEventTypes: EventTypeItem[] = [];
 let currentCart: CartItem[] = [];
 let currentRecentOrders: RecentOrderSummary[] = [];
 let currentExpenses: ExpenseItem[] = [];
-let currentAppVersion: string = sanitizeChangelogEntries(INITIAL_SETTINGS.changelogs)[0]?.version || 'V1.0.9';
+let currentAppVersion: string =
+  DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.13';
 let currentTenant: TenantSummary = {
   id: 'default',
   tenantCode: '01',
@@ -304,6 +326,30 @@ async function syncToServerDirect(patch: Record<string, unknown>): Promise<boole
       }
       currentDatabaseConnected = true;
       currentDbSyncError = null;
+      let txStateChanged = false;
+      if (Array.isArray(json?.deletedExpenseTxIds) && json.deletedExpenseTxIds.length > 0) {
+        const delSet = new Set(json.deletedExpenseTxIds.map((id: unknown) => String(id || '')));
+        const nextTxs = currentPaymentTransactions.filter((t) => !delSet.has(t.id));
+        if (nextTxs.length !== currentPaymentTransactions.length) {
+          currentPaymentTransactions = nextTxs;
+          txStateChanged = true;
+        }
+      }
+      if (Array.isArray(json?.syncedExpenseTxs) && json.syncedExpenseTxs.length > 0) {
+        const nextTxs = [...currentPaymentTransactions];
+        for (const rawTx of json.syncedExpenseTxs) {
+          if (!rawTx || typeof rawTx !== 'object') continue;
+          const syncedTx = rawTx as PaymentTransaction;
+          const idx = nextTxs.findIndex((t) => t.id === syncedTx.id);
+          if (idx >= 0) nextTxs[idx] = syncedTx;
+          else nextTxs.unshift(syncedTx);
+          txStateChanged = true;
+        }
+        currentPaymentTransactions = nextTxs;
+      }
+      if (txStateChanged) {
+        notifyStoreUpdated('paymentTransactions');
+      }
       notifyStoreUpdated('db_sync_status');
       return true;
     } catch (err: unknown) {
@@ -358,7 +404,9 @@ async function postPublicBookingToServer(booking: Booking): Promise<boolean> {
   }
 }
 
-async function postPublicReviewToServer(review: ClientReview): Promise<boolean> {
+async function postPublicReviewToServer(
+  review: ClientReview
+): Promise<'published' | 'moderated' | false> {
   if (typeof window === 'undefined') return false;
   try {
     const res = await fetch('/api/public/reviews', {
@@ -381,11 +429,21 @@ async function postPublicReviewToServer(review: ClientReview): Promise<boolean> 
       await store.hydrateFromServer(undefined, true);
       return false;
     }
+    const isPublished =
+      typeof json?.isPublished === 'boolean'
+        ? json.isPublished
+        : !json?.requiresModeration;
+    if (!isPublished) {
+      currentReviews = currentReviews.map((r) =>
+        r.id === review.id ? { ...r, isPublished: false } : r
+      );
+      notifyStoreUpdated('reviews');
+    }
     currentDbSyncError = null;
     currentDatabaseConnected = true;
     notifyStoreUpdated('db_sync_status');
     await store.hydrateFromServer(undefined, true);
-    return true;
+    return isPublished ? 'published' : 'moderated';
   } catch (err: unknown) {
     currentDbSyncError =
       err instanceof Error ? err.message : 'Gagal terhubung saat mengirim ulasan. Periksa koneksi Anda.';
@@ -408,6 +466,7 @@ export interface StoreSnapshot {
   reviews?: ClientReview[];
   bookings?: Booking[];
   bookedSlots?: BookedSlotSummary[];
+  liveBookingProofs?: PublicBookingProof[];
   schedule?: ScheduleBlock[];
   profile?: MUAProfile;
   homepageConfig?: HomepageConfig;
@@ -420,12 +479,45 @@ export interface StoreSnapshot {
 }
 
 let currentBookedSlots: BookedSlotSummary[] | null = null;
+let currentLiveBookingProofs: PublicBookingProof[] | null = null;
 let lastVisibilityHydrateAt = 0;
 let inFlightHydration: Promise<void> | null = null;
 let inFlightHasToken = false;
 
+function buildLiveBookingProofsFromBookings(bookings: Booking[]): PublicBookingProof[] {
+  return [...bookings]
+    .filter((b) => b.status !== 'cancelled')
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .slice(0, 15)
+    .map((b, idx) => {
+      const parts = String(b.clientName || '').trim().split(/\s+/).filter(Boolean);
+      const firstName = parts[0] ? parts[0].slice(0, 24) : 'Pelanggan';
+      const lastPart = parts.length > 1 ? parts[parts.length - 1] : '';
+      const lastInitialMatch = lastPart.match(/[a-zA-Z0-9]/);
+      const lastInitial = lastInitialMatch ? `${lastInitialMatch[0].toUpperCase()}.` : undefined;
+      const packageId =
+        b.cartItems?.[0]?.packageId || b.decorPackageId || undefined;
+      const isVerified = Boolean(
+        b.blCode ||
+          Number(b.dpPaid) > 0 ||
+          b.status === 'confirmed' ||
+          b.status === 'completed' ||
+          b.status === 'reminder_sent'
+      );
+      return {
+        id: `proof_${idx}_${String(b.createdAt || '').slice(0, 10)}`,
+        firstName,
+        ...(lastInitial ? { lastInitial } : {}),
+        ...(packageId ? { packageId } : {}),
+        serviceName: String(b.serviceName || 'Paket Layanan').trim(),
+        createdAt: String(b.createdAt || ''),
+        isVerified,
+      };
+    });
+}
+
 export const store = {
-  getFullSnapshot: (): Required<Omit<StoreSnapshot, 'bookedSlots'>> => ({
+  getFullSnapshot: (): Required<Omit<StoreSnapshot, 'bookedSlots' | 'liveBookingProofs'>> => ({
     packages: currentPackages,
     portfolio: currentPortfolio,
     reviews: currentReviews,
@@ -442,6 +534,10 @@ export const store = {
   }),
 
   getBookedSlots: () => currentBookedSlots,
+  getLiveBookingProofs: (): PublicBookingProof[] =>
+    currentLiveBookingProofs !== null
+      ? currentLiveBookingProofs
+      : buildLiveBookingProofsFromBookings(currentBookings),
 
   getSyncStatus: () => ({
     databaseConnected: currentDatabaseConnected,
@@ -476,6 +572,13 @@ export const store = {
     if (Array.isArray(data.bookedSlots)) {
       currentBookedSlots = data.bookedSlots;
       notifyStoreUpdated('bookedSlots');
+    }
+    if (Array.isArray(data.liveBookingProofs)) {
+      currentLiveBookingProofs = data.liveBookingProofs;
+      notifyStoreUpdated('liveBookingProofs');
+    } else if (Array.isArray(data.bookings)) {
+      currentLiveBookingProofs = null;
+      notifyStoreUpdated('liveBookingProofs');
     }
     if (Array.isArray(data.schedule)) {
       currentSchedule = data.schedule;
@@ -704,7 +807,12 @@ export const store = {
         }
 
         if (typeof json?.appVersion === 'string' && json.appVersion.trim()) {
-          currentAppVersion = json.appVersion.trim();
+          const serverVer = normalizeChangelogVersion(json.appVersion.trim());
+          const builtInVer = DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.13';
+          currentAppVersion =
+            compareChangelogVersionsDesc(serverVer, builtInVer) <= 0
+              ? serverVer
+              : builtInVer;
           notifyStoreUpdated('appVersion');
         }
 
@@ -759,7 +867,12 @@ export const store = {
           });
           currentSettings = mergedSettings;
           if (mergedSettings.changelogs?.[0]?.version) {
-            currentAppVersion = mergedSettings.changelogs[0].version;
+            const mergedVer = normalizeChangelogVersion(mergedSettings.changelogs[0].version);
+            const builtInVer = DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.13';
+            currentAppVersion =
+              compareChangelogVersionsDesc(mergedVer, builtInVer) <= 0
+                ? mergedVer
+                : builtInVer;
           }
           notifyStoreUpdated('settings');
           notifyStoreUpdated('documentTemplates');
@@ -828,7 +941,7 @@ export const store = {
     notifyStoreUpdated('reviews');
     void syncToServerDirect({ reviews: revs });
   },
-  addReview: (rev: ClientReview): Promise<boolean> => {
+  addReview: (rev: ClientReview): Promise<'published' | 'moderated' | false> => {
     const next = [rev, ...currentReviews];
     currentReviews = next;
     notifyStoreUpdated('reviews');
@@ -862,14 +975,22 @@ export const store = {
   },
   addBooking: (booking: Booking): Promise<boolean> => {
     const nowIso = booking.createdAt || new Date().toISOString();
+    const authUser = getAuthUser();
+    const isStaffCaller = Boolean(
+      authUser && ['Super Admin', 'Owner', 'Admin'].includes(authUser.role)
+    );
+    const resolvedClientEmail =
+      booking.clientEmail?.trim() ||
+      (authUser?.role === 'Client' ? authUser.email : undefined);
     const enriched: Booking = {
       ...booking,
+      clientEmail: resolvedClientEmail,
       clientCode: isShortClientCode(booking.clientCode)
         ? booking.clientCode!.trim().toUpperCase()
         : resolveClientCode(
             currentBookings,
             booking.clientPhone,
-            booking.clientEmail,
+            resolvedClientEmail,
             nowIso,
             booking.clientName
           ),
@@ -880,7 +1001,7 @@ export const store = {
     const next = [enriched, ...currentBookings];
     currentBookings = next;
     notifyStoreUpdated('bookings');
-    if (getAuthToken()) {
+    if (getAuthToken() && isStaffCaller) {
       return syncToServerDirect({ bookings: next });
     }
     return postPublicBookingToServer(enriched);
@@ -1265,6 +1386,9 @@ export function useMUAStore() {
   const [bookedSlots, setBookedSlots] = useState<BookedSlotSummary[] | null>(
     store.getBookedSlots()
   );
+  const [liveBookingProofs, setLiveBookingProofs] = useState<PublicBookingProof[]>(
+    store.getLiveBookingProofs()
+  );
   const [syncStatus, setSyncStatus] = useState(store.getSyncStatus());
   const [tenant, setTenant] = useState<TenantSummary>(store.getTenant());
   const [tenantSuspended, setTenantSuspended] = useState<boolean>(store.isTenantSuspended());
@@ -1294,6 +1418,7 @@ export function useMUAStore() {
       setPlatformSeo({ ...store.getPlatformSeo() });
       const nextSlots = store.getBookedSlots();
       setBookedSlots(nextSlots ? [...nextSlots] : null);
+      setLiveBookingProofs([...store.getLiveBookingProofs()]);
       setSyncStatus({ ...store.getSyncStatus() });
       setTenant({ ...store.getTenant() });
       setTenantSuspended(store.isTenantSuspended());
@@ -1321,6 +1446,7 @@ export function useMUAStore() {
     reviews,
     bookings,
     bookedSlots,
+    liveBookingProofs,
     schedule,
     profile,
     settings,

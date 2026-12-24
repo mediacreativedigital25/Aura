@@ -104,6 +104,11 @@ export const INITIAL_SETTINGS: IntegrationSettings = {
 };
 
 export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
+  liveSalesNotification: {
+    enabled: true,
+    sourceFilter: 'confirmed_only',
+    nameFormat: 'first_name',
+  },
   hero: {
     visible: true,
     kicker: 'Atelier Dekorasi & Tata Rias Privat · Jakarta Selatan · Sejak 2018',

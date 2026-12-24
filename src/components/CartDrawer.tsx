@@ -124,7 +124,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     category: item.category,
                     serviceDivision: item.serviceDivision,
                     price: item.price,
-                    durationHours: item.durationHours || 4,
+                    durationHours: item.durationHours || 0,
                     downPaymentMin: 0,
                     description: '',
                     inclusions: [],

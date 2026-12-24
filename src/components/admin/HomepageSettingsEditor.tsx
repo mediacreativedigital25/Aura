@@ -2,13 +2,14 @@ import React, { useState, useEffect } from 'react';
 import {
   HomepageConfig,
   HomepageSectionKey,
+  LiveSalesNotificationConfig,
   MUAProfile,
   PlatformSeoConfig,
   SectionStyleConfig,
 } from '../../types/mua';
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { isSectionStyleCustomized } from '../../lib/homepageStyles';
-import { resolveTenantSeoMeta, sanitizeAbsoluteShareImageUrl } from '../../lib/seo';
+import { resolveTenantSeoMeta, sanitizeAbsoluteShareImageUrl, sanitizeFaviconUrl } from '../../lib/seo';
 import { SectionStyleEditor } from './SectionStyleEditor';
 import { useConfirm } from '../common/ConfirmDialog';
 import {
@@ -83,6 +84,7 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
   const [previewSliderPos, setPreviewSliderPos] = useState<number>(50);
   const [isSeoExpanded, setIsSeoExpanded] = useState<boolean>(false);
   const [isUploadingSeoImage, setIsUploadingSeoImage] = useState<boolean>(false);
+  const [isUploadingFavicon, setIsUploadingFavicon] = useState<boolean>(false);
   const [seoUploadError, setSeoUploadError] = useState<string>('');
 
   useEffect(() => {
@@ -156,6 +158,35 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
         ? 'Tautan Dashboard Admin di footer ditampilkan (mengarah ke /auth/login).'
         : 'Tautan Dashboard Admin di footer disembunyikan (OFF). Admin tetap dapat masuk lewat /auth/login.'
     );
+    setTimeout(() => setSavedNotice(''), 4000);
+  };
+
+  const liveSalesConfig: LiveSalesNotificationConfig = {
+    enabled: draftConfig.liveSalesNotification?.enabled !== false,
+    sourceFilter:
+      draftConfig.liveSalesNotification?.sourceFilter === 'all_active'
+        ? 'all_active'
+        : 'confirmed_only',
+    nameFormat:
+      draftConfig.liveSalesNotification?.nameFormat === 'first_last_initial'
+        ? 'first_last_initial'
+        : 'first_name',
+  };
+
+  const updateLiveSalesConfig = (
+    partial: Partial<LiveSalesNotificationConfig>,
+    notice: string
+  ) => {
+    const nextConfig: HomepageConfig = {
+      ...draftConfig,
+      liveSalesNotification: {
+        ...liveSalesConfig,
+        ...partial,
+      },
+    };
+    setDraftConfig(nextConfig);
+    onSaveHomepageConfig(nextConfig);
+    setSavedNotice(notice);
     setTimeout(() => setSavedNotice(''), 4000);
   };
 
@@ -365,6 +396,115 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
             />
           </button>
         </div>
+
+        <div className="p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-0.5 max-w-2xl">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-bold text-[#262626]">
+                  Notifikasi Live Booking (Pojok Layar)
+                </h3>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                    liveSalesConfig.enabled
+                      ? 'bg-[#F6FFED] text-[#389E0D] border-[#B7EB8F]'
+                      : 'bg-[#F5F5F5] text-[#595959] border-[#D9D9D9]'
+                  }`}
+                >
+                  {liveSalesConfig.enabled ? 'Aktif (ON)' : 'Nonaktif (OFF)'}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#595959] leading-relaxed">
+                Menampilkan pop-up ringkas di pojok layar dari pesanan asli terbaru (contoh: <em>&ldquo;Iklas baru saja booking Paket 1&rdquo;</em>) untuk menjaga kepercayaan pengunjung tanpa membocorkan kontak, alamat, atau nominal transaksi klien.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={liveSalesConfig.enabled}
+              onClick={() =>
+                updateLiveSalesConfig(
+                  { enabled: !liveSalesConfig.enabled },
+                  !liveSalesConfig.enabled
+                    ? 'Notifikasi Live Booking diaktifkan di halaman publik.'
+                    : 'Notifikasi Live Booking dinonaktifkan (OFF).'
+                )
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-[#1677FF] focus:ring-offset-2 ${
+                liveSalesConfig.enabled ? 'bg-[#1677FF]' : 'bg-slate-300'
+              }`}
+              title={
+                liveSalesConfig.enabled
+                  ? 'Nonaktifkan Notifikasi Live Booking'
+                  : 'Aktifkan Notifikasi Live Booking'
+              }
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                  liveSalesConfig.enabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          {liveSalesConfig.enabled && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[#262626]">
+                  Sumber Data Booking
+                </span>
+                <select
+                  value={liveSalesConfig.sourceFilter}
+                  onChange={(e) =>
+                    updateLiveSalesConfig(
+                      {
+                        sourceFilter:
+                          e.target.value === 'all_active' ? 'all_active' : 'confirmed_only',
+                      },
+                      'Filter sumber data Notifikasi Live Booking diperbarui.'
+                    )
+                  }
+                  className="w-full px-3 py-1.5 rounded-lg border border-[#D9D9D9] bg-white text-xs text-[#262626] focus:outline-none focus:ring-2 focus:ring-[#1677FF]"
+                >
+                  <option value="confirmed_only">
+                    Sudah DP / BL / Terkonfirmasi (Direkomendasikan)
+                  </option>
+                  <option value="all_active">
+                    Semua Pesanan Aktif (termasuk SO baru)
+                  </option>
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[#262626]">
+                  Format Nama Klien
+                </span>
+                <select
+                  value={liveSalesConfig.nameFormat}
+                  onChange={(e) =>
+                    updateLiveSalesConfig(
+                      {
+                        nameFormat:
+                          e.target.value === 'first_last_initial'
+                            ? 'first_last_initial'
+                            : 'first_name',
+                      },
+                      'Format tampilan nama klien Notifikasi Live Booking diperbarui.'
+                    )
+                  }
+                  className="w-full px-3 py-1.5 rounded-lg border border-[#D9D9D9] bg-white text-xs text-[#262626] focus:outline-none focus:ring-2 focus:ring-[#1677FF]"
+                >
+                  <option value="first_name">
+                    Nama Depan Saja (contoh: Iklas)
+                  </option>
+                  <option value="first_last_initial">
+                    Nama Depan + Inisial (contoh: Iklas P.)
+                  </option>
+                </select>
+              </label>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Optional SEO & Social Share Image Card */}
@@ -399,7 +539,18 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                 ? 'Otomatis dari Logo bisnis'
                 : 'Belum ada gambar share publik';
 
-        const updateSeoField = (field: 'title' | 'description' | 'keywords' | 'ogImage', val: string) => {
+        const customFavicon = sanitizeFaviconUrl(seo.faviconUrl, origin);
+        const brandLogoFavicon = sanitizeFaviconUrl(profile?.brandLogo, origin);
+        const faviconSourceLabel = customFavicon
+          ? 'Favicon khusus bisnis Anda'
+          : brandLogoFavicon
+            ? 'Otomatis dari Logo Brand bisnis'
+            : 'Ikon bawaan platform';
+
+        const updateSeoField = (
+          field: 'title' | 'description' | 'keywords' | 'ogImage' | 'faviconUrl',
+          val: string
+        ) => {
           setDraftConfig((prev) => ({
             ...prev,
             seo: {
@@ -436,6 +587,34 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
           }
         };
 
+        const handleUploadFavicon = async (e: React.ChangeEvent<HTMLInputElement>) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          setSeoUploadError('');
+          setIsUploadingFavicon(true);
+          try {
+            const uploaded = await uploadMediaAsset(file, {
+              folder: 'logos',
+              maxWidth: 192,
+              quality: 0.9,
+              preserveTransparency: true,
+            });
+            if (!uploaded.url || /^data:/i.test(uploaded.url)) {
+              throw new Error(
+                'Favicon belum memiliki tautan publik. Pastikan layanan media aktif atau tempel URL HTTPS.'
+              );
+            }
+            updateSeoField('faviconUrl', uploaded.url);
+          } catch (err) {
+            setSeoUploadError(
+              err instanceof Error ? err.message : 'Gagal mengunggah ikon favicon.'
+            );
+          } finally {
+            setIsUploadingFavicon(false);
+          }
+        };
+
         const handleSaveSeoOnly = () => {
           const trimmedImg = String(seo.ogImage || '').trim();
           if (trimmedImg && !sanitizeAbsoluteShareImageUrl(trimmedImg)) {
@@ -444,9 +623,16 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
             );
             return;
           }
+          const trimmedFav = String(seo.faviconUrl || '').trim();
+          if (trimmedFav && !sanitizeFaviconUrl(trimmedFav)) {
+            setSeoUploadError(
+              'URL favicon harus diawali https:// atau berupa hasil unggah ikon yang valid.'
+            );
+            return;
+          }
           setSeoUploadError('');
           onSaveHomepageConfig(draftConfig);
-          setSavedNotice('Pengaturan SEO & tampilan share media sosial berhasil disimpan.');
+          setSavedNotice('Pengaturan SEO, Favicon & tampilan share media sosial berhasil disimpan.');
           setTimeout(() => setSavedNotice(''), 4000);
         };
 
@@ -454,7 +640,8 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
           String(seo.title || '').trim() ||
             String(seo.description || '').trim() ||
             String(seo.keywords || '').trim() ||
-            String(seo.ogImage || '').trim()
+            String(seo.ogImage || '').trim() ||
+            String(seo.faviconUrl || '').trim()
         );
 
         return (
@@ -590,11 +777,60 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                     </div>
                   </div>
 
+                  <div>
+                    <label className="block font-semibold text-[#595959] mb-1">
+                      Favicon / Ikon Tab Browser (Opsional, rasio kotak 1:1)
+                    </label>
+                    <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center">
+                      <div
+                        className="w-9 h-9 rounded-lg border border-[#E6EBF1] bg-[#FAFAFA] flex items-center justify-center overflow-hidden shrink-0"
+                        title={`Aktif: ${faviconSourceLabel}`}
+                      >
+                        <img
+                          src={resolvedMeta.faviconUrl || '/favicon.svg'}
+                          alt="Pratinjau favicon"
+                          className="w-6 h-6 object-contain rounded"
+                        />
+                      </div>
+                      <input
+                        type="url"
+                        value={seo.faviconUrl || ''}
+                        onChange={(e) => updateSeoField('faviconUrl', e.target.value)}
+                        placeholder="Kosong = otomatis pakai Logo Brand / ikon bawaan"
+                        className="flex-1 min-w-0 h-9 px-3 rounded-lg border border-[#D9D9D9] bg-white text-[#262626] focus:outline-none focus:border-[#1677FF] focus:ring-2 focus:ring-[#1677FF]/15"
+                      />
+                      <label
+                        className={`h-9 px-3 rounded-lg border border-[#E6EBF1] bg-[#FAFAFA] hover:bg-[#F0F5FF] hover:border-[#91CAFF] text-[#262626] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+                          isUploadingFavicon ? 'opacity-60 pointer-events-none' : ''
+                        }`}
+                      >
+                        <Upload className="w-3.5 h-3.5 text-[#1677FF]" />
+                        <span>{isUploadingFavicon ? 'Mengunggah...' : 'Unggah'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          onChange={handleUploadFavicon}
+                          className="hidden"
+                        />
+                      </label>
+                      {seo.faviconUrl && (
+                        <button
+                          type="button"
+                          onClick={() => updateSeoField('faviconUrl', '')}
+                          className="h-9 px-2.5 rounded-lg border border-[#FFCCC7] bg-[#FFF2F0] text-[#CF1322] hover:bg-[#FFE4E0] inline-flex items-center justify-center shrink-0"
+                          title="Kembali ke favicon otomatis"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="pt-1 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={handleSaveSeoOnly}
-                      disabled={isUploadingSeoImage}
+                      disabled={isUploadingSeoImage || isUploadingFavicon}
                       className="h-9 px-4 rounded-lg bg-[#1677FF] hover:bg-[#0958D9] disabled:opacity-60 text-white text-xs font-medium inline-flex items-center gap-1.5 shadow-xs transition-colors"
                     >
                       <Save className="w-3.5 h-3.5" />
@@ -607,11 +843,11 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                           setSeoUploadError('');
                           const nextConfig: HomepageConfig = {
                             ...draftConfig,
-                            seo: { title: '', description: '', keywords: '', ogImage: '' },
+                            seo: { title: '', description: '', keywords: '', ogImage: '', faviconUrl: '' },
                           };
                           setDraftConfig(nextConfig);
                           onSaveHomepageConfig(nextConfig);
-                          setSavedNotice('SEO dikembalikan ke pengisian otomatis.');
+                          setSavedNotice('SEO & favicon dikembalikan ke pengisian otomatis.');
                           setTimeout(() => setSavedNotice(''), 4000);
                         }}
                         className="h-9 px-3 rounded-lg border border-[#E6EBF1] bg-white hover:bg-[#FAFAFA] text-[#595959] text-xs font-medium inline-flex items-center gap-1.5"
@@ -629,6 +865,16 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-[#595959]">
                         Pratinjau Share WhatsApp / Medsos
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-[#E6EBF1] bg-white px-2.5 py-1.5 flex items-center gap-2">
+                      <img
+                        src={resolvedMeta.faviconUrl || '/favicon.svg'}
+                        alt="Tab browser preview"
+                        className="w-4 h-4 rounded-xs object-contain shrink-0"
+                      />
+                      <span className="text-[11px] font-medium text-slate-800 truncate">
+                        {resolvedMeta.title}
                       </span>
                     </div>
                     <div className="rounded-lg overflow-hidden border border-[#E6EBF1] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
@@ -658,9 +904,14 @@ export const HomepageSettingsEditor: React.FC<HomepageSettingsEditorProps> = ({
                         </p>
                       </div>
                     </div>
-                    <p className="text-[10px] text-[#8C8C8C]">
-                      Sumber gambar: <strong className="text-[#595959]">{imageSourceLabel}</strong>
-                    </p>
+                    <div className="space-y-0.5 text-[10px] text-[#8C8C8C]">
+                      <p>
+                        Sumber gambar share: <strong className="text-[#595959]">{imageSourceLabel}</strong>
+                      </p>
+                      <p>
+                        Sumber favicon tab: <strong className="text-[#595959]">{faviconSourceLabel}</strong>
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>

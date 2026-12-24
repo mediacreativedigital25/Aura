@@ -23,6 +23,7 @@ import {
 } from './AdminFilterToolbar';
 import { isTxVerified, store, verifyPaymentTransaction } from '../../lib/store';
 import {
+  generateNextDocumentCode,
   getActiveDocumentTenantCode,
   normalizeTenantCode,
   sortBookingsNewestFirst,
@@ -238,9 +239,13 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   const [reportView, setReportView] = useState<'cashflow' | 'receivables' | 'accounts' | 'services'>('cashflow');
 
   const activeBookings = bookings.filter((b) => b.status !== 'cancelled');
-  const outstandingBookings = sortBookingsNewestFirst(
+  const allUnpaidActiveBookings = sortBookingsNewestFirst(
     activeBookings.filter((b) => Math.max(0, b.totalPrice - b.dpPaid) > 0),
     'bill'
+  );
+  // Option 1: List Tagihan & Piutang only include fixed bookings (BL / IN / verified DP > 0)
+  const outstandingBookings = allUnpaidActiveBookings.filter((b) =>
+    Boolean(b.blCode || b.inCode || b.dpPaid > 0)
   );
 
   // Account Balances Calculation (only verified transactions affect balance)
@@ -261,7 +266,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   const totalCashBankBalance = accountStats.reduce((s, a) => s + a.currentBalance, 0);
 
   const openReceiveModalForBooking = (booking?: Booking) => {
-    const target = booking || outstandingBookings[0];
+    const target = booking || outstandingBookings[0] || allUnpaidActiveBookings[0];
     if (target) {
       const remaining = Math.max(0, target.totalPrice - target.dpPaid);
       const minDp = Math.round(target.totalPrice * (profile.dpPercentage / 100));
@@ -314,6 +319,13 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     const nextDpPaid = booking.dpPaid + appliedAmount;
     const isPaidInFull = nextDpPaid >= booking.totalPrice;
 
+    const nowIso = new Date().toISOString();
+    const tenantCode = store.getTenant()?.tenantCode;
+    const nextInCode =
+      booking.inCode || generateNextDocumentCode('IN', bookings, payDate || nowIso, undefined, tenantCode);
+    const nextBlCode =
+      booking.blCode || generateNextDocumentCode('BL', bookings, payDate || nowIso, undefined, tenantCode);
+
     const receiptCode = generateNextReceiptCode('BY', paymentTransactions, payDate);
     const tx: PaymentTransaction = {
       id: `pay-${Date.now()}`,
@@ -322,7 +334,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       bookingId: booking.id,
       clientCode: booking.clientCode,
       clientName: booking.clientName,
-      invoiceCode: booking.inCode || booking.blCode || booking.soCode || booking.bookingCode,
+      invoiceCode: nextInCode || nextBlCode || booking.soCode || booking.bookingCode,
       accountId: account.id,
       accountName: account.name,
       direction: 'in',
@@ -330,22 +342,33 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       amount: appliedAmount,
       method: payMethod,
       notes: payNotes || `Pembayaran ${booking.clientName}`,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
 
     onAddPaymentTransaction(tx);
     onUpdateBooking({
       ...booking,
+      inCode: nextInCode,
+      inCreatedAt: booking.inCreatedAt || nowIso,
+      blCode: nextBlCode,
+      soConfirmedAt: booking.soConfirmedAt || nowIso,
+      blConfirmedAt: booking.blConfirmedAt || nowIso,
       dpPaid: nextDpPaid,
       paymentStatus: isPaidInFull ? 'paid_in_full' : 'dp_paid',
       status: booking.status === 'pending' ? 'confirmed' : booking.status,
     });
 
+    const issuedDocs: string[] = [];
+    if (!booking.inCode && nextInCode) issuedDocs.push(`IN ${nextInCode}`);
+    if (!booking.blCode && nextBlCode) issuedDocs.push(`BL ${nextBlCode}`);
+
     setReceiveModalOpen(false);
     setReceiveNotice(
-      `Pembayaran ${receiptCode} sebesar ${formatRupiah(appliedAmount)} masuk ke ${account.name} berhasil dicatat.`
+      `Pembayaran ${receiptCode} sebesar ${formatRupiah(appliedAmount)} masuk ke ${account.name} berhasil dicatat.${
+        issuedDocs.length > 0 ? ` Dokumen otomatis terbit: ${issuedDocs.join(' · ')}.` : ''
+      }`
     );
-    setTimeout(() => setReceiveNotice(''), 4500);
+    setTimeout(() => setReceiveNotice(''), 5500);
   };
 
   const uploadQrisImageFile = async (file: File): Promise<string> => {
@@ -500,13 +523,27 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                 className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg bg-[#FAFAFA] text-[#262626] focus:outline-none"
               >
                 <option value="">-- Pilih Tagihan Klien --</option>
-                {outstandingBookings.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.clientCode || '-'} · {b.inCode || b.blCode || b.soCode} · {b.clientName} (Sisa:{' '}
-                    {formatRupiah(Math.max(0, b.totalPrice - b.dpPaid))})
-                  </option>
-                ))}
+                {allUnpaidActiveBookings.map((b) => {
+                  const stageTag = b.blCode ? 'BL' : b.inCode ? 'IN' : 'SO';
+                  const docCode = b.blCode || b.inCode || b.soCode || b.bookingCode;
+                  return (
+                    <option key={b.id} value={b.id}>
+                      [{stageTag}] {b.clientCode || '-'} · {docCode} · {b.clientName} (Sisa:{' '}
+                      {formatRupiah(Math.max(0, b.totalPrice - b.dpPaid))})
+                    </option>
+                  );
+                })}
               </select>
+              {selectedModalBooking && !selectedModalBooking.inCode && !selectedModalBooking.blCode && (
+                <p className="text-[11px] text-[#0958D9] mt-1">
+                  Pesanan ini masih tahap <strong>SO</strong>. Saat pembayaran disimpan, kode <strong>IN</strong> dan <strong>BL</strong> akan diterbitkan otomatis (SO → IN → BL).
+                </p>
+              )}
+              {selectedModalBooking && selectedModalBooking.inCode && !selectedModalBooking.blCode && (
+                <p className="text-[11px] text-[#0958D9] mt-1">
+                  Invoice <strong>{selectedModalBooking.inCode}</strong> sudah terbit. Saat pembayaran disimpan, kode <strong>BL</strong> akan diterbitkan otomatis.
+                </p>
+              )}
             </div>
 
             {selectedModalBooking && (
@@ -775,14 +812,35 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                     const overdueDays = computeBookingOverdueDays(b);
                     const pendingInfo = pendingByBookingMap.get(b.id);
                     const primaryDoc = b.inCode || b.blCode || b.soCode || b.bookingCode;
+                    const docStageLabel = b.blCode ? 'BL' : b.inCode ? 'IN' : 'DP';
                     return (
                       <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
                         <td className="p-3.5 tabular-nums text-[#8C8C8C]">{rowNo}</td>
                         <td className="p-3.5 font-mono font-semibold text-slate-800 tabular-nums whitespace-nowrap">
                           {b.clientCode || '-'}
                         </td>
-                        <td className="p-3.5 font-mono font-semibold text-[#262626] tabular-nums whitespace-nowrap">
-                          {primaryDoc}
+                        <td className="p-3.5 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold font-mono border ${
+                                b.blCode
+                                  ? 'bg-[#F6FFED] border-[#B7EB8F] text-[#389E0D]'
+                                  : b.inCode
+                                  ? 'bg-[#E6F4FF] border-[#91CAFF] text-[#0958D9]'
+                                  : 'bg-[#FFFBE6] border-[#FFE58F] text-[#AD6800]'
+                              }`}
+                            >
+                              {docStageLabel}
+                            </span>
+                            <span className="font-mono font-semibold text-[#262626] tabular-nums">
+                              {primaryDoc}
+                            </span>
+                          </div>
+                          {b.blCode && b.inCode && b.blCode !== primaryDoc && (
+                            <div className="text-[10.5px] font-mono text-[#8C8C8C] mt-0.5">
+                              {b.blCode}
+                            </div>
+                          )}
                         </td>
                         <td className="p-3.5 tabular-nums whitespace-nowrap">
                           {formatIndonesianDate(b.inCreatedAt || b.createdAt)}
@@ -823,7 +881,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                     <tr>
                       <td colSpan={8} className="p-10 text-center text-[#8C8C8C]">
                         {outstandingBookings.length === 0
-                          ? 'Semua tagihan klien sudah lunas.'
+                          ? 'Belum ada tagihan (BL / IN / DP terverifikasi) yang belum lunas.'
                           : 'Tidak ada tagihan belum lunas yang sesuai dengan pencarian atau filter.'}
                       </td>
                     </tr>
@@ -1486,7 +1544,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => openReceiveModalForBooking()}
-                  disabled={outstandingBookings.length === 0}
+                  disabled={allUnpaidActiveBookings.length === 0}
                   className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] disabled:bg-[#D9D9D9] text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs"
                 >
                   <Plus className="w-4 h-4" />
@@ -1664,7 +1722,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                             ? 'Belum ada riwayat penerimaan pembayaran.'
                             : 'Tidak ada riwayat pembayaran yang sesuai dengan filter.'}
                         </p>
-                        {incomingPayments.length === 0 && outstandingBookings.length > 0 && (
+                        {incomingPayments.length === 0 && allUnpaidActiveBookings.length > 0 && (
                           <button
                             type="button"
                             onClick={() => openReceiveModalForBooking()}
@@ -1907,121 +1965,252 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
         />
 
         {/* Account Balance Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="bg-[#1677FF] text-white p-3.5 rounded-xl border border-[#0958D9] shadow-[0_1px_4px_rgba(22,119,255,0.2)] flex flex-col justify-between">
-            <div>
-              <span className="text-[11px] text-blue-100 uppercase tracking-wider font-semibold block">
-                Total Saldo Gabungan
-              </span>
-              <p className="financial-amount text-lg sm:text-xl font-bold text-white mt-1 tabular-nums">
-                {formatRupiah(totalCashBankBalance)}
-              </p>
-            </div>
-            <p className="text-[11px] text-blue-100 mt-2 pt-2 border-t border-white/20">
-              Akumulasi {accountStats.length} akun Kas &amp; Bank aktif
-            </p>
-          </div>
+        {(() => {
+          const totalAllIn = accountStats.reduce((sum, a) => sum + (Number(a.totalIn) || 0), 0);
+          const totalAllOut = accountStats.reduce((sum, a) => sum + (Number(a.totalOut) || 0), 0);
 
-          {accountStats.map((acc) => (
-            <div
-              key={acc.id}
-              className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)] flex flex-col justify-between"
-            >
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-7 h-7 rounded-lg bg-[#F5F5F5] text-[#595959] flex items-center justify-center shrink-0">
-                      {acc.type === 'cash' ? (
-                        <Wallet className="w-3.5 h-3.5" />
-                      ) : acc.type === 'qris' ? (
-                        <QrCode className="w-3.5 h-3.5 text-[#1677FF]" />
-                      ) : (
-                        <Landmark className="w-3.5 h-3.5" />
-                      )}
+          return (
+            <div className="flex flex-col gap-3 sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-3.5 sm:items-stretch">
+              {/* Total Balance Summary Card (pinned full-width on mobile, slot 1 in grid on tablet/desktop) */}
+              <div className="sm:h-full flex flex-col rounded-xl border border-[#BFDBFE] bg-gradient-to-br from-[#F0F7FF] via-[#F8FBFF] to-white p-3.5 sm:p-4 shadow-[0_1px_2px_rgba(22,119,255,0.06)]">
+                <div className="flex items-start justify-between gap-2.5 min-h-[34px] sm:min-h-[36px]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#1677FF] text-white flex items-center justify-center shrink-0 shadow-[0_2px_6px_rgba(22,119,255,0.22)]">
+                      <Wallet className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
-                      <h4 className="text-xs font-semibold text-[#262626] truncate">{acc.name}</h4>
-                      <span className="text-[10px] text-[#8C8C8C] font-mono block truncate">
-                        {acc.accountNumber ||
-                          (acc.type === 'cash'
-                            ? 'Kas Tunai'
-                            : acc.type === 'qris'
-                            ? 'QRIS'
-                            : 'Rekening')}
+                      <h4 className="text-[13px] font-semibold text-[#0F172A] truncate leading-tight">
+                        Total Saldo Gabungan
+                      </h4>
+                      <span className="text-[11px] text-[#475569] block truncate leading-tight mt-0.5 tabular-nums">
+                        {accountStats.length} akun aktif
                       </span>
                     </div>
                   </div>
-                  {acc.txCount === 0 && cashAccounts.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const ok = await confirm({
-                          title: `Hapus Akun "${acc.name}"?`,
-                          description: 'Akun kas/bank/QRIS ini akan dihapus permanen dari daftar.',
-                          confirmLabel: 'Ya, Hapus',
-                          cancelLabel: 'Tidak',
-                          variant: 'danger',
-                        });
-                        if (!ok) return;
-                        onDeleteCashAccount(acc.id);
-                      }}
-                      className="p-1 text-[#8C8C8C] hover:text-[#CF1322] rounded shrink-0"
-                      title="Hapus akun"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
                 </div>
 
-                <p className="financial-amount text-lg font-bold text-[#262626] mt-2 tabular-nums">
-                  {formatRupiah(acc.currentBalance)}
-                </p>
+                <div className="mt-3 sm:mt-4 mb-3 sm:mb-3.5 flex-1">
+                  <p className="financial-amount text-[22px] font-bold text-[#0F172A] tracking-[-0.02em] leading-none tabular-nums">
+                    {formatRupiah(totalCashBankBalance)}
+                  </p>
+                </div>
 
-                {acc.type === 'qris' && (
-                  <div className="mt-2.5 p-2 rounded-lg bg-[#FAFAFA] border border-[#E6EBF1] flex items-center gap-2.5">
-                    {acc.qrisImageUrl ? (
-                      <img
-                        src={acc.qrisImageUrl}
-                        alt={`QRIS ${acc.name}`}
-                        className="w-12 h-12 rounded border border-[#E6EBF1] bg-white object-contain shrink-0"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded border border-dashed border-[#D9D9D9] bg-white flex items-center justify-center text-[#8C8C8C] shrink-0">
-                        <QrCode className="w-5 h-5" />
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <span className="block text-[10px] text-[#595959] truncate">
-                        {acc.qrisImageUrl ? 'Gambar QRIS siap dipakai' : 'Belum ada gambar QRIS'}
-                      </span>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <label
-                          className={`px-2 py-1 rounded-md border text-[10px] font-medium inline-flex items-center gap-1 transition-colors ${
-                            onUpdateCashAccount
-                              ? 'bg-white border-[#91CAFF] text-[#1677FF] hover:bg-[#E6F4FF] cursor-pointer'
-                              : 'bg-[#F5F5F5] border-[#E6EBF1] text-[#8C8C8C] cursor-not-allowed'
-                          }`}
-                        >
-                          <Upload className="w-3 h-3" />
-                          <span>
-                            {uploadingQrisAccountId === acc.id
-                              ? 'Mengunggah...'
-                              : acc.qrisImageUrl
-                              ? 'Ganti QRIS'
-                              : 'Upload QRIS'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            disabled={!onUpdateCashAccount || uploadingQrisAccountId === acc.id}
-                            onChange={(e) => handleCardQrisFileChange(acc, e)}
-                            className="hidden"
-                          />
-                        </label>
-                        {acc.qrisImageUrl && onUpdateCashAccount && (
+                <div className="grid grid-cols-2 gap-3 py-2 sm:py-2.5 border-t border-[#DCEBFF]">
+                  <div className="min-w-0">
+                    <span className="block text-[10.5px] font-medium text-[#64748B] leading-tight">
+                      Total Masuk
+                    </span>
+                    <span
+                      className={`mt-0.5 block text-[12px] font-semibold tabular-nums truncate ${
+                        totalAllIn > 0 ? 'text-[#15803D]' : 'text-[#94A3B8]'
+                      }`}
+                    >
+                      {totalAllIn > 0 ? `+${formatRupiah(totalAllIn)}` : formatRupiah(0)}
+                    </span>
+                  </div>
+                  <div className="min-w-0 border-l border-[#DCEBFF] pl-3">
+                    <span className="block text-[10.5px] font-medium text-[#64748B] leading-tight">
+                      Total Keluar
+                    </span>
+                    <span
+                      className={`mt-0.5 block text-[12px] font-semibold tabular-nums truncate ${
+                        totalAllOut > 0 ? 'text-[#B91C1C]' : 'text-[#94A3B8]'
+                      }`}
+                    >
+                      {totalAllOut > 0 ? `-${formatRupiah(totalAllOut)}` : formatRupiah(0)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-2 sm:pt-2.5 border-t border-[#DCEBFF] min-h-[30px] sm:min-h-[34px] flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-medium text-[#475569] truncate">
+                    Akumulasi kas, bank &amp; QRIS
+                  </span>
+                  {accountStats.length > 1 && (
+                    <span className="sm:hidden text-[10.5px] font-medium text-[#1677FF] whitespace-nowrap shrink-0">
+                      Geser akun →
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Individual Account Cards (horizontal snap strip on mobile, dissolved into grid via sm:contents) */}
+              <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory -mx-4 px-4 pb-1 scroll-px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden after:content-[''] after:w-px after:shrink-0 sm:contents sm:after:hidden">
+                {accountStats.map((acc) => {
+                  const isInCheckout = acc.showInCheckout !== false;
+                  const canToggleCheckout = acc.type === 'bank' || acc.type === 'qris';
+                  const hasIn = (Number(acc.totalIn) || 0) > 0;
+                  const hasOut = (Number(acc.totalOut) || 0) > 0;
+
+                  return (
+                    <div
+                      key={acc.id}
+                      className="w-[78vw] max-w-[285px] shrink-0 snap-start self-stretch sm:w-auto sm:max-w-none sm:shrink sm:h-full flex flex-col bg-white p-3.5 sm:p-4 rounded-xl border border-[#E6EBF1] hover:border-[#CBD5E1] shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors"
+                    >
+                      <div className="flex items-start justify-between gap-2 min-h-[34px] sm:min-h-[36px]">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg border flex items-center justify-center shrink-0 ${
+                              acc.type === 'qris'
+                                ? 'bg-[#F0F7FF] border-[#D6E8FF] text-[#1677FF]'
+                                : 'bg-[#F8FAFC] border-[#E6EBF1] text-[#334155]'
+                            }`}
+                          >
+                            {acc.type === 'cash' ? (
+                              <Wallet className="w-4 h-4" />
+                            ) : acc.type === 'qris' ? (
+                              <QrCode className="w-4 h-4" />
+                            ) : (
+                              <Landmark className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <h4 className="text-[13px] font-semibold text-[#0F172A] truncate leading-tight">
+                              {acc.name}
+                            </h4>
+                            <span className="text-[11px] text-[#64748B] font-mono block truncate leading-tight mt-0.5">
+                              {acc.accountNumber ||
+                                (acc.type === 'cash'
+                                  ? 'Kas Tunai'
+                                  : acc.type === 'qris'
+                                  ? 'QRIS'
+                                  : 'Rekening')}
+                            </span>
+                          </div>
+                        </div>
+                        {acc.txCount === 0 && cashAccounts.length > 1 && (
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: `Hapus Akun "${acc.name}"?`,
+                                description: 'Akun kas/bank/QRIS ini akan dihapus permanen dari daftar.',
+                                confirmLabel: 'Ya, Hapus',
+                                cancelLabel: 'Tidak',
+                                variant: 'danger',
+                              });
+                              if (!ok) return;
+                              onDeleteCashAccount(acc.id);
+                            }}
+                            className="w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center text-[#94A3B8] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded-md transition-colors shrink-0 -mr-1 -mt-0.5"
+                            title="Hapus akun"
+                            aria-label={`Hapus akun ${acc.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="mt-3 sm:mt-4 mb-3 sm:mb-3.5 flex-1">
+                        <p className="financial-amount text-[22px] font-bold text-[#0F172A] tracking-[-0.02em] leading-none tabular-nums">
+                          {formatRupiah(acc.currentBalance)}
+                        </p>
+
+                        {acc.type === 'qris' && (
+                          <div className="mt-3 p-2 rounded-lg bg-[#F8FAFC] border border-[#E6EBF1] flex items-center gap-2.5">
+                            {acc.qrisImageUrl ? (
+                              <img
+                                src={acc.qrisImageUrl}
+                                alt={`QRIS ${acc.name}`}
+                                className="w-11 h-11 rounded border border-[#E6EBF1] bg-white object-contain shrink-0"
+                              />
+                            ) : (
+                              <div className="w-11 h-11 rounded border border-dashed border-[#CBD5E1] bg-white flex items-center justify-center text-[#94A3B8] shrink-0">
+                                <QrCode className="w-4 h-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <span className="block text-[10.5px] text-[#475569] truncate">
+                                {acc.qrisImageUrl ? 'Gambar QRIS siap dipakai' : 'Belum ada gambar QRIS'}
+                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <label
+                                  className={`px-2 py-0.5 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 transition-colors ${
+                                    onUpdateCashAccount
+                                      ? 'bg-white border-[#91CAFF] text-[#1677FF] hover:bg-[#E6F4FF] cursor-pointer'
+                                      : 'bg-[#F5F5F5] border-[#E6EBF1] text-[#8C8C8C] cursor-not-allowed'
+                                  }`}
+                                >
+                                  <Upload className="w-3 h-3" />
+                                  <span>
+                                    {uploadingQrisAccountId === acc.id
+                                      ? 'Mengunggah...'
+                                      : acc.qrisImageUrl
+                                      ? 'Ganti QRIS'
+                                      : 'Upload QRIS'}
+                                  </span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={!onUpdateCashAccount || uploadingQrisAccountId === acc.id}
+                                    onChange={(e) => handleCardQrisFileChange(acc, e)}
+                                    className="hidden"
+                                  />
+                                </label>
+                                {acc.qrisImageUrl && onUpdateCashAccount && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onUpdateCashAccount({
+                                        id: acc.id,
+                                        name: acc.name,
+                                        type: acc.type,
+                                        accountNumber: acc.accountNumber,
+                                        accountHolder: acc.accountHolder,
+                                        openingBalance: acc.openingBalance,
+                                        isActive: acc.isActive,
+                                        showInCheckout: acc.showInCheckout,
+                                        qrisImageUrl: undefined,
+                                      })
+                                    }
+                                    className="px-2 py-0.5 rounded-md text-[10.5px] text-[#DC2626] hover:bg-[#FEF2F2] transition-colors"
+                                  >
+                                    Hapus
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 py-2 sm:py-2.5 border-t border-[#F1F5F9]">
+                        <div className="min-w-0">
+                          <span className="block text-[10.5px] font-medium text-[#94A3B8] leading-tight">
+                            Masuk
+                          </span>
+                          <span
+                            className={`mt-0.5 block text-[12px] font-semibold tabular-nums truncate ${
+                              hasIn ? 'text-[#15803D]' : 'text-[#94A3B8]'
+                            }`}
+                          >
+                            {hasIn ? `+${formatRupiah(acc.totalIn)}` : formatRupiah(0)}
+                          </span>
+                        </div>
+                        <div className="min-w-0 border-l border-[#F1F5F9] pl-3">
+                          <span className="block text-[10.5px] font-medium text-[#94A3B8] leading-tight">
+                            Keluar
+                          </span>
+                          <span
+                            className={`mt-0.5 block text-[12px] font-semibold tabular-nums truncate ${
+                              hasOut ? 'text-[#B91C1C]' : 'text-[#94A3B8]'
+                            }`}
+                          >
+                            {hasOut ? `-${formatRupiah(acc.totalOut)}` : formatRupiah(0)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="pt-2 sm:pt-2.5 border-t border-[#F1F5F9] min-h-[34px] flex items-center">
+                        {canToggleCheckout ? (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={isInCheckout}
+                            aria-label={`Tampilkan ${acc.name} di halaman checkout`}
+                            disabled={!onUpdateCashAccount}
+                            onClick={() => {
+                              if (!onUpdateCashAccount) return;
                               onUpdateCashAccount({
                                 id: acc.id,
                                 name: acc.name,
@@ -2030,58 +2219,47 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                                 accountHolder: acc.accountHolder,
                                 openingBalance: acc.openingBalance,
                                 isActive: acc.isActive,
-                                showInCheckout: acc.showInCheckout,
-                                qrisImageUrl: undefined,
-                              })
-                            }
-                            className="px-2 py-1 rounded-md text-[10px] text-[#CF1322] hover:bg-[#FFF1F0] transition-colors"
+                                showInCheckout: !isInCheckout,
+                                qrisImageUrl: acc.qrisImageUrl,
+                              });
+                            }}
+                            className={`w-full min-h-[28px] flex items-center justify-between gap-2 rounded-md text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1677FF]/40 focus-visible:ring-offset-1 ${
+                              !onUpdateCashAccount
+                                ? 'opacity-50 cursor-not-allowed'
+                                : 'cursor-pointer group'
+                            }`}
                           >
-                            Hapus
+                            <span className="text-[11.5px] font-medium text-[#475569] group-hover:text-[#0F172A] transition-colors truncate">
+                              Tampil di checkout
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className={`relative inline-flex h-[20px] w-[36px] sm:h-[18px] sm:w-[32px] shrink-0 items-center rounded-full transition-colors ${
+                                isInCheckout ? 'bg-[#1677FF]' : 'bg-[#CBD5E1]'
+                              }`}
+                            >
+                              <span
+                                className={`inline-block h-4 w-4 sm:h-3.5 sm:w-3.5 transform rounded-full bg-white shadow-[0_1px_2px_rgba(15,23,42,0.2)] transition-transform ${
+                                  isInCheckout
+                                    ? 'translate-x-[18px] sm:translate-x-[16px]'
+                                    : 'translate-x-[2px]'
+                                }`}
+                              />
+                            </span>
                           </button>
+                        ) : (
+                          <span className="text-[11.5px] text-[#94A3B8] truncate min-h-[28px] flex items-center">
+                            Internal · Tidak di checkout
+                          </span>
                         )}
                       </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })}
               </div>
-
-              <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between text-[11px] font-semibold tabular-nums">
-                <span className="text-[#389E0D]">+{formatRupiah(acc.totalIn)}</span>
-                <span className="text-[#CF1322]">-{formatRupiah(acc.totalOut)}</span>
-              </div>
-
-              {acc.type === 'bank' || acc.type === 'qris' ? (
-                <label className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center gap-2 cursor-pointer select-none text-[11px] text-[#595959] hover:text-[#1677FF] transition-colors">
-                  <input
-                    type="checkbox"
-                    checked={acc.showInCheckout !== false}
-                    onChange={(e) => {
-                      if (!onUpdateCashAccount) return;
-                      onUpdateCashAccount({
-                        id: acc.id,
-                        name: acc.name,
-                        type: acc.type,
-                        accountNumber: acc.accountNumber,
-                        accountHolder: acc.accountHolder,
-                        openingBalance: acc.openingBalance,
-                        isActive: acc.isActive,
-                        showInCheckout: e.target.checked,
-                        qrisImageUrl: acc.qrisImageUrl,
-                      });
-                    }}
-                    disabled={!onUpdateCashAccount}
-                    className="w-3.5 h-3.5 rounded border-[#D9D9D9] text-[#1677FF] accent-[#1677FF] cursor-pointer"
-                  />
-                  <span className="font-medium">Tampilkan di halaman checkout</span>
-                </label>
-              ) : (
-                <div className="mt-2 pt-2 border-t border-[#F0F0F0] text-[10px] text-[#8C8C8C]">
-                  Khusus pencatatan internal (tidak tampil di checkout)
-                </div>
-              )}
             </div>
-          ))}
-        </div>
+          );
+        })()}
         {qrisUploadError && (
           <div className="p-2.5 rounded-lg bg-[#FFF1F0] border border-[#FFA39E] text-[#CF1322] text-xs">
             {qrisUploadError}
@@ -2120,6 +2298,15 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                           Refund Pembatalan
                         </span>
                       )}
+                      {tx.id.startsWith('tx_exp_rev_') ? (
+                        <span className="inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded bg-[#FFFBE6] border border-[#FFE58F] text-[#AD6800] text-[10px] font-semibold mr-1.5">
+                          Reversal Expense
+                        </span>
+                      ) : tx.id.startsWith('tx_exp_') ? (
+                        <span className="inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded bg-[#E6F4FF] border border-[#91CAFF] text-[#0958D9] text-[10px] font-semibold mr-1.5">
+                          Claim Expense
+                        </span>
+                      ) : null}
                       {tx.clientName && tx.notes && (
                         <span className="text-[11px] text-[#8C8C8C]">{tx.notes}</span>
                       )}
@@ -2131,7 +2318,21 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                       {tx.direction === 'out' ? formatRupiah(tx.amount) : '-'}
                     </td>
                     <td className="p-3.5 text-right">
-                      {!tx.bookingId ? (
+                      {tx.id.startsWith('tx_exp_rev_') ? (
+                        <span
+                          className="text-[10px] text-[#AD6800] font-mono"
+                          title="Mutasi balik otomatis (Reversal) dari penghapusan Claim Expense"
+                        >
+                          Reversal
+                        </span>
+                      ) : tx.id.startsWith('tx_exp_') ? (
+                        <span
+                          className="text-[10px] text-[#8C8C8C] font-mono"
+                          title="Dikelola otomatis dari menu Pengeluaran (Claim Expense)"
+                        >
+                          Expense
+                        </span>
+                      ) : !tx.bookingId ? (
                         <button
                           type="button"
                           onClick={async () => {

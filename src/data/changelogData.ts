@@ -2,6 +2,78 @@ import type { ChangelogCategory, ChangelogEntry, ChangelogItemType } from '../ty
 
 export const DEFAULT_CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'chg-v1-0-13',
+    version: 'V1.0.13',
+    releaseDate: '2026-12-24',
+    title: 'Live Booking Popup, Favicon Bisnis, Durasi Fleksibel & Penguatan Portal Pelanggan',
+    summary:
+      'Pembaruan menyeluruh meliputi notifikasi pemesanan langsung di beranda, dukungan favicon bawaan & kustom per bisnis, durasi paket fleksibel tanpa isi otomatis 3 jam, tab metode pembayaran checkout sesuai pengaturan, serta penyempurnaan menyeluruh hasil audit menu & alur pemesanan.',
+    category: 'fitur',
+    author: 'Tim Pengembang',
+    items: [
+      {
+        type: 'added',
+        text: 'Live Booking Notification Popup (social proof) responsif di beranda untuk menampilkan pesanan terbaru secara ringkas, lengkap dengan pengaturan sumber data & format nama di editor Homepage Publik.',
+      },
+      {
+        type: 'added',
+        text: 'Pengaturan Favicon bawaan platform dan Favicon kustom per bisnis (otomatis mengikuti Logo Brand atau unggah ikon khusus di pengaturan SEO & Share).',
+      },
+      {
+        type: 'improved',
+        text: 'Metode pembayaran di halaman Checkout kini menyesuaikan tab yang aktif di pengaturan akun kas/bank (Transfer Bank, Virtual Account, QRIS, maupun Tunai).',
+      },
+      {
+        type: 'fixed',
+        text: 'Kolom durasi produk yang dikosongkan kini tersimpan fleksibel (tanpa otomatis terisi 3 jam) dan menyesuaikan tampilan di katalog publik maupun tabel admin.',
+      },
+      {
+        type: 'improved',
+        text: 'Kebijakan minimal DP per produk kini diterapkan konsisten pada halaman Cek Pesanan & Pelacakan Pembayaran, serta penambahan tombol cepat Bayar/Upload Bukti dan isolasi email ketat di Portal Client.',
+      },
+      {
+        type: 'improved',
+        text: 'Validasi bentrok jadwal & batas kuota harian langsung di server, moderasi otomatis ulasan tanpa kode booking terverifikasi, penindakan follow-up DP (>24 jam & >3 hari) di Sales Order, serta akses Manajemen Akun Tim untuk Owner.',
+      },
+    ],
+  },
+  {
+    id: 'chg-v1-0-12',
+    version: 'V1.0.12',
+    releaseDate: '2026-12-23',
+    title: 'Soft Delete Berjejak Audit Pengeluaran, Perapihan Tagihan (SO→IN→BL), & Kebijakan DP Produk',
+    summary:
+      'Pembaruan besar meliputi sistem hapus pengeluaran (Claim Expense) dengan arsip audit & mutasi balik kas (Reversal), penyempurnaan menu List Tagihan khusus dokumen fix (BL/IN/DP terverifikasi) dengan alur dokumen SO → IN → BL, otomatisasi pengingat WhatsApp 1x24 jam & auto-cancel SO 3 hari, serta pengaturan kebijakan minimum DP per produk.',
+    category: 'fitur',
+    author: 'Tim Pengembang',
+    items: [
+      {
+        type: 'added',
+        text: 'Penghapusan Claim Expense (CE) kini menggunakan soft delete berjejak audit (arsip dengan alasan hapus & pelaku), di mana pengeluaran berstatus Paid otomatis memicu mutasi balik (Reversal) buku kas untuk mengembalikan saldo secara akurat tanpa menghapus jejak.',
+      },
+      {
+        type: 'added',
+        text: 'Menu List Tagihan & Laporan Piutang kini difokuskan khusus pada pesanan yang sudah terbit Booking List (BL), Invoice (IN), atau memiliki DP terverifikasi (> Rp 0), menjaga kebersihan data dari pesanan SO baru yang belum pasti.',
+      },
+      {
+        type: 'improved',
+        text: 'Penyelarasan alur dokumen terstruktur dari Sales Order (SO) menuju Invoice (IN) hingga Booking List (BL) beserta penerbitan otomatis dokumen saat pembayaran DP diverifikasi.',
+      },
+      {
+        type: 'added',
+        text: 'Template WhatsApp dan otomatisasi Follow Up DP (1 x 24 jam) serta pembatalan otomatis (Auto-Cancel) untuk pesanan SO yang tidak ada tindakan selama 3 hari.',
+      },
+      {
+        type: 'added',
+        text: 'Pengaturan kebijakan minimum DP per produk/paket layanan (`downPaymentMin`) yang langsung terintegrasi secara dinamis di halaman Checkout klien.',
+      },
+      {
+        type: 'fixed',
+        text: 'Penyempurnaan tombol aksi Detail, Nota, dan status Dihapus (Audit) pada tabel pengeluaran serta pelabelan Reversal pada buku kas.',
+      },
+    ],
+  },
+  {
     id: 'chg-v1-0-11',
     version: 'V1.0.11',
     releaseDate: '2026-12-22',
@@ -405,5 +477,18 @@ export function sanitizeChangelogEntries(raw: unknown): ChangelogEntry[] {
   }
 
   if (parsed.length === 0) return DEFAULT_CHANGELOG_ENTRIES;
+
+  // Merge any newer built-in release entries that aren't already recorded by version
+  const existingVersions = new Set(
+    parsed.map((item) => normalizeChangelogVersion(item.version))
+  );
+  for (const builtIn of DEFAULT_CHANGELOG_ENTRIES) {
+    const normBuiltIn = normalizeChangelogVersion(builtIn.version);
+    if (!existingVersions.has(normBuiltIn)) {
+      parsed.push(builtIn);
+      existingVersions.add(normBuiltIn);
+    }
+  }
+
   return parsed.sort((a, b) => compareChangelogVersionsDesc(a.version, b.version));
 }

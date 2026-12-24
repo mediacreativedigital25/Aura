@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS mua_packages (
   category TEXT NOT NULL,
   service_division TEXT DEFAULT 'makeup',
   price BIGINT NOT NULL,
-  duration_hours NUMERIC NOT NULL DEFAULT 3,
+  duration_hours NUMERIC NOT NULL DEFAULT 0,
   down_payment_min BIGINT NOT NULL DEFAULT 0,
   description TEXT,
   inclusions JSONB DEFAULT '[]'::jsonb,
@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS mua_packages (
 );
 
 ALTER TABLE mua_packages ADD COLUMN IF NOT EXISTS service_division TEXT DEFAULT 'makeup';
+ALTER TABLE mua_packages ALTER COLUMN duration_hours SET DEFAULT 0;
 
 -- 2. Tabel Penjualan, Booking List & Invoice
 CREATE TABLE IF NOT EXISTS mua_bookings (

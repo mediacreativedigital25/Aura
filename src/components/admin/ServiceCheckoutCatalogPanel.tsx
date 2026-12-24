@@ -234,7 +234,11 @@ export const ServiceCheckoutCatalogPanel: React.FC<ServiceCheckoutCatalogPanelPr
                       <div className="text-[11px] text-[#8C8C8C] tabular-nums">DP Min: {formatRupiah(pkg.downPaymentMin)}</div>
                     </td>
                     <td className="p-3.5 text-slate-600 tabular-nums">
-                      {pkg.durationHours} Jam
+                      {pkg.durationHours > 0 ? (
+                        `${pkg.durationHours} Jam`
+                      ) : (
+                        <span className="text-[#8C8C8C]">Fleksibel</span>
+                      )}
                     </td>
                     <td className="p-3.5 text-slate-600 max-w-xs">
                       {pkg.inclusions.length > 0 ? (

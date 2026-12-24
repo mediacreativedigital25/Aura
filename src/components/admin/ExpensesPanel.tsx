@@ -27,6 +27,8 @@ import {
   ExternalLink,
   ShieldCheck,
   UserCheck,
+  Eye,
+  FileText,
 } from 'lucide-react';
 
 interface ExpensesPanelProps {
@@ -76,7 +78,6 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
   currentUser,
   onAddExpense,
   onUpdateExpense,
-  onDeleteExpense,
   authToken,
 }) => {
   const confirm = useConfirm();
@@ -88,6 +89,9 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<ExpenseItem | null>(null);
+  const [detailExpense, setDetailExpense] = useState<ExpenseItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ExpenseItem | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
 
   const isOwnerOrSuperAdmin =
     currentUser?.role === 'Owner' || currentUser?.role === 'Super Admin';
@@ -172,6 +176,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
   };
 
   const openEditModal = (exp: ExpenseItem) => {
+    if (exp.status === 'deleted') return;
     const isApprovedOrPaid = exp.status === 'approved' || exp.status === 'paid';
     if (!isOwnerOrSuperAdmin && isApprovedOrPaid) return;
     setEditingExpense(exp);
@@ -246,17 +251,22 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleApproveFromModal = async () => {
+  const handleApproveFromModal = async (markPaid = false) => {
     if (!editingExpense || !isOwnerOrSuperAdmin) return;
+    const selectedAccount = cashAccounts.find((a) => a.id === formAccountId);
     const ok = await confirm({
-      title: `Setujui Pengeluaran "${formTitle.trim() || editingExpense.title}"?`,
-      description: `Pengeluaran sebesar ${formatRupiah(Number(formAmount) || 0)} akan disetujui dan langsung mempengaruhi saldo kas/bank.`,
-      confirmLabel: 'Ya, Setujui',
+      title: markPaid
+        ? `Setujui & Bayar "${formTitle.trim() || editingExpense.title}"?`
+        : `Setujui Pengeluaran "${formTitle.trim() || editingExpense.title}"?`,
+      description: markPaid
+        ? `Pengeluaran sebesar ${formatRupiah(Number(formAmount) || 0)} akan ditandai Lunas (Paid) dan langsung memotong saldo akun ${selectedAccount?.name || 'Kas/Bank'}.`
+        : `Pengeluaran sebesar ${formatRupiah(Number(formAmount) || 0)} akan berstatus Disetujui (Approved). Saldo kas/bank baru terpotong saat status diubah menjadi Dibayar / Lunas (Paid).`,
+      confirmLabel: markPaid ? 'Ya, Setujui & Bayar' : 'Ya, Setujui',
       cancelLabel: 'Tidak',
       variant: 'primary',
     });
     if (!ok) return;
-    const selectedAccount = cashAccounts.find((a) => a.id === formAccountId);
+    const nowIso = new Date().toISOString();
     const updated: ExpenseItem = {
       ...editingExpense,
       date: formDate,
@@ -265,14 +275,27 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
       amount: Number(formAmount),
       cashAccountId: formAccountId || undefined,
       accountName: selectedAccount?.name || undefined,
-      status: 'approved',
+      status: markPaid ? 'paid' : 'approved',
       description: formDesc.trim(),
       receiptUrl: formReceiptUrl && isSafeReceiptUrl(formReceiptUrl) ? formReceiptUrl : undefined,
-      approvedBy: currentUser?.name || 'Owner',
-      approvedAt: new Date().toISOString(),
+      approvedBy: editingExpense.approvedBy || currentUser?.name || 'Owner',
+      approvedAt: editingExpense.approvedAt || nowIso,
+      ...(markPaid
+        ? {
+            paidBy: currentUser?.name || 'Owner',
+            paidAt: nowIso,
+            cashTransactionId: `tx_exp_${editingExpense.id}`,
+          }
+        : {}),
     };
     onUpdateExpense(updated);
     setModalOpen(false);
+    setNoticeBanner(
+      markPaid
+        ? `Pengeluaran ${updated.expenseCode} ditandai Dibayar (Paid). Mutasi kas keluar otomatis dicatat.`
+        : `Pengeluaran ${updated.expenseCode} disetujui (Approved). Ubah ke Paid saat dana dibayarkan untuk memotong kas.`
+    );
+    setTimeout(() => setNoticeBanner(''), 7000);
   };
 
   const handleRejectFromModal = async () => {
@@ -408,6 +431,10 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
           : 'pending'
         : formStatus;
 
+      const nowIso = new Date().toISOString();
+      const isNowApprovedOrPaid = effectiveStatus === 'approved' || effectiveStatus === 'paid';
+      const wasApprovedOrPaid =
+        editingExpense.status === 'approved' || editingExpense.status === 'paid';
       const updated: ExpenseItem = {
         ...editingExpense,
         date: formDate,
@@ -419,26 +446,51 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
         status: effectiveStatus,
         description: formDesc.trim(),
         receiptUrl: safeReceipt,
-        approvedBy:
-          effectiveStatus === 'approved' && editingExpense.status !== 'approved'
-            ? currentUser?.name || 'Owner'
-            : editingExpense.approvedBy,
-        approvedAt:
-          effectiveStatus === 'approved' && editingExpense.status !== 'approved'
-            ? new Date().toISOString()
-            : editingExpense.approvedAt,
+        approvedBy: isNowApprovedOrPaid
+          ? wasApprovedOrPaid && editingExpense.approvedBy
+            ? editingExpense.approvedBy
+            : currentUser?.name || 'Owner'
+          : undefined,
+        approvedAt: isNowApprovedOrPaid
+          ? wasApprovedOrPaid && editingExpense.approvedAt
+            ? editingExpense.approvedAt
+            : nowIso
+          : undefined,
+        paidBy:
+          effectiveStatus === 'paid'
+            ? editingExpense.status === 'paid' && editingExpense.paidBy
+              ? editingExpense.paidBy
+              : currentUser?.name || 'Owner'
+            : undefined,
+        paidAt:
+          effectiveStatus === 'paid'
+            ? editingExpense.status === 'paid' && editingExpense.paidAt
+              ? editingExpense.paidAt
+              : nowIso
+            : undefined,
+        cashTransactionId: effectiveStatus === 'paid' ? `tx_exp_${editingExpense.id}` : undefined,
       };
       onUpdateExpense(updated);
+      if (effectiveStatus === 'paid' && editingExpense.status !== 'paid') {
+        setNoticeBanner(
+          `Pengeluaran ${updated.expenseCode} berstatus Lunas (Paid). Saldo kas/bank (${selectedAccount?.name || 'Kas'}) otomatis terpotong.`
+        );
+        setTimeout(() => setNoticeBanner(''), 7000);
+      } else if (editingExpense.status === 'paid' && effectiveStatus !== 'paid') {
+        setNoticeBanner(
+          `Status ${updated.expenseCode} diubah dari Paid. Mutasi kas keluar tertaut otomatis dibatalkan.`
+        );
+        setTimeout(() => setNoticeBanner(''), 7000);
+      }
     } else {
-      // Role admin => otomatis status pending, Owner/Super Admin => otomatis disetujui (approved)
-      const initialStatus: ExpenseItem['status'] = isOwnerOrSuperAdmin
-        ? 'approved'
-        : 'pending';
-
+      // Role admin => otomatis status pending, Owner/Super Admin => sesuai pilihan (default approved)
+      const initialStatus: ExpenseItem['status'] = isOwnerOrSuperAdmin ? formStatus : 'pending';
+      const nowIso = new Date().toISOString();
+      const expenseId = `exp-${Date.now()}`;
       const expenseCode = generateNextExpenseCode(expenses, formDate);
 
       const newExpense: ExpenseItem = {
-        id: `exp-${Date.now()}`,
+        id: expenseId,
         expenseCode,
         date: formDate,
         expenseType: formType,
@@ -451,11 +503,24 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
         receiptUrl: safeReceipt,
         submittedBy: currentUser?.name || (isAdminRole ? 'Admin' : 'Owner'),
         submittedByRole: currentUser?.role || (isAdminRole ? 'Admin' : 'Owner'),
-        approvedBy: initialStatus === 'approved' ? currentUser?.name || 'Owner' : undefined,
-        approvedAt: initialStatus === 'approved' ? new Date().toISOString() : undefined,
-        createdAt: new Date().toISOString(),
+        approvedBy:
+          initialStatus === 'approved' || initialStatus === 'paid'
+            ? currentUser?.name || 'Owner'
+            : undefined,
+        approvedAt:
+          initialStatus === 'approved' || initialStatus === 'paid' ? nowIso : undefined,
+        paidBy: initialStatus === 'paid' ? currentUser?.name || 'Owner' : undefined,
+        paidAt: initialStatus === 'paid' ? nowIso : undefined,
+        cashTransactionId: initialStatus === 'paid' ? `tx_exp_${expenseId}` : undefined,
+        createdAt: nowIso,
       };
       onAddExpense(newExpense);
+      if (initialStatus === 'paid') {
+        setNoticeBanner(
+          `Pengeluaran ${expenseCode} berhasil dicatat Lunas (Paid). Saldo kas/bank (${selectedAccount?.name || 'Kas'}) otomatis terpotong.`
+        );
+        setTimeout(() => setNoticeBanner(''), 7000);
+      }
     }
     setModalOpen(false);
   };
@@ -504,6 +569,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
               <option value="approved">Disetujui</option>
               <option value="paid">Lunas / Kas Terpotong</option>
               <option value="rejected">Ditolak</option>
+              <option value="deleted">Dihapus (Audit)</option>
             </select>
           </>
         }
@@ -531,7 +597,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
         }
         actionsRight={
           <span className="tabular-nums">
-            Total Disetujui: <strong className="text-[#262626]">{formatRupiah(totalExpenseAmount)}</strong>
+            Disetujui / Lunas: <strong className="text-[#262626]">{formatRupiah(totalExpenseAmount)}</strong>
           </span>
         }
       />
@@ -573,20 +639,42 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
               {pagedExpenses.map((exp) => {
                 const account = cashAccounts.find((a) => a.id === exp.cashAccountId);
                 const isPending = exp.status === 'pending';
+                const isDeleted = exp.status === 'deleted';
                 const isCr = isCrRefundExpense(exp);
                 const isAwaitingCrTransfer = isCr && exp.status === 'approved';
                 const isCrPaid = isCr && exp.status === 'paid';
 
                 return (
-                  <tr key={exp.id} className="hover:bg-[#FAFAFA] transition-colors">
+                  <tr
+                    key={exp.id}
+                    className={
+                      isDeleted
+                        ? 'bg-slate-50/70 opacity-80 hover:bg-slate-100/70 transition-colors'
+                        : 'hover:bg-[#FAFAFA] transition-colors'
+                    }
+                  >
                     <td className="p-3.5">
-                      <div className="font-mono font-semibold text-[#1677FF] text-xs">{exp.expenseCode}</div>
+                      <div
+                        className={`font-mono font-semibold text-xs ${
+                          isDeleted ? 'text-slate-500 line-through' : 'text-[#1677FF]'
+                        }`}
+                      >
+                        {exp.expenseCode}
+                      </div>
                       <div className="text-[11px] text-[#8C8C8C]">{exp.date}</div>
-                      {exp.refundReceiptCode && (
+                      {isDeleted && exp.reversalTransactionId ? (
+                        <div className="text-[10px] font-mono font-semibold text-[#AD6800] mt-0.5">
+                          Reversal (Audit)
+                        </div>
+                      ) : exp.refundReceiptCode ? (
                         <div className="text-[10px] font-mono font-semibold text-[#389E0D] mt-0.5">
                           Kas: {exp.refundReceiptCode}
                         </div>
-                      )}
+                      ) : !isCr && exp.status === 'paid' ? (
+                        <div className="text-[10px] font-mono font-semibold text-[#389E0D] mt-0.5">
+                          Kas Terpotong
+                        </div>
+                      ) : null}
                     </td>
                     <td className="p-3.5 font-medium text-[#262626]">
                       {exp.expenseType}
@@ -597,15 +685,25 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                       )}
                     </td>
                     <td className="p-3.5 max-w-xs">
-                      <div className="font-semibold text-[#262626] line-clamp-1">{exp.title}</div>
+                      <div
+                        className={`font-semibold line-clamp-1 ${
+                          isDeleted ? 'text-slate-500 line-through' : 'text-[#262626]'
+                        }`}
+                      >
+                        {exp.title}
+                      </div>
                       {exp.bankReference && (
                         <div className="text-[10.5px] font-semibold text-[#0958D9] mt-0.5">
                           Ref Bank: {exp.bankReference}
                         </div>
                       )}
-                      {exp.description && (
+                      {isDeleted && exp.deletedReason ? (
+                        <div className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
+                          Alasan hapus: {exp.deletedReason}
+                        </div>
+                      ) : exp.description ? (
                         <div className="text-[11px] text-slate-600 line-clamp-1 mt-0.5">{exp.description}</div>
-                      )}
+                      ) : null}
                     </td>
                     <td className="p-3.5 text-slate-600 text-xs">
                       <div className="font-medium text-[#262626]">{exp.submittedBy || 'Admin'}</div>
@@ -617,23 +715,31 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                       {account?.name || exp.accountName || 'Kas Tunai'}
                     </td>
                     <td className="p-3.5">
-                      <div className="financial-amount font-bold text-[#CF1322] tabular-nums">
+                      <div
+                        className={`financial-amount font-bold tabular-nums ${
+                          isDeleted ? 'text-slate-400 line-through' : 'text-[#CF1322]'
+                        }`}
+                      >
                         {formatRupiah(exp.amount)}
                       </div>
                     </td>
                     <td className="p-3.5 text-center">
                       <span
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium ${
-                          isCrPaid || exp.status === 'paid'
+                          isDeleted
+                            ? 'bg-slate-100 text-slate-600 border border-slate-300'
+                            : isCrPaid || exp.status === 'paid'
                             ? 'bg-[#F6FFED] text-[#389E0D] border border-[#B7EB8F]'
                             : isAwaitingCrTransfer || exp.status === 'pending'
                             ? 'bg-[#FFFBE6] text-[#AD6800] border border-[#FFE58F]'
                             : exp.status === 'approved'
-                            ? 'bg-[#F6FFED] text-[#389E0D] border border-[#B7EB8F]'
+                            ? 'bg-[#E6F4FF] text-[#0958D9] border border-[#91CAFF]'
                             : 'bg-[#FFF1F0] text-[#CF1322] border border-[#FFA39E]'
                         }`}
                       >
-                        {isAwaitingCrTransfer || exp.status === 'pending' ? (
+                        {isDeleted ? (
+                          <Trash2 className="w-3 h-3" />
+                        ) : isAwaitingCrTransfer || exp.status === 'pending' ? (
                           <Clock className="w-3 h-3" />
                         ) : exp.status === 'rejected' ? (
                           <XCircle className="w-3 h-3" />
@@ -641,7 +747,9 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                           <CheckCircle2 className="w-3 h-3" />
                         )}
                         <span>
-                          {isAwaitingCrTransfer
+                          {isDeleted
+                            ? 'Dihapus'
+                            : isAwaitingCrTransfer
                             ? 'Menunggu Transfer'
                             : isCrPaid
                             ? 'Lunas (Kas Terpotong)'
@@ -676,15 +784,25 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                         const isApprovedLocked =
                           !isOwnerOrSuperAdmin &&
                           (exp.status === 'approved' || exp.status === 'paid');
-                        const isDeleteLocked = isApprovedLocked || isCr;
+                        const isEditLocked = isDeleted || isApprovedLocked;
+                        const isDeleteLocked = isDeleted || isApprovedLocked || isCr;
                         return (
                           <div className="inline-flex items-center gap-1 justify-end">
                             <button
                               type="button"
-                              disabled={isApprovedLocked}
+                              onClick={() => setDetailExpense(exp)}
+                              className="p-1.5 rounded-md text-slate-600 hover:text-[#1677FF] hover:bg-[#E6F4FF] transition-colors"
+                              title="Lihat Detail & Bukti Nota"
+                              aria-label={`Lihat detail pengeluaran ${exp.expenseCode}`}
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isEditLocked}
                               onClick={() => openEditModal(exp)}
                               className={`p-1.5 rounded-md transition-colors ${
-                                isApprovedLocked
+                                isEditLocked
                                   ? 'text-[#BFBFBF] cursor-not-allowed'
                                   : isAwaitingCrTransfer && isOwnerOrSuperAdmin
                                   ? 'text-[#AD6800] bg-[#FFFBE6] border border-[#FFE58F] hover:bg-[#FFF1B8]'
@@ -693,12 +811,14 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                                   : 'text-slate-600 hover:text-[#1677FF] hover:bg-[#F5F5F5]'
                               }`}
                               title={
-                                isApprovedLocked
+                                isDeleted
+                                  ? 'Pengeluaran yang sudah dihapus bersifat arsip audit dan tidak dapat diubah'
+                                  : isApprovedLocked
                                   ? 'Sudah disetujui — hanya Owner/Super Admin yang dapat mengubah'
                                   : isAwaitingCrTransfer && isOwnerOrSuperAdmin
                                   ? 'Klik Edit untuk Upload Bukti Transfer & Referensi Bank (Potong Kas)'
                                   : isPending && isOwnerOrSuperAdmin
-                                  ? 'Klik Edit untuk Menyetujui (Approval Owner)'
+                                  ? 'Klik Edit untuk Menyetujui / Membayar'
                                   : 'Ubah / Review Pengeluaran'
                               }
                             >
@@ -707,17 +827,10 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                             <button
                               type="button"
                               disabled={isDeleteLocked}
-                              onClick={async () => {
+                              onClick={() => {
                                 if (isDeleteLocked) return;
-                                const ok = await confirm({
-                                  title: `Hapus Pengeluaran "${exp.title}"?`,
-                                  description: `Catatan pengeluaran (${exp.expenseCode}) akan dihapus permanen.`,
-                                  confirmLabel: 'Ya, Hapus',
-                                  cancelLabel: 'Tidak',
-                                  variant: 'danger',
-                                });
-                                if (!ok) return;
-                                onDeleteExpense(exp.id);
+                                setDeleteTarget(exp);
+                                setDeleteReason('');
                               }}
                               className={`p-1.5 rounded-md transition-colors ${
                                 isDeleteLocked
@@ -725,11 +838,13 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                                   : 'text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0]'
                               }`}
                               title={
-                                isCr
+                                isDeleted
+                                  ? 'Pengeluaran ini sudah dihapus (arsip audit)'
+                                  : isCr
                                   ? 'Dokumen refund pembatalan (CR) terhubung ke booking dan tidak dapat dihapus'
                                   : isApprovedLocked
                                   ? 'Sudah disetujui — hanya Owner/Super Admin yang dapat menghapus'
-                                  : 'Hapus Pengeluaran'
+                                  : 'Hapus Pengeluaran (Berjejak Audit)'
                               }
                             >
                               <Trash2 className="w-4 h-4" />
@@ -809,18 +924,26 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                     <div>
                       <p className="font-semibold text-xs text-[#874D00]">Persetujuan Owner / Super Admin</p>
                       <p className="text-[11px] text-[#AD6800]">
-                        Pengeluaran ini berstatus pending. Klik tombol <strong>Setujui</strong> untuk konfirmasi pencairan.
+                        Klik <strong>Setujui</strong> (belum potong kas) atau <strong>Setujui &amp; Bayar</strong> (status Paid, langsung memotong kas).
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                     <button
                       type="button"
-                      onClick={handleApproveFromModal}
-                      className="px-3 py-1.5 bg-[#389E0D] hover:bg-[#237804] text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors shadow-xs"
+                      onClick={() => handleApproveFromModal(false)}
+                      className="px-2.5 py-1.5 bg-white border border-[#B7EB8F] hover:bg-[#F6FFED] text-[#389E0D] rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>Setujui</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleApproveFromModal(true)}
+                      className="px-3 py-1.5 bg-[#389E0D] hover:bg-[#237804] text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors shadow-xs"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Setujui &amp; Bayar</span>
                     </button>
                     <button
                       type="button"
@@ -848,7 +971,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                 <div className="p-3 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl text-[#389E0D] flex items-start gap-2 text-xs">
                   <CheckCircle2 className="w-4 h-4 text-[#52C41A] shrink-0 mt-0.5" />
                   <span>
-                    Sebagai <strong>Owner / Super Admin</strong>, transaksi pengeluaran Anda otomatis <strong>Disetujui (Approved)</strong>.
+                    Saldo kas/bank otomatis terpotong hanya ketika status dipilih <strong>Dibayar / Lunas (Paid)</strong>. Status <strong>Disetujui (Approved)</strong> belum memotong saldo kas.
                   </span>
                 </div>
               )}
@@ -981,15 +1104,27 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                 <div>
                   <label className="block font-semibold text-[#595959] mb-1">Status Pengeluaran</label>
                   {isOwnerOrSuperAdmin ? (
-                    <select
-                      value={formStatus}
-                      onChange={(e) => setFormStatus(e.target.value as any)}
-                      className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] bg-white focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
-                    >
-                      <option value="approved">Disetujui / Selesai (Approved)</option>
-                      <option value="pending">Menunggu Persetujuan (Pending)</option>
-                      <option value="rejected">Ditolak (Rejected)</option>
-                    </select>
+                    <div className="space-y-1.5">
+                      <select
+                        value={formStatus}
+                        onChange={(e) =>
+                          setFormStatus(
+                            e.target.value as 'pending' | 'approved' | 'rejected' | 'paid'
+                          )
+                        }
+                        className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] bg-white focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                      >
+                        <option value="paid">Dibayar / Lunas — Potong Kas (Paid)</option>
+                        <option value="approved">Disetujui — Belum Dibayar (Approved)</option>
+                        <option value="pending">Menunggu Persetujuan (Pending)</option>
+                        <option value="rejected">Ditolak (Rejected)</option>
+                      </select>
+                      <p className="text-[11px] text-[#8C8C8C]">
+                        {formStatus === 'paid'
+                          ? 'Mutasi kas keluar otomatis tercatat dan mengurangi saldo akun kas/bank terpilih.'
+                          : 'Belum memotong saldo kas/bank sampai status diubah menjadi Dibayar / Lunas (Paid).'}
+                      </p>
+                    </div>
                   ) : (
                     <div className="px-3 py-2 border border-[#E6EBF1] rounded-xl bg-[#FAFAFA] text-slate-700 font-medium flex items-center justify-between">
                       <span className="flex items-center gap-1.5">
@@ -1001,7 +1136,9 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                           <Clock className="w-3.5 h-3.5 text-[#AD6800]" />
                         )}
                         <span>
-                          {formStatus === 'approved' || formStatus === 'paid'
+                          {formStatus === 'paid'
+                            ? 'Dibayar / Lunas (Paid)'
+                            : formStatus === 'approved'
                             ? 'Disetujui (Approved)'
                             : formStatus === 'rejected'
                             ? 'Ditolak (Rejected)'
@@ -1083,15 +1220,15 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                 </label>
               )}
 
-              <div className="flex items-center justify-between pt-3 border-t border-[#F0F0F0]">
+              <div className="flex items-center justify-between pt-3 border-t border-[#F0F0F0] gap-2 flex-wrap">
                 {editingExpense && editingExpense.status === 'pending' && isOwnerOrSuperAdmin ? (
                   <button
                     type="button"
-                    onClick={handleApproveFromModal}
+                    onClick={() => handleApproveFromModal(true)}
                     className="px-4 py-2 bg-[#389E0D] hover:bg-[#237804] text-white rounded-lg font-semibold inline-flex items-center gap-1.5 transition-colors shadow-xs"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Setujui Pengeluaran Ini</span>
+                    <span>Setujui &amp; Bayar</span>
                   </button>
                 ) : (
                   <div />
@@ -1124,6 +1261,473 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
           </div>
         </div>
       )}
+
+      {/* Expense Detail & Receipt Preview Modal */}
+      {detailExpense && (() => {
+        const exp = detailExpense;
+        const account = cashAccounts.find((a) => a.id === exp.cashAccountId);
+        const isCr = isCrRefundExpense(exp);
+        const isAwaitingCrTransfer = isCr && exp.status === 'approved';
+        const isPaid = exp.status === 'paid';
+        const isDeleted = exp.status === 'deleted';
+        const safeReceipt =
+          exp.receiptUrl && isSafeReceiptUrl(exp.receiptUrl) ? exp.receiptUrl : '';
+        const isPdfReceipt =
+          safeReceipt.startsWith('data:application/pdf') ||
+          /\.pdf(\?|#|$)/i.test(safeReceipt);
+        const canEditDetail =
+          !isDeleted &&
+          (isOwnerOrSuperAdmin || (exp.status !== 'approved' && exp.status !== 'paid'));
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-white w-full max-w-2xl rounded-2xl border border-[#E6EBF1] shadow-xl overflow-hidden my-auto max-h-[90vh] flex flex-col">
+              {/* Header */}
+              <div className="p-4 sm:p-5 border-b border-[#E6EBF1] bg-[#FAFAFA] flex items-start justify-between gap-3 shrink-0">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={`font-mono text-xs font-bold ${
+                        isDeleted ? 'text-slate-500 line-through' : 'text-[#1677FF]'
+                      }`}
+                    >
+                      {exp.expenseCode}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold ${
+                        isDeleted
+                          ? 'bg-slate-100 text-slate-600 border border-slate-300'
+                          : isPaid
+                          ? 'bg-[#F6FFED] text-[#389E0D] border border-[#B7EB8F]'
+                          : isAwaitingCrTransfer || exp.status === 'pending'
+                          ? 'bg-[#FFFBE6] text-[#AD6800] border border-[#FFE58F]'
+                          : exp.status === 'approved'
+                          ? 'bg-[#E6F4FF] text-[#0958D9] border border-[#91CAFF]'
+                          : 'bg-[#FFF1F0] text-[#CF1322] border border-[#FFA39E]'
+                      }`}
+                    >
+                      {isDeleted
+                        ? 'Dihapus (Audit)'
+                        : isPaid
+                        ? 'Lunas (Kas Terpotong)'
+                        : isAwaitingCrTransfer
+                        ? 'Menunggu Transfer'
+                        : exp.status === 'approved'
+                        ? 'Disetujui (Belum Dibayar)'
+                        : exp.status === 'pending'
+                        ? 'Pending'
+                        : 'Ditolak'}
+                    </span>
+                  </div>
+                  <h3 className={`text-sm sm:text-base font-semibold mt-1 ${isDeleted ? 'text-slate-500 line-through' : 'text-[#0F172A]'}`}>
+                    {exp.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailExpense(null)}
+                  className="p-1.5 text-[#8C8C8C] hover:text-[#262626] rounded-lg hover:bg-slate-200/60 transition-colors shrink-0"
+                  aria-label="Tutup detail pengeluaran"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs">
+                {/* Audit Deletion Banner */}
+                {isDeleted && (
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-700 space-y-2">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                      <Trash2 className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Jejak Audit Penghapusan</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px]">
+                      <div>
+                        <span className="text-[10.5px] text-slate-500 block">Dihapus Oleh</span>
+                        <span className="font-semibold text-slate-800">{exp.deletedBy || '-'}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10.5px] text-slate-500 block">Waktu Hapus</span>
+                        <span className="font-semibold text-slate-800">
+                          {exp.deletedAt
+                            ? new Date(exp.deletedAt).toLocaleString('id-ID', {
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              })
+                            : '-'}
+                        </span>
+                      </div>
+                      {exp.deletedReason && (
+                        <div className="sm:col-span-2">
+                          <span className="text-[10.5px] text-slate-500 block">Alasan Hapus</span>
+                          <span className="font-medium text-slate-800 whitespace-pre-wrap">
+                            {exp.deletedReason}
+                          </span>
+                        </div>
+                      )}
+                      {exp.reversalTransactionId && (
+                        <div className="sm:col-span-2 pt-1.5 border-t border-slate-200 flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[10.5px] text-[#AD6800] font-semibold">
+                            Saldo kas/bank telah dikembalikan melalui mutasi balik (Reversal)
+                          </span>
+                          {exp.reversalReceiptCode && (
+                            <span className="font-mono text-[10.5px] font-semibold text-[#AD6800] bg-[#FFFBE6] border border-[#FFE58F] px-2 py-0.5 rounded">
+                              {exp.reversalReceiptCode}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Amount Summary */}
+                <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E6EBF1] flex items-center justify-between gap-3 flex-wrap">
+                  <div>
+                    <span className="text-[11px] font-medium text-[#64748B] block">
+                      Nominal Pengeluaran
+                    </span>
+                    <p
+                      className={`financial-amount text-xl font-bold tabular-nums mt-0.5 ${
+                        isDeleted ? 'text-slate-400 line-through' : 'text-[#CF1322]'
+                      }`}
+                    >
+                      {formatRupiah(exp.amount)}
+                    </p>
+                  </div>
+                  <div className="text-left sm:text-right">
+                    <span className="text-[11px] font-medium text-[#64748B] block">
+                      Dampak Saldo Kas / Bank
+                    </span>
+                    <span
+                      className={`text-xs font-semibold block mt-0.5 ${
+                        isDeleted && exp.reversalTransactionId
+                          ? 'text-[#AD6800]'
+                          : isPaid
+                          ? 'text-[#389E0D]'
+                          : 'text-[#64748B]'
+                      }`}
+                    >
+                      {isDeleted && exp.reversalTransactionId
+                        ? 'Saldo dikembalikan via Reversal'
+                        : isDeleted
+                        ? 'Tidak memotong saldo kas'
+                        : isPaid
+                        ? `Terpotong dari ${account?.name || exp.accountName || 'Kas'}`
+                        : 'Belum memotong saldo kas'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Metadata Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl border border-[#E6EBF1] bg-white">
+                  <div>
+                    <span className="text-[10.5px] font-medium text-[#8C8C8C] block">Tanggal</span>
+                    <span className="font-semibold text-[#262626]">{exp.date}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10.5px] font-medium text-[#8C8C8C] block">Jenis Pengeluaran</span>
+                    <span className="font-semibold text-[#262626]">{exp.expenseType}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10.5px] font-medium text-[#8C8C8C] block">Sumber Akun Kas / Bank</span>
+                    <span className="font-semibold text-[#262626]">
+                      {account?.name || exp.accountName || 'Kas Tunai / Umum'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10.5px] font-medium text-[#8C8C8C] block">Diajukan Oleh</span>
+                    <span className="font-semibold text-[#262626]">
+                      {exp.submittedBy || 'Admin'}{' '}
+                      <span className="font-normal text-[#8C8C8C]">
+                        ({exp.submittedByRole || 'Admin'})
+                      </span>
+                    </span>
+                  </div>
+                  {exp.approvedBy && (
+                    <div>
+                      <span className="text-[10.5px] font-medium text-[#8C8C8C] block">
+                        Disetujui Oleh
+                      </span>
+                      <span className="font-semibold text-[#262626]">{exp.approvedBy}</span>
+                    </div>
+                  )}
+                  {exp.paidBy && (
+                    <div>
+                      <span className="text-[10.5px] font-medium text-[#8C8C8C] block">
+                        Dibayar Oleh
+                      </span>
+                      <span className="font-semibold text-[#262626]">{exp.paidBy}</span>
+                    </div>
+                  )}
+                  {exp.refundReceiptCode && (
+                    <div>
+                      <span className="text-[10.5px] font-medium text-[#8C8C8C] block">
+                        Kode Mutasi Kas Refund
+                      </span>
+                      <span className="font-mono font-semibold text-[#389E0D]">
+                        {exp.refundReceiptCode}
+                      </span>
+                    </div>
+                  )}
+                  {exp.bankReference && (
+                    <div>
+                      <span className="text-[10.5px] font-medium text-[#8C8C8C] block">
+                        Nomor Referensi Bank
+                      </span>
+                      <span className="font-mono font-semibold text-[#0958D9]">
+                        {exp.bankReference}
+                      </span>
+                    </div>
+                  )}
+                  {exp.linkedBookingCode && (
+                    <div>
+                      <span className="text-[10.5px] font-medium text-[#8C8C8C] block">
+                        Referensi Booking
+                      </span>
+                      <span className="font-mono font-semibold text-[#262626]">
+                        {exp.linkedBookingCode}
+                      </span>
+                    </div>
+                  )}
+                  {exp.refundMethod && (
+                    <div>
+                      <span className="text-[10.5px] font-medium text-[#8C8C8C] block">
+                        Metode Refund
+                      </span>
+                      <span className="font-semibold text-[#262626]">{exp.refundMethod}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Description */}
+                {exp.description && (
+                  <div className="p-3.5 rounded-xl border border-[#E6EBF1] bg-[#FAFAFA]">
+                    <span className="text-[10.5px] font-medium text-[#8C8C8C] block mb-1">
+                      Keterangan / Catatan
+                    </span>
+                    <p className="text-[#262626] whitespace-pre-wrap leading-relaxed">
+                      {exp.description}
+                    </p>
+                  </div>
+                )}
+
+                {/* Uploaded Receipt / Proof Preview */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#595959] uppercase tracking-wider">
+                      Bukti Nota / Kuitansi
+                    </span>
+                    {safeReceipt && (
+                      <a
+                        href={safeReceipt}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded-lg bg-[#E6F4FF] hover:bg-[#BAE7FF] text-[#1677FF] text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>{isPdfReceipt ? 'Buka / Unduh PDF' : 'Buka Ukuran Penuh'}</span>
+                      </a>
+                    )}
+                  </div>
+
+                  {safeReceipt ? (
+                    isPdfReceipt ? (
+                      <div className="rounded-xl border border-[#E6EBF1] overflow-hidden bg-[#FAFAFA]">
+                        <div className="px-3 py-2 border-b border-[#E6EBF1] flex items-center gap-2 text-[#595959]">
+                          <FileText className="w-4 h-4 text-[#1677FF]" />
+                          <span className="font-medium">Dokumen PDF Nota</span>
+                        </div>
+                        <iframe
+                          src={safeReceipt}
+                          title={`Bukti nota ${exp.expenseCode}`}
+                          className="w-full h-[360px] bg-white"
+                        />
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-[#E6EBF1] bg-[#FAFAFA] p-2 flex items-center justify-center">
+                        <img
+                          src={safeReceipt}
+                          alt={`Bukti nota ${exp.expenseCode}`}
+                          className="max-h-[400px] w-auto max-w-full rounded-lg object-contain bg-white"
+                        />
+                      </div>
+                    )
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-[#D9D9D9] bg-[#FAFAFA] p-6 text-center text-[#8C8C8C]">
+                      <Receipt className="w-6 h-6 mx-auto mb-1.5 text-[#BFBFBF]" />
+                      <p>Belum ada bukti nota yang diunggah untuk pengeluaran ini.</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div className="p-3.5 sm:p-4 border-t border-[#E6EBF1] bg-[#FAFAFA] flex items-center justify-end gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setDetailExpense(null)}
+                  className="h-9 px-4 bg-white border border-[#D9D9D9] hover:border-[#1677FF] text-[#595959] rounded-lg text-xs font-medium transition-colors"
+                >
+                  Tutup
+                </button>
+                {canEditDetail && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailExpense(null);
+                      openEditModal(exp);
+                    }}
+                    className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Edit className="w-3.5 h-3.5" />
+                    <span>Edit / Ubah</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Soft Delete Confirmation Modal */}
+      {deleteTarget && (() => {
+        const account = cashAccounts.find((a) => a.id === deleteTarget.cashAccountId);
+        const isPaidDelete = deleteTarget.status === 'paid';
+        const accountName = account?.name || deleteTarget.accountName || 'Kas / Bank';
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-[#E6EBF1] overflow-hidden text-xs my-auto">
+              <div className="px-5 py-4 border-b border-[#F0F0F0] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#FFF1F0] border border-[#FFA39E] flex items-center justify-center shrink-0">
+                    <Trash2 className="w-4 h-4 text-[#CF1322]" />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="font-sans text-sm font-semibold text-[#262626]">
+                      Hapus Pengeluaran (Berjejak Audit)
+                    </h4>
+                    <p className="text-[11px] font-mono text-[#8C8C8C]">
+                      {deleteTarget.expenseCode}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteTarget(null);
+                    setDeleteReason('');
+                  }}
+                  className="p-1.5 text-[#8C8C8C] hover:text-[#262626] rounded-lg hover:bg-[#F5F5F5] transition-colors"
+                  aria-label="Tutup konfirmasi hapus"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="p-3 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1] flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-[#262626] truncate">{deleteTarget.title}</p>
+                    <p className="text-[11px] text-[#8C8C8C] mt-0.5">{deleteTarget.date}</p>
+                  </div>
+                  <div className="financial-amount font-bold text-[#CF1322] tabular-nums shrink-0">
+                    {formatRupiah(deleteTarget.amount)}
+                  </div>
+                </div>
+
+                <div
+                  className={`p-3 rounded-xl border flex items-start gap-2 text-[11.5px] leading-relaxed ${
+                    isPaidDelete
+                      ? 'bg-[#FFFBE6] border-[#FFE58F] text-[#874D00]'
+                      : 'bg-[#F8FAFC] border-[#E6EBF1] text-[#475569]'
+                  }`}
+                >
+                  <AlertCircle
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      isPaidDelete ? 'text-[#D48806]' : 'text-[#64748B]'
+                    }`}
+                  />
+                  <span>
+                    {isPaidDelete ? (
+                      <>
+                        Status akan diubah menjadi <strong>Dihapus</strong> dan saldo{' '}
+                        <strong>{accountName}</strong> dikembalikan melalui{' '}
+                        <strong>mutasi balik (Reversal)</strong> agar jejak transaksi asli tetap utuh.
+                      </>
+                    ) : (
+                      <>
+                        Status akan diubah menjadi <strong>Dihapus (berjejak audit)</strong>. Tidak ada mutasi kas yang perlu dibalik karena pengeluaran ini belum memotong saldo.
+                      </>
+                    )}
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[#595959] mb-1">
+                    Alasan Penghapusan <span className="font-normal text-[#8C8C8C]">(opsional)</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    placeholder="Contoh: Duplikat input / salah nominal / transaksi dibatalkan vendor..."
+                    value={deleteReason}
+                    onChange={(e) => setDeleteReason(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#F0F0F0]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteTarget(null);
+                      setDeleteReason('');
+                    }}
+                    className="h-9 px-4 bg-white border border-[#D9D9D9] hover:border-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = deleteTarget;
+                      const nowIso = new Date().toISOString();
+                      const updated: ExpenseItem = {
+                        ...target,
+                        status: 'deleted',
+                        deletedBy: currentUser?.name || (isAdminRole ? 'Admin' : 'Owner'),
+                        deletedAt: nowIso,
+                        deletedReason: deleteReason.trim() || undefined,
+                        ...(isPaidDelete
+                          ? {
+                              cashTransactionId: target.cashTransactionId || `tx_exp_${target.id}`,
+                              reversalTransactionId: `tx_exp_rev_${target.id}`,
+                            }
+                          : {}),
+                      };
+                      onUpdateExpense(updated);
+                      setDeleteTarget(null);
+                      setDeleteReason('');
+                      setNoticeBanner(
+                        isPaidDelete
+                          ? `Pengeluaran ${target.expenseCode} ditandai Dihapus (Audit). Mutasi balik (Reversal) otomatis mengembalikan saldo ${accountName}.`
+                          : `Pengeluaran ${target.expenseCode} ditandai Dihapus (Audit) dan tetap tersimpan sebagai riwayat.`
+                      );
+                      setTimeout(() => setNoticeBanner(''), 8000);
+                    }}
+                    className="h-9 px-4 bg-[#CF1322] hover:bg-[#A8071A] text-white rounded-lg font-semibold inline-flex items-center gap-1.5 transition-colors shadow-xs"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Ya, Tandai Dihapus</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

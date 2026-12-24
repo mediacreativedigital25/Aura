@@ -18,6 +18,7 @@ import { CartDrawer } from './components/CartDrawer';
 import { CheckoutPage } from './components/CheckoutPage';
 import { OrderTrackingPage } from './components/OrderTrackingPage';
 import { InvoiceModal } from './components/InvoiceModal';
+import { LiveBookingToast } from './components/LiveBookingToast';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { MessageCircle, Sparkles, ShieldAlert } from 'lucide-react';
 
@@ -108,6 +109,7 @@ export default function App() {
     reviews,
     bookings,
     bookedSlots,
+    liveBookingProofs,
     schedule,
     profile,
     settings,
@@ -201,6 +203,29 @@ export default function App() {
       document.head.appendChild(canonicalEl);
     }
     canonicalEl.setAttribute('href', meta.canonicalUrl);
+
+    const syncIconLink = (rel: string, href: string) => {
+      let iconEl = document.head.querySelector(`link[rel="${rel}"]`) as HTMLLinkElement | null;
+      if (!iconEl) {
+        iconEl = document.createElement('link');
+        iconEl.setAttribute('rel', rel);
+        document.head.appendChild(iconEl);
+      }
+      if (/\.svg($|\?)/i.test(href)) {
+        iconEl.setAttribute('type', 'image/svg+xml');
+      } else if (/\.webp($|\?)/i.test(href)) {
+        iconEl.setAttribute('type', 'image/webp');
+      } else if (/\.png($|\?)/i.test(href)) {
+        iconEl.setAttribute('type', 'image/png');
+      } else {
+        iconEl.removeAttribute('type');
+      }
+      iconEl.setAttribute('href', href);
+    };
+    const activeFavicon = meta.faviconUrl || '/favicon.svg';
+    syncIconLink('icon', activeFavicon);
+    syncIconLink('shortcut icon', activeFavicon);
+    syncIconLink('apple-touch-icon', activeFavicon);
 
     const existingLd = document.getElementById('app-json-ld');
     if (effectiveRobots.startsWith('index')) {
@@ -390,13 +415,14 @@ export default function App() {
         onUpdateHomepageConfig={(cfg) => store.saveHomepageConfig(cfg)}
         onResetHomepageConfig={() => store.resetHomepageConfig()}
         onSubmitReview={(newRev) => {
-          store.addReview({
+          return store.addReview({
             ...newRev,
             id: `rev-${Date.now()}`,
             createdAt: new Date().toISOString(),
             isPublished: true,
           });
         }}
+        onOpenOrderTracking={(booking) => navigateToOrderDetail(booking)}
         onBookingCreated={(newBooking) => store.addBooking(newBooking)}
         onUpdateBooking={(updatedBooking) => store.updateBooking(updatedBooking)}
         cashAccounts={cashAccounts}
@@ -494,6 +520,7 @@ export default function App() {
       <>
         <OrderTrackingPage
           profile={profile}
+          packages={packages}
           cashAccounts={cashAccounts}
           recentOrders={recentOrders}
           serviceCategories={serviceCategories}
@@ -702,6 +729,14 @@ export default function App() {
         booking={invoiceModalBooking}
         profile={profile}
         serviceCategories={serviceCategories}
+      />
+
+      {/* Live Booking Proof Notification Toast */}
+      <LiveBookingToast
+        proofs={liveBookingProofs}
+        packages={packages}
+        config={homepageConfig.liveSalesNotification}
+        hidden={isBookingOpen || isCartDrawerOpen || Boolean(invoiceModalBooking)}
       />
     </div>
   );

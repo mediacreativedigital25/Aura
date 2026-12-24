@@ -195,7 +195,10 @@ interface AdminDashboardProps {
   onUpdateSettings: (settings: IntegrationSettings) => void;
   onUpdateHomepageConfig?: (config: HomepageConfig) => void;
   onResetHomepageConfig?: () => void;
-  onSubmitReview?: (rev: Omit<ClientReview, 'id' | 'createdAt' | 'isPublished'>) => void;
+  onSubmitReview?: (
+    rev: Omit<ClientReview, 'id' | 'createdAt' | 'isPublished'>
+  ) => void | boolean | 'published' | 'moderated' | Promise<boolean | 'published' | 'moderated'>;
+  onOpenOrderTracking?: (booking: Booking) => void;
   onBookingCreated?: (booking: Booking) => void | boolean | Promise<boolean>;
   onUpdateBooking?: (booking: Booking) => void;
   cashAccounts?: CashBankAccount[];
@@ -368,8 +371,12 @@ function mapTabToUrl(tab: TabType): string {
 }
 
 function getMenuGroupForTab(
-  tab: TabType
+  tab: TabType,
+  role?: UserRole
 ): 'sales' | 'payment' | 'packages' | 'subscription' | 'setting' | 'superAdmin' | null {
+  if (tab === 'settings-users' && role === 'Owner') {
+    return 'setting';
+  }
   if (
     tab === 'settings-tenants' ||
     tab === 'super-admin-services' ||
@@ -474,6 +481,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onUpdateHomepageConfig,
   onResetHomepageConfig,
   onSubmitReview,
+  onOpenOrderTracking,
   onBookingCreated,
   onUpdateBooking,
   cashAccounts = [],
@@ -592,6 +600,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleConfirmSOToInvoice = (booking: Booking) => {
+    const nowIso = new Date().toISOString();
+    const tCode = store.getTenant()?.tenantCode;
+    const inCode = booking.inCode || generateNextDocumentCode('IN', bookings, nowIso, undefined, tCode);
+    const updated: Booking = {
+      ...booking,
+      inCode,
+      inCreatedAt: booking.inCreatedAt || nowIso,
+    };
+    if (onUpdateBooking) {
+      onUpdateBooking(updated);
+    }
+    setSelectedSalesOrderDetail((prev) => (prev?.id === updated.id ? updated : prev));
+    setSelectedInvoiceDetail((prev) => (prev?.id === updated.id ? updated : prev));
+  };
+
   const handleConfirmBookingToInvoice = (booking: Booking) => {
     const nowIso = new Date().toISOString();
     const tCode = store.getTenant()?.tenantCode;
@@ -611,6 +635,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       onUpdateBookingStatus(booking.id, updated.status);
     }
     setSelectedBookingListDetail(updated);
+    setSelectedInvoiceDetail((prev) => (prev?.id === updated.id ? updated : prev));
   };
 
   const handleSaveRundown = (bookingId: string, rundown: RundownItem[], assistant?: string) => {
@@ -693,7 +718,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const pendingBookingDetailRef = useRef<Booking | null>(null);
   const pendingSalesOrderDetailRef = useRef<Booking | null>(null);
   const [openMenuGroup, setOpenMenuGroup] = useState<'sales' | 'payment' | 'packages' | 'subscription' | 'setting' | 'superAdmin' | null>(() =>
-    getMenuGroupForTab(activeTab)
+    getMenuGroupForTab(activeTab, currentUser?.role)
   );
 
   // Sync URL with authentication state & activeTab without breaking browser Back/Forward
@@ -742,7 +767,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     }
 
-    setOpenMenuGroup(getMenuGroupForTab(activeTab));
+    setOpenMenuGroup(getMenuGroupForTab(activeTab, currentUser?.role));
     setTablePage(1);
     setTableDateFrom('');
     setTableDateTo('');
@@ -782,7 +807,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setActiveTab((prev) => {
         if (prev === nextTab) {
           isPopStateNavRef.current = false;
-          setOpenMenuGroup(getMenuGroupForTab(nextTab));
+          setOpenMenuGroup(getMenuGroupForTab(nextTab, currentUser?.role));
           return prev;
         }
         return nextTab;
@@ -797,7 +822,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setActiveTab((prev) => {
         if (prev === urlTab) {
           isPopStateNavRef.current = false;
-          setOpenMenuGroup(getMenuGroupForTab(urlTab));
+          setOpenMenuGroup(getMenuGroupForTab(urlTab, currentUser?.role));
           return prev;
         }
         return urlTab;
@@ -1694,7 +1719,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       .filter((s) => s.length > 0);
 
     const numPrice = Math.max(0, Number(pkgPrice) || 0);
-    const numDuration = Number(pkgDuration) || 0;
+    const parsedDuration = pkgDuration === '' ? 0 : Number(pkgDuration);
+    const numDuration = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 0;
     const downPaymentMin = Math.round(numPrice * 0.3);
 
     if (editingPkg) {
@@ -1798,7 +1824,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       store.getAppVersion() ||
       (settings?.changelogs && settings.changelogs.length > 0
         ? settings.changelogs[0].version
-        : DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.11');
+        : DEFAULT_CHANGELOG_ENTRIES[0]?.version || 'V1.0.13');
 
     return (
       <div className="min-h-screen w-full bg-[#FAFAFB] flex flex-col justify-between font-sans dashboard-font selection:bg-blue-100">
@@ -2308,6 +2334,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'settings-homepage',
         'settings-templates',
         'settings-documents',
+        'settings-users',
         'settings-subscription',
         'subscription-active',
         'subscription-packages',
@@ -2321,7 +2348,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               'super-admin-invoices',
               'super-admin-contracts',
               'super-admin-customizer',
-              'settings-users',
               'settings',
             ] as TabType[])
           : []),
@@ -2383,13 +2409,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const clientPersonalBookings = bookings.filter((b) => {
-    const emailMatch =
-      b.clientEmail &&
-      b.clientEmail.toLowerCase() === currentUser.email.toLowerCase();
-    const nameMatch = b.clientName
-      .toLowerCase()
-      .includes(currentUser.name.toLowerCase());
-    return Boolean(emailMatch || nameMatch);
+    const bookingEmail = (b.clientEmail || '').trim().toLowerCase();
+    const userEmail = (currentUser.email || '').trim().toLowerCase();
+    return Boolean(bookingEmail && userEmail && bookingEmail === userEmail);
   });
 
   // Authenticated: Full Dashboard / Client Portal Page
@@ -3156,7 +3178,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       effectiveTab === 'settings-templates' ||
                       effectiveTab === 'settings-documents' ||
                       effectiveTab === 'settings-profile' ||
-                      effectiveTab === 'account-security'
+                      effectiveTab === 'account-security' ||
+                      (currentUser.role === 'Owner' && effectiveTab === 'settings-users')
                         ? 'bg-slate-100/80 text-slate-900 font-semibold'
                         : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                     }`}
@@ -3168,7 +3191,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           effectiveTab === 'settings-templates' ||
                           effectiveTab === 'settings-documents' ||
                           effectiveTab === 'settings-profile' ||
-                          effectiveTab === 'account-security'
+                          effectiveTab === 'account-security' ||
+                          (currentUser.role === 'Owner' && effectiveTab === 'settings-users')
                             ? 'text-[#1677FF]'
                             : 'text-slate-400 group-hover:text-[#1677FF]'
                         }`}
@@ -3297,6 +3321,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         />
                         <span>Keamanan Akun</span>
                       </button>
+
+                      {currentUser.role === 'Owner' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('settings-users');
+                            setIsMobileMenuOpen(false);
+                          }}
+                          className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                            effectiveTab === 'settings-users'
+                              ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                              : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                          }`}
+                        >
+                          <Users
+                            className={`w-3.5 h-3.5 ${
+                              effectiveTab === 'settings-users'
+                                ? 'text-[#1677FF]'
+                                : 'text-slate-400 group-hover:text-[#1677FF]'
+                            }`}
+                          />
+                          <span>Manajemen Akun Tim</span>
+                        </button>
+                      )}
 
                     </div>
                   </div>
@@ -3907,7 +3955,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 case 'subscription-contract':
                   return { group: { label: 'Langganan', menuGroup: 'subscription', tab: 'subscription-active' }, current: 'Kontrak' };
                 case 'settings-users':
-                  return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Manajemen Akun & Role' };
+                  return currentUser.role === 'Owner'
+                    ? { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Manajemen Akun Tim' }
+                    : { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Manajemen Akun & Role' };
                 case 'settings-tenants':
                   return { group: { label: 'Super Admin', menuGroup: 'superAdmin', tab: 'settings-tenants' }, current: 'Dashboard' };
                 case 'super-admin-services':
@@ -4236,36 +4286,168 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </div>
                           </div>
 
+                          {(() => {
+                            if (so.blCode || (so.dpPaid || 0) > 0 || so.status === 'cancelled') return null;
+                            const createdTs = new Date(so.createdAt).getTime();
+                            const ageHours = Number.isFinite(createdTs)
+                              ? (Date.now() - createdTs) / 3600000
+                              : 0;
+                            if (ageHours < 24) return null;
+                            const isExpired72 = ageHours >= 72;
+                            return (
+                              <div
+                                className={`p-3.5 rounded-xl border space-y-2.5 ${
+                                  isExpired72
+                                    ? 'bg-[#FFF1F0] border-[#FFA39E] text-[#A8071A]'
+                                    : 'bg-[#FFFBE6] border-[#FFE58F] text-[#874D00]'
+                                }`}
+                              >
+                                <div className="flex items-start gap-2">
+                                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                                  <div className="text-xs leading-relaxed">
+                                    <p className="font-semibold">
+                                      {isExpired72
+                                        ? `Lewat Batas 3 Hari Belum Ada DP (${Math.floor(ageHours / 24)} hari)`
+                                        : `Menunggu DP Lebih dari 24 Jam (${Math.floor(ageHours)} jam)`}
+                                    </p>
+                                    <p className="text-[11px] opacity-90 mt-0.5">
+                                      {isExpired72
+                                        ? 'Kirim pengingat terakhir atau batalkan Sales Order ini agar slot jadwal kembali terbuka.'
+                                        : 'Lakukan follow up pembayaran DP agar jadwal acara segera terkunci ke Booking List.'}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReminderModalBooking(so);
+                                      setSelectedReminderType('follow_up_dp');
+                                      setReminderDispatchStatus('');
+                                    }}
+                                    className="px-3 py-1.5 bg-white border border-current/25 hover:bg-white/80 rounded-lg font-medium inline-flex items-center gap-1.5 text-[11px]"
+                                  >
+                                    <Send className="w-3 h-3" />
+                                    <span>Follow Up DP via WA</span>
+                                  </button>
+                                  {isExpired72 && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        const ok = await confirm({
+                                          title: 'Batalkan Sales Order Melewati Batas DP?',
+                                          description: `SO ${so.soCode || so.bookingCode} (${so.clientName}) belum menerima DP lebih dari 3 hari. Batalkan SO lalu buka template konfirmasi WA pembatalan?`,
+                                          variant: 'danger',
+                                          confirmLabel: 'Ya, Batalkan SO',
+                                          cancelLabel: 'Batal',
+                                        });
+                                        if (!ok) return;
+                                        const cancelledBooking: Booking = { ...so, status: 'cancelled' };
+                                        if (onUpdateBooking) {
+                                          onUpdateBooking(cancelledBooking);
+                                        } else {
+                                          onUpdateBookingStatus(so.id, 'cancelled');
+                                        }
+                                        setSelectedSalesOrderDetail(cancelledBooking);
+                                        setReminderModalBooking(cancelledBooking);
+                                        setSelectedReminderType('order_auto_cancelled');
+                                        setReminderDispatchStatus('');
+                                      }}
+                                      className="px-3 py-1.5 bg-[#CF1322] hover:bg-[#A8071A] text-white rounded-lg font-medium inline-flex items-center gap-1.5 text-[11px]"
+                                    >
+                                      <Ban className="w-3 h-3" />
+                                      <span>Batalkan SO &amp; Kabari WA</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
+
                           {so.blCode ? (
-                            <div className="p-3.5 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 text-[#389E0D]">
-                                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                <span>
-                                  Sudah terkonfirmasi ke Booking List:{' '}
-                                  <strong className="font-mono">{so.blCode}</strong>
-                                </span>
+                            <div className="space-y-2">
+                              <div className="p-3.5 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 text-[#389E0D]">
+                                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                  <span>
+                                    Sudah terkonfirmasi ke Booking List:{' '}
+                                    <strong className="font-mono">{so.blCode}</strong>
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedSalesOrderDetail(null);
+                                    setOpenMenuGroup('sales');
+                                    setActiveTab('bookings');
+                                  }}
+                                  className="text-[#237804] font-semibold hover:underline"
+                                >
+                                  Buka BL &rarr;
+                                </button>
+                              </div>
+                              {!so.inCode && so.status !== 'cancelled' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmSOToInvoice(so)}
+                                  className="w-full py-2 px-4 bg-white border border-[#91CAFF] hover:bg-[#E6F4FF] text-[#0958D9] rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
+                                >
+                                  <FileText className="w-4 h-4" />
+                                  <span>Terbitkan Invoice (Buat Kode IN)</span>
+                                </button>
+                              )}
+                            </div>
+                          ) : so.inCode && so.status !== 'cancelled' ? (
+                            <div className="space-y-2">
+                              <div className="p-3 bg-[#E6F4FF] border border-[#91CAFF] rounded-xl flex flex-wrap items-center justify-between gap-2 text-[#0958D9]">
+                                <div className="flex items-center gap-2">
+                                  <FileText className="w-4 h-4 shrink-0" />
+                                  <span>
+                                    Invoice sudah terbit:{' '}
+                                    <strong className="font-mono">{so.inCode}</strong>
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedSalesOrderDetail(null);
+                                    setOpenMenuGroup('sales');
+                                    setActiveTab('invoices');
+                                    setSelectedInvoiceDetail(so);
+                                  }}
+                                  className="font-semibold hover:underline"
+                                >
+                                  Buka IN &rarr;
+                                </button>
                               </div>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setSelectedSalesOrderDetail(null);
-                                  setOpenMenuGroup('sales');
-                                  setActiveTab('bookings');
-                                }}
-                                className="text-[#237804] font-semibold hover:underline"
+                                onClick={() => handleConfirmSOToBookingList(so)}
+                                className="w-full py-2.5 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
                               >
-                                Buka BL &rarr;
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>Konfirmasi ke Booking List (Buat Kode BL)</span>
                               </button>
                             </div>
                           ) : so.status !== 'cancelled' ? (
-                            <button
-                              type="button"
-                              onClick={() => handleConfirmSOToBookingList(so)}
-                              className="w-full py-2.5 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
-                            >
-                              <CheckCircle2 className="w-4 h-4" />
-                              <span>Konfirmasi ke Booking List (Buat Kode BL)</span>
-                            </button>
+                            <div className="space-y-2">
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmSOToInvoice(so)}
+                                className="w-full py-2.5 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
+                              >
+                                <FileText className="w-4 h-4" />
+                                <span>Terbitkan Invoice (Buat Kode IN)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmSOToBookingList(so)}
+                                className="w-full py-2 px-4 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>Langsung ke Booking List (Buat Kode BL)</span>
+                              </button>
+                            </div>
                           ) : null}
                         </div>
 
@@ -4384,6 +4566,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 !b.blCode &&
                                 (b.dpPaid || 0) <= 0 &&
                                 !paymentTransactions.some((t) => t.bookingId === b.id);
+                              const createdTs = new Date(b.createdAt).getTime();
+                              const ageHours = Number.isFinite(createdTs)
+                                ? (Date.now() - createdTs) / 3600000
+                                : 0;
+                              const isPendingDpFollowUp =
+                                !b.blCode &&
+                                (b.dpPaid || 0) <= 0 &&
+                                b.status !== 'cancelled' &&
+                                ageHours >= 24;
+                              const isExpired72 = isPendingDpFollowUp && ageHours >= 72;
                               return (
                                 <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
                                   <td className="p-3.5 tabular-nums text-[#8C8C8C]">{(pagedSo.startIdx || 1) + idx}</td>
@@ -4409,13 +4601,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         Terkonfirmasi
                                       </span>
                                     ) : (
-                                      <span className="text-xs font-medium text-[#D48806]">
-                                        Menunggu Konfirmasi
-                                      </span>
+                                      <div className="space-y-0.5">
+                                        <span className="text-xs font-medium text-[#D48806] block">
+                                          Menunggu Konfirmasi
+                                        </span>
+                                        {isPendingDpFollowUp && (
+                                          <span
+                                            className={`inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                                              isExpired72
+                                                ? 'bg-[#FFF1F0] text-[#CF1322] border border-[#FFA39E]'
+                                                : 'bg-[#FFFBE6] text-[#AD6800] border border-[#FFE58F]'
+                                            }`}
+                                          >
+                                            {isExpired72
+                                              ? `> 3 Hari Tanpa DP`
+                                              : `Perlu Follow Up DP`}
+                                          </span>
+                                        )}
+                                      </div>
                                     )}
                                   </td>
                                   <td className="p-3.5 text-right whitespace-nowrap">
                                     <div className="inline-flex items-center gap-1.5">
+                                      {isPendingDpFollowUp && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setReminderModalBooking(b);
+                                            setSelectedReminderType(
+                                              isExpired72 ? 'order_auto_cancelled' : 'follow_up_dp'
+                                            );
+                                            setReminderDispatchStatus('');
+                                          }}
+                                          className={`p-1.5 rounded-lg border transition-colors ${
+                                            isExpired72
+                                              ? 'text-[#CF1322] bg-[#FFF1F0] hover:bg-[#FFCCC7] border-[#FFA39E]'
+                                              : 'text-[#AD6800] bg-[#FFFBE6] hover:bg-[#FFE58F] border-[#FFE58F]'
+                                          }`}
+                                          title={
+                                            isExpired72
+                                              ? 'SO > 3 Hari: Kirim WA Pengingat / Pembatalan'
+                                              : 'Kirim WA Follow Up DP (>24 Jam)'
+                                          }
+                                          aria-label={`Follow Up DP ${b.soCode || b.bookingCode}`}
+                                        >
+                                          <Send className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
                                       <button
                                         type="button"
                                         onClick={() => setSelectedSalesOrderDetail(b)}
@@ -4527,7 +4759,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   tableDateFrom || tableDateTo || invoiceSearch.trim() || activeInvoiceFilter !== 'all'
                 );
                 const uninvoicedConfirmedBookings = bookings.filter(
-                  (b) => Boolean(b.blCode) && !b.inCode && b.status !== 'cancelled'
+                  (b) => !b.inCode && b.status !== 'cancelled'
                 );
 
                 if (selectedInvoiceDetail) {
@@ -4674,6 +4906,55 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </div>
                             </div>
                           )}
+                          {inv.blCode ? (
+                            <div className="p-3.5 bg-[#F6FFED] border border-[#B7EB8F] rounded-xl flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 text-[#389E0D]">
+                                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                <span>
+                                  Booking List terbit:{' '}
+                                  <strong className="font-mono">{inv.blCode}</strong>
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedInvoiceDetail(null);
+                                  setOpenMenuGroup('sales');
+                                  setActiveTab('bookings');
+                                  setSelectedBookingListDetail(inv);
+                                }}
+                                className="text-[#237804] font-semibold hover:underline"
+                              >
+                                Buka BL &rarr;
+                              </button>
+                            </div>
+                          ) : inv.status !== 'cancelled' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nowIso = new Date().toISOString();
+                                const tCode = store.getTenant()?.tenantCode;
+                                const blCode =
+                                  inv.blCode ||
+                                  generateNextDocumentCode('BL', bookings, nowIso, undefined, tCode);
+                                const updated: Booking = {
+                                  ...inv,
+                                  blCode,
+                                  soConfirmedAt: inv.soConfirmedAt || nowIso,
+                                  blConfirmedAt: inv.blConfirmedAt || nowIso,
+                                  status: inv.status === 'pending' ? 'confirmed' : inv.status,
+                                };
+                                if (onUpdateBooking) {
+                                  onUpdateBooking(updated);
+                                }
+                                setSelectedInvoiceDetail(updated);
+                              }}
+                              className="w-full py-2.5 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>Konfirmasi ke Booking List (Buat Kode BL)</span>
+                            </button>
+                          ) : null}
                         </div>
                       </div>
                     </div>
@@ -6702,7 +6983,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   <div className="text-[11px] text-[#8C8C8C] tabular-nums">DP Min: {formatRupiah(pkg.downPaymentMin)}</div>
                                 </td>
                                 <td className="p-3.5 text-slate-600 tabular-nums">
-                                  {pkg.durationHours} Jam
+                                  {pkg.durationHours > 0 ? (
+                                    `${pkg.durationHours} Jam`
+                                  ) : (
+                                    <span className="text-[#8C8C8C]">Fleksibel</span>
+                                  )}
                                 </td>
                                 <td className="p-3.5 text-slate-600 max-w-xs">
                                   {pkg.inclusions.length > 0 ? (
@@ -6721,7 +7006,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         setPkgCategory(pkg.category);
                                         setPkgDivision(pkg.serviceDivision || getPackageDivision(pkg));
                                         setPkgPrice(pkg.price);
-                                        setPkgDuration(pkg.durationHours);
+                                        setPkgDuration(pkg.durationHours > 0 ? pkg.durationHours : '');
                                         setPkgDescription(pkg.description);
                                         setPkgInclusions(pkg.inclusions.length > 0 ? [...pkg.inclusions] : ['']);
                                         setPkgImage(pkg.image || '');
@@ -7202,8 +7487,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               )}
 
-              {/* TAB 7B: SUPER ADMIN -> MANAJEMEN AKUN & ROLE */}
-              {effectiveTab === 'settings-users' && currentUser.role === 'Super Admin' && (
+              {/* TAB 7B: SUPER ADMIN & OWNER -> MANAJEMEN AKUN & ROLE */}
+              {effectiveTab === 'settings-users' && canManageSettings && (
                 <UserManagementPanel
                   authToken={authToken}
                   currentUser={currentUser}
@@ -7876,6 +8161,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </p>
                           </div>
                           <div className="flex items-center gap-2 flex-wrap">
+                            {onOpenOrderTracking &&
+                              b.status !== 'cancelled' &&
+                              b.paymentStatus !== 'paid_in_full' && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenOrderTracking(b)}
+                                  className="px-2.5 py-1 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium flex items-center gap-1 transition-colors"
+                                  title="Bayar DP atau unggah bukti transfer"
+                                >
+                                  <Upload className="w-3.5 h-3.5" />
+                                  <span>Bayar / Upload Bukti</span>
+                                </button>
+                              )}
                             <button
                               type="button"
                               onClick={() => setSelectedInvoiceBooking(b)}
@@ -7954,19 +8252,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
                       )}
                       <form
-                        onSubmit={(e) => {
+                        onSubmit={async (e) => {
                           e.preventDefault();
                           if (!clientReviewComment.trim()) return;
-                          onSubmitReview({
+                          const matchedBooking = clientPersonalBookings[0];
+                          const res = await onSubmitReview({
                             clientName: currentUser.name,
                             eventType: clientReviewEvent,
                             rating: clientReviewRating,
                             comment: clientReviewComment.trim(),
                             eventDate: new Date().toISOString().split('T')[0],
+                            verifiedBookingCode:
+                              matchedBooking?.soCode || matchedBooking?.bookingCode || undefined,
                           });
+                          if (res === false) {
+                            setClientReviewNotice(
+                              'Gagal mengirim ulasan. Periksa koneksi Anda dan coba lagi.'
+                            );
+                            return;
+                          }
                           setClientReviewComment('');
-                          setClientReviewNotice('Terima kasih! Ulasan Anda berhasil dikirim.');
-                          setTimeout(() => setClientReviewNotice(''), 4000);
+                          setClientReviewNotice(
+                            res === 'moderated'
+                              ? 'Terima kasih! Ulasan Anda berhasil dikirim dan menunggu moderasi admin.'
+                              : 'Terima kasih! Ulasan terverifikasi Anda berhasil dikirim dan ditampilkan.'
+                          );
+                          setTimeout(() => setClientReviewNotice(''), 5000);
                         }}
                         className="space-y-3 text-xs"
                       >
@@ -8342,7 +8653,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     placeholder="Kosongkan jika fleksibel"
                     value={pkgDuration}
                     onChange={(e) =>
-                      setPkgDuration(e.target.value === '' ? '' : Number(e.target.value))
+                      setPkgDuration(e.target.value === '' ? '' : Math.max(0, Number(e.target.value)))
                     }
                     className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums placeholder:text-[#BFBFBF]"
                   />
@@ -9049,11 +9360,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         );
       })()}
 
-      {/* CREATE INVOICE FROM CONFIRMED BOOKING LIST MODAL */}
+      {/* CREATE INVOICE FROM SO / BL MODAL */}
       {createInvoiceModalOpen && (() => {
         const eligibleBookings = sortBookingsNewestFirst(
-          bookings.filter((b) => Boolean(b.blCode) && !b.inCode && b.status !== 'cancelled'),
-          'bl'
+          bookings.filter((b) => !b.inCode && b.status !== 'cancelled'),
+          'bill'
         );
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
@@ -9061,10 +9372,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3 shrink-0">
                 <div>
                   <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
-                    Pembuatan Invoice dari Booking List
+                    Pembuatan Invoice dari SO / Booking List
                   </h4>
                   <p className="text-[11px] text-[#8C8C8C] mt-0.5">
-                    Pilih Booking List (BL) terkonfirmasi untuk menerbitkan Invoice resmi (Kode IN).
+                    Pilih pesanan (SO atau BL) yang belum memiliki Invoice untuk menerbitkan Kode IN.
                   </p>
                 </div>
                 <button
@@ -9081,7 +9392,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {eligibleBookings.map((b) => (
                   <div key={b.id} className="py-3 flex items-center justify-between gap-3">
                     <div>
-                      <span className="font-mono font-semibold text-[#262626]">{b.blCode}</span>
+                      <span className="font-mono font-semibold text-[#262626]">
+                        {b.blCode || b.soCode || b.bookingCode}
+                      </span>
                       <span className="mx-1.5 text-[#BFBFBF]">·</span>
                       <span className="font-mono text-[#8C8C8C]">{b.clientCode}</span>
                       <p className="font-semibold text-[#262626] mt-0.5">{b.clientName}</p>
@@ -9092,7 +9405,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        handleConfirmBookingToInvoice(b);
+                        if (b.blCode) {
+                          handleConfirmBookingToInvoice(b);
+                        } else {
+                          handleConfirmSOToInvoice(b);
+                        }
                         setCreateInvoiceModalOpen(false);
                       }}
                       className="px-3 py-1.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium whitespace-nowrap transition-colors"
@@ -9103,7 +9420,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 ))}
                 {eligibleBookings.length === 0 && (
                   <p className="py-6 text-center text-[#8C8C8C]">
-                    Semua Booking List terkonfirmasi sudah memiliki Invoice.
+                    Semua pesanan aktif sudah memiliki Invoice.
                   </p>
                 )}
               </div>

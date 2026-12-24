@@ -140,6 +140,26 @@ export const MESSAGE_TEMPLATE_DEFINITIONS: MessageTemplateDefinition[] = [
     suggestedVariables: ['{clientName}', '{serviceName}', '{eventDate}', '{eventTime}', '{eventLocation}', '{remainingPayment}'],
   },
   {
+    key: 'follow_up_dp',
+    category: 'orders',
+    categoryLabel: 'Pesanan & Pembayaran',
+    label: 'Follow Up DP (1 x 24 Jam)',
+    shortLabel: 'Follow Up DP',
+    triggerDescription: 'Pengingat otomatis atau manual bagi pesanan SO baru yang belum membayar DP dalam 24 jam.',
+    automationSupported: true,
+    suggestedVariables: ['{clientName}', '{soCode}', '{serviceName}', '{eventDate}', '{totalPrice}', '{orderTrackingLink}'],
+  },
+  {
+    key: 'order_auto_cancelled',
+    category: 'orders',
+    categoryLabel: 'Pesanan & Pembayaran',
+    label: 'Notifikasi Pembatalan Otomatis (3 Hari)',
+    shortLabel: 'Auto-Cancel SO',
+    triggerDescription: 'Pemberitahuan otomatis ke client saat pesanan SO dibatalkan karena tidak ada tindakan selama 3 hari.',
+    automationSupported: true,
+    suggestedVariables: ['{clientName}', '{soCode}', '{serviceName}', '{eventDate}', '{orderTrackingLink}'],
+  },
+  {
     key: 'reminder_h3',
     category: 'event',
     categoryLabel: 'Pengingat Acara & Ulasan',
@@ -309,6 +329,27 @@ Detail kwitansi & status pesanan dapat dilihat melalui:
 {orderTrackingLink}
 
 Terima kasih atas kepercayaannya kepada *{atelierName}*! ✨`,
+  },
+  follow_up_dp: {
+    enabled: true,
+    content: `*PENGINGAT PEMBAYARAN DP* ⏳
+_{atelierName}_
+
+Halo Kak *{clientName}*, kami ingin mengingatkan bahwa pesanan *SO #{soCode}* untuk layanan *{serviceName}* pada tanggal *{eventDate}* belum disertai pembayaran DP.
+
+Agar jadwal dan slot waktu Kakak terkonfirmasi dan aman, silakan lakukan transfer DP melalui halaman Cek Pesanan kami:
+{orderTrackingLink}
+
+Jika ada kendala saat pembayaran, silakan balas pesan ini. Terima kasih! 🙏`,
+  },
+  order_auto_cancelled: {
+    enabled: true,
+    content: `*PEMBERITAHUAN PEMBATALAN PESANAN* ⚠️
+_{atelierName}_
+
+Halo Kak *{clientName}*, mohon maaf pesanan *SO #{soCode}* untuk layanan *{serviceName}* pada tanggal *{eventDate}* telah **dibatalkan secara otomatis oleh sistem** karena melewati batas waktu konfirmasi & pembayaran selama 3 hari tanpa tindakan.
+
+Jika Kakak masih berminat menggunakan layanan kami, silakan membuat pesanan baru kapan saja melalui website kami. Terima kasih atas pengertiannya! 🌸`,
   },
   overdue_3: {
     enabled: true,
