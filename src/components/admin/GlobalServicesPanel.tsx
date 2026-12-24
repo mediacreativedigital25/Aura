@@ -4,6 +4,7 @@ import { buildAuthHeaders } from '../../lib/authSession';
 import { PlatformSubscriptionPanel } from './PlatformSubscriptionPanel';
 import { SubscriptionOrdersPanel } from './SubscriptionOrdersPanel';
 import { useConfirm } from '../common/ConfirmDialog';
+import { RupiahInput } from '../common/RupiahInput';
 import {
   AdminFilterToolbar,
   ADMIN_SELECT_CLS,
@@ -563,13 +564,10 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
                         <label className="block font-semibold text-slate-700 mb-1">
                           Harga per Bulan (Rp) *
                         </label>
-                        <input
-                          type="number"
+                        <RupiahInput
                           required
-                          min={0}
-                          step={1000}
                           value={formMonthlyPrice}
-                          onChange={(e) => setFormMonthlyPrice(Number(e.target.value))}
+                          onValueChange={(val) => setFormMonthlyPrice(val === '' ? 0 : val)}
                           className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-slate-900 font-mono focus:outline-none focus:border-[#1677FF]"
                         />
                       </div>
@@ -610,13 +608,10 @@ export const GlobalServicesPanel: React.FC<GlobalServicesPanelProps> = ({ authTo
                         <label className="block font-semibold text-slate-700 mb-1">
                           Harga per Tahun (Rp) *
                         </label>
-                        <input
-                          type="number"
+                        <RupiahInput
                           required
-                          min={0}
-                          step={1000}
                           value={formYearlyPrice}
-                          onChange={(e) => setFormYearlyPrice(Number(e.target.value))}
+                          onValueChange={(val) => setFormYearlyPrice(val === '' ? 0 : val)}
                           className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-slate-900 font-mono focus:outline-none focus:border-[#389E0D]"
                         />
                       </div>

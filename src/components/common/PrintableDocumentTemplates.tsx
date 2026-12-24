@@ -17,6 +17,7 @@ import {
 } from '../../lib/bookingCategories';
 import { formatIndonesianDate, formatRupiah } from '../../lib/fonnte';
 import { getDocumentFontCss } from '../../lib/documentTemplates';
+import { RupiahInput } from './RupiahInput';
 
 export const DocumentPrintPortal: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   if (typeof document === 'undefined') return null;
@@ -736,13 +737,10 @@ export const InvoiceDocumentPaper: React.FC<InvoiceDocumentPaperProps> = ({
             <div className="flex items-center gap-1.5">
               <div className="flex items-center border border-stone-200 rounded-md px-2 py-1 bg-stone-50 print:hidden">
                 <span className="text-[11px] text-stone-400 mr-1">Rp</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={grossTotal}
-                  step={50000}
+                <RupiahInput
+                  maxAmount={grossTotal}
                   value={discount}
-                  onChange={(e) => handleDiscountChange(e.target.value)}
+                  onValueChange={(val) => handleDiscountChange(String(val === '' ? 0 : val))}
                   className="w-24 text-right bg-transparent font-sans text-xs text-stone-900 focus:outline-none tabular-nums"
                   aria-label="Diskon"
                 />

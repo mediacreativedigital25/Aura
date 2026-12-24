@@ -27,6 +27,7 @@ import {
   ServicePackage,
 } from '../../types/mua';
 import { formatRupiah } from '../../lib/fonnte';
+import { RupiahInput } from '../common/RupiahInput';
 import { calculatePromoDiscount } from '../../lib/store';
 import { getDynamicCategoryOptions, getPackageDivisionLabel } from '../../lib/bookingCategories';
 import {
@@ -600,12 +601,9 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                   <label className="block font-semibold text-[#595959] mb-1">
                     Nilai Bruto / Subtotal Pesanan (Rp):
                   </label>
-                  <input
-                    type="number"
-                    min="100000"
-                    step="50000"
+                  <RupiahInput
                     value={simSubtotal}
-                    onChange={(e) => setSimSubtotal(Math.max(0, Number(e.target.value) || 0))}
+                    onValueChange={(val) => setSimSubtotal(val === '' ? 0 : val)}
                     className="w-full px-3 py-2 bg-[#FAFAFA] border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums text-xs"
                   />
                 </div>
@@ -1165,16 +1163,28 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                   <label className="block font-semibold text-[#595959] mb-1">
                     Besaran Potongan {formDiscountType === 'percentage' ? '(%)' : '(Rupiah)'} *
                   </label>
-                  <input
-                    type="number"
-                    required
-                    min="1"
-                    max={formDiscountType === 'percentage' ? 100 : 50000000}
-                    step={formDiscountType === 'percentage' ? 1 : 50000}
-                    value={formDiscountValue}
-                    onChange={(e) => setFormDiscountValue(Math.max(1, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
-                  />
+                  {formDiscountType === 'percentage' ? (
+                    <input
+                      type="number"
+                      required
+                      min="1"
+                      max={100}
+                      step={1}
+                      value={formDiscountValue}
+                      onChange={(e) => setFormDiscountValue(Math.max(1, Number(e.target.value) || 0))}
+                      className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                    />
+                  ) : (
+                    <RupiahInput
+                      required
+                      zeroAsEmpty
+                      maxAmount={50000000}
+                      placeholder="Contoh: 100.000"
+                      value={formDiscountValue}
+                      onValueChange={(val) => setFormDiscountValue(val === '' ? 0 : Math.max(1, val))}
+                      className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -1184,13 +1194,11 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                   <label className="block font-semibold text-[#595959] mb-1">
                     Min. Nilai Pesanan (Rp)
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="100000"
-                    placeholder="Contoh: 3000000"
-                    value={formMinSpend || ''}
-                    onChange={(e) => setFormMinSpend(Math.max(0, Number(e.target.value) || 0))}
+                  <RupiahInput
+                    zeroAsEmpty
+                    placeholder="Contoh: 3.000.000"
+                    value={formMinSpend}
+                    onValueChange={(val) => setFormMinSpend(val === '' ? 0 : val)}
                     className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums text-xs"
                   />
                   <span className="text-[10px] text-[#8C8C8C] mt-0.5 block">0 = Tanpa minimal</span>
@@ -1200,14 +1208,12 @@ export const PromotionsPanel: React.FC<PromotionsPanelProps> = ({
                   <label className="block font-semibold text-[#595959] mb-1">
                     Maks. Diskon (Bila %)
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="100000"
+                  <RupiahInput
+                    zeroAsEmpty
                     disabled={formDiscountType !== 'percentage'}
-                    placeholder="Contoh: 1000000"
-                    value={formMaxDiscount || ''}
-                    onChange={(e) => setFormMaxDiscount(Math.max(0, Number(e.target.value) || 0))}
+                    placeholder="Contoh: 1.000.000"
+                    value={formMaxDiscount}
+                    onValueChange={(val) => setFormMaxDiscount(val === '' ? 0 : val)}
                     className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums text-xs disabled:bg-[#F5F5F5] disabled:text-[#BFBFBF]"
                   />
                   <span className="text-[10px] text-[#8C8C8C] mt-0.5 block">0 = Tanpa batas maks</span>

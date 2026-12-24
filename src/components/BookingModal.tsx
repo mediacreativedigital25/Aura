@@ -54,6 +54,7 @@ import {
   Route,
 } from 'lucide-react';
 import { WilayahSelector } from './common/WilayahSelector';
+import { RupiahInput } from './common/RupiahInput';
 import { calculateDistanceKm, formatDistanceKm } from '../lib/wilayah';
 
 interface SelectedServiceLine {
@@ -597,13 +598,10 @@ const ServicePickerPopup: React.FC<ServicePickerPopupProps> = ({
                   <label className={`block text-[11px] font-semibold mb-1.5 ${isAdmin ? 'text-[#595959]' : 'text-stone-700'}`}>
                     Harga Satuan (Rupiah)
                   </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={50000}
-                    placeholder="Contoh: 1500000"
-                    value={customPrice}
-                    onChange={(e) => setCustomPrice(e.target.value)}
+                  <RupiahInput
+                    placeholder="Contoh: 1.500.000"
+                    value={customPrice === '' ? '' : Number(customPrice)}
+                    onValueChange={(val) => setCustomPrice(val === '' ? '' : String(val))}
                     className={`w-full h-10 px-3 bg-white border rounded-lg text-xs tabular-nums focus:outline-none ${
                       isAdmin
                         ? 'border-[#E6EBF1] text-[#262626] focus:border-[#1677FF]'

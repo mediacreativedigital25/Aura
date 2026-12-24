@@ -47,6 +47,7 @@ import { DashboardLoadingScreen } from './DashboardLoadingScreen';
 import { NotificationBell } from './NotificationBell';
 import { BookingCancelPage, ApprovalsPanel, getRefundPolicyLabel } from './CancellationPage';
 import { useConfirm } from '../common/ConfirmDialog';
+import { RupiahInput } from '../common/RupiahInput';
 import {
   AdminFilterToolbar,
   AdminPaginationFooter,
@@ -910,7 +911,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [pkgName, setPkgName] = useState<string>('');
   const [pkgCategory, setPkgCategory] = useState<ServicePackage['category']>('wedding');
   const [pkgDivision, setPkgDivision] = useState<string>('makeup');
-  const [pkgPrice, setPkgPrice] = useState<number>(0);
+  const [pkgPrice, setPkgPrice] = useState<number | ''>('');
+  const [pkgDpMode, setPkgDpMode] = useState<'default' | 'percent' | 'nominal'>('default');
+  const [pkgDpPercent, setPkgDpPercent] = useState<number | ''>(10);
   const [pkgDownPaymentMin, setPkgDownPaymentMin] = useState<number | ''>('');
   const [pkgDuration, setPkgDuration] = useState<number | ''>('');
   const [pkgDescription, setPkgDescription] = useState<string>('');
@@ -1722,13 +1725,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const numPrice = Math.max(0, Number(pkgPrice) || 0);
     const parsedDuration = pkgDuration === '' ? 0 : Number(pkgDuration);
     const numDuration = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 0;
-    const parsedDp = pkgDownPaymentMin === '' ? 0 : Math.round(Number(pkgDownPaymentMin));
-    const downPaymentMin =
-      Number.isFinite(parsedDp) && parsedDp > 0
-        ? numPrice > 0
-          ? Math.min(numPrice, parsedDp)
-          : parsedDp
-        : 0;
+
+    let downPaymentMin = 0;
+    if (pkgDpMode === 'percent') {
+      const pct = Number(pkgDpPercent);
+      if (Number.isFinite(pct) && pct > 0 && numPrice > 0) {
+        const clampedPct = Math.min(100, Math.max(0, pct));
+        downPaymentMin = Math.min(numPrice, Math.round((numPrice * clampedPct) / 100));
+      }
+    } else if (pkgDpMode === 'nominal') {
+      const parsedDp = pkgDownPaymentMin === '' ? 0 : Math.round(Number(pkgDownPaymentMin));
+      downPaymentMin =
+        Number.isFinite(parsedDp) && parsedDp > 0
+          ? numPrice > 0
+            ? Math.min(numPrice, parsedDp)
+            : parsedDp
+          : 0;
+    }
 
     if (editingPkg) {
       onUpdatePackage({
@@ -6917,7 +6930,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               ? packageDivisionFilter
                               : serviceCategories[0]?.id || 'makeup'
                           );
-                          setPkgPrice(0);
+                          setPkgPrice('');
+                          setPkgDpMode('default');
+                          setPkgDpPercent(profile.dpPercentage || 30);
                           setPkgDownPaymentMin('');
                           setPkgDuration('');
                           setPkgDescription('');
@@ -7018,7 +7033,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         setPkgCategory(pkg.category);
                                         setPkgDivision(pkg.serviceDivision || getPackageDivision(pkg));
                                         setPkgPrice(pkg.price);
-                                        setPkgDownPaymentMin(pkg.downPaymentMin > 0 ? pkg.downPaymentMin : '');
+                                        if (pkg.downPaymentMin > 0) {
+                                          setPkgDpMode('nominal');
+                                          setPkgDownPaymentMin(pkg.downPaymentMin);
+                                          setPkgDpPercent(
+                                            pkg.price > 0
+                                              ? Math.min(
+                                                  100,
+                                                  Math.max(
+                                                    1,
+                                                    Math.round((pkg.downPaymentMin / pkg.price) * 100)
+                                                  )
+                                                )
+                                              : profile.dpPercentage || 30
+                                          );
+                                        } else {
+                                          setPkgDpMode('default');
+                                          setPkgDownPaymentMin('');
+                                          setPkgDpPercent(profile.dpPercentage || 30);
+                                        }
                                         setPkgDuration(pkg.durationHours > 0 ? pkg.durationHours : '');
                                         setPkgDescription(pkg.description);
                                         setPkgInclusions(pkg.inclusions.length > 0 ? [...pkg.inclusions] : ['']);
@@ -8647,79 +8680,187 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block font-semibold text-[#595959] mb-1">Harga (IDR) *</label>
-                  <input
-                    type="number"
-                    required
-                    min={0}
-                    step="50000"
-                    value={pkgPrice}
-                    onChange={(e) => setPkgPrice(Math.max(0, Number(e.target.value)))}
-                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
-                  />
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-[#8C8C8C]">
+                      Rp
+                    </span>
+                    <RupiahInput
+                      required
+                      placeholder="Contoh: 175.000"
+                      value={pkgPrice}
+                      onValueChange={setPkgPrice}
+                      className="w-full pl-9 pr-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums placeholder:text-[#BFBFBF]"
+                    />
+                  </div>
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block font-semibold text-[#595959]">Minimal DP (IDR)</label>
-                    {pkgPrice > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPkgDownPaymentMin(
-                            Math.round((pkgPrice * (profile.dpPercentage || 30)) / 100)
-                          )
-                        }
-                        className="text-[10px] font-medium text-[#1677FF] hover:underline"
-                      >
-                        Isi {profile.dpPercentage || 30}%
-                      </button>
-                    )}
-                  </div>
+                  <label className="block font-semibold text-[#595959] mb-1">Durasi (Jam)</label>
                   <input
                     type="number"
                     min={0}
-                    step="50000"
-                    placeholder={
-                      pkgPrice > 0
-                        ? `Default ${profile.dpPercentage || 30}% (${formatRupiah(
-                            Math.round((pkgPrice * (profile.dpPercentage || 30)) / 100)
-                          )})`
-                        : `Kosongkan = default ${profile.dpPercentage || 30}%`
-                    }
-                    value={pkgDownPaymentMin}
+                    max={24}
+                    placeholder="Kosongkan jika fleksibel"
+                    value={pkgDuration}
                     onChange={(e) =>
-                      setPkgDownPaymentMin(
-                        e.target.value === '' ? '' : Math.max(0, Number(e.target.value))
-                      )
+                      setPkgDuration(e.target.value === '' ? '' : Math.max(0, Number(e.target.value)))
                     }
                     className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums placeholder:text-[#BFBFBF]"
                   />
-                  <p className="mt-1 text-[10px] text-[#8C8C8C]">
-                    {pkgDownPaymentMin !== '' && Number(pkgDownPaymentMin) > 0
-                      ? pkgPrice > 0
-                        ? Number(pkgDownPaymentMin) > pkgPrice
-                          ? 'Melebihi harga paket; saat disimpan akan disesuaikan ke total harga.'
-                          : `Setara ${Math.round((Number(pkgDownPaymentMin) / pkgPrice) * 100)}% dari harga paket.`
-                        : 'Nominal DP minimum khusus paket ini.'
-                      : `Kosong = mengikuti DP default bisnis (${profile.dpPercentage || 30}%).`}
-                  </p>
                 </div>
               </div>
 
-              <div>
-                <label className="block font-semibold text-[#595959] mb-1">Durasi (Jam)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={24}
-                  placeholder="Kosongkan jika fleksibel"
-                  value={pkgDuration}
-                  onChange={(e) =>
-                    setPkgDuration(e.target.value === '' ? '' : Math.max(0, Number(e.target.value)))
-                  }
-                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums placeholder:text-[#BFBFBF]"
-                />
-              </div>
+              {(() => {
+                const defaultDpPct = profile.dpPercentage || 30;
+                const numericPkgPrice = Math.max(0, Number(pkgPrice) || 0);
+                const defaultDpNominal =
+                  numericPkgPrice > 0 ? Math.round((numericPkgPrice * defaultDpPct) / 100) : 0;
+                const parsedPct = Number(pkgDpPercent);
+                const calculatedPctNominal =
+                  numericPkgPrice > 0 && Number.isFinite(parsedPct) && parsedPct > 0
+                    ? Math.min(
+                        numericPkgPrice,
+                        Math.round((numericPkgPrice * Math.min(100, parsedPct)) / 100)
+                      )
+                    : 0;
+                const numericNominalDp =
+                  pkgDownPaymentMin === '' ? 0 : Math.max(0, Math.round(Number(pkgDownPaymentMin) || 0));
+
+                return (
+                  <div className="p-3 rounded-lg border border-[#E6EBF1] bg-[#FAFAFA] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="font-semibold text-[#595959]">Kebijakan Minimal DP</label>
+                      <div
+                        className="inline-flex rounded-lg border border-[#E6EBF1] bg-white p-0.5 text-[11px]"
+                        role="group"
+                        aria-label="Mode Minimal DP"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setPkgDpMode('default')}
+                          className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                            pkgDpMode === 'default'
+                              ? 'bg-[#1677FF] text-white'
+                              : 'text-[#595959] hover:text-[#262626]'
+                          }`}
+                        >
+                          Default ({defaultDpPct}%)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              pkgDpMode === 'nominal' &&
+                              numericNominalDp > 0 &&
+                              numericPkgPrice > 0
+                            ) {
+                              setPkgDpPercent(
+                                Math.min(
+                                  100,
+                                  Math.max(1, Math.round((numericNominalDp / numericPkgPrice) * 100))
+                                )
+                              );
+                            } else if (pkgDpPercent === '' || Number(pkgDpPercent) <= 0) {
+                              setPkgDpPercent(10);
+                            }
+                            setPkgDpMode('percent');
+                          }}
+                          className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                            pkgDpMode === 'percent'
+                              ? 'bg-[#1677FF] text-white'
+                              : 'text-[#595959] hover:text-[#262626]'
+                          }`}
+                        >
+                          Persen (%)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (pkgDpMode === 'percent' && calculatedPctNominal > 0) {
+                              setPkgDownPaymentMin(calculatedPctNominal);
+                            }
+                            setPkgDpMode('nominal');
+                          }}
+                          className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                            pkgDpMode === 'nominal'
+                              ? 'bg-[#1677FF] text-white'
+                              : 'text-[#595959] hover:text-[#262626]'
+                          }`}
+                        >
+                          Nominal (Rp)
+                        </button>
+                      </div>
+                    </div>
+
+                    {pkgDpMode === 'default' && (
+                      <p className="text-[11px] text-[#595959] bg-white border border-[#E6EBF1] rounded-md px-3 py-2">
+                        Mengikuti persentase DP default bisnis ({defaultDpPct}%).
+                        {numericPkgPrice > 0 && (
+                          <span className="font-semibold text-[#262626] ml-1 tabular-nums">
+                            Estimasi DP: {formatRupiah(defaultDpNominal)}
+                          </span>
+                        )}
+                      </p>
+                    )}
+
+                    {pkgDpMode === 'percent' && (
+                      <div className="space-y-1.5">
+                        <div className="relative">
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            step="any"
+                            placeholder="Contoh: 10"
+                            value={pkgDpPercent}
+                            onChange={(e) =>
+                              setPkgDpPercent(
+                                e.target.value === ''
+                                  ? ''
+                                  : Math.min(100, Math.max(0, Number(e.target.value)))
+                              )
+                            }
+                            className="w-full pl-3 pr-9 py-2 bg-white border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums placeholder:text-[#BFBFBF]"
+                          />
+                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#8C8C8C]">
+                            %
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-[#8C8C8C] tabular-nums">
+                          {numericPkgPrice > 0 && Number(pkgDpPercent) > 0
+                            ? `DP akan tersimpan sebesar ${formatRupiah(calculatedPctNominal)} (${pkgDpPercent}% dari ${formatRupiah(numericPkgPrice)}).`
+                            : 'Masukkan persentase DP (1–100%) dan pastikan harga paket sudah diisi.'}
+                        </p>
+                      </div>
+                    )}
+
+                    {pkgDpMode === 'nominal' && (
+                      <div className="space-y-1.5">
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-[#8C8C8C]">
+                            Rp
+                          </span>
+                          <RupiahInput
+                            placeholder="Contoh: 10.000"
+                            value={pkgDownPaymentMin}
+                            onValueChange={setPkgDownPaymentMin}
+                            className="w-full pl-9 pr-3 py-2 bg-white border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums placeholder:text-[#BFBFBF]"
+                          />
+                        </div>
+                        <p className="text-[10px] text-[#8C8C8C] tabular-nums">
+                          {numericNominalDp > 0
+                            ? numericPkgPrice > 0
+                              ? numericNominalDp > numericPkgPrice
+                                ? 'Melebihi harga paket; saat disimpan akan disesuaikan ke total harga.'
+                                : `Setara ~${Math.round((numericNominalDp / numericPkgPrice) * 100)}% dari harga paket.`
+                              : 'Nominal DP minimum khusus paket ini.'
+                            : `Kosong atau 0 = mengikuti DP default bisnis (${defaultDpPct}%).`}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block font-semibold text-[#595959] mb-1">
@@ -9347,56 +9488,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {hasDecorActive && (
                     <div>
                       <label className="block font-semibold text-[#595959] mb-1">Biaya Layanan Dekorasi (IDR)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="50000"
-                        value={editingBookingData.decorPrice ?? 0}
-                        onChange={(e) =>
-                          setEditingBookingData({
-                            ...editingBookingData,
-                            decorPrice: Math.max(0, Number(e.target.value) || 0),
-                          })
-                        }
-                        className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
-                      />
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-[#8C8C8C]">
+                          Rp
+                        </span>
+                        <RupiahInput
+                          value={editingBookingData.decorPrice ?? 0}
+                          onValueChange={(val) =>
+                            setEditingBookingData({
+                              ...editingBookingData,
+                              decorPrice: val === '' ? 0 : val,
+                            })
+                          }
+                          className="w-full pl-9 pr-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
+                        />
+                      </div>
                     </div>
                   )}
                   {hasMakeupActive && (
                     <div>
                       <label className="block font-semibold text-[#595959] mb-1">Biaya Paket Tata Rias (IDR)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="50000"
-                        value={editingBookingData.makeupPrice ?? 0}
-                        onChange={(e) =>
-                          setEditingBookingData({
-                            ...editingBookingData,
-                            makeupPrice: Math.max(0, Number(e.target.value) || 0),
-                          })
-                        }
-                        className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
-                      />
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-[#8C8C8C]">
+                          Rp
+                        </span>
+                        <RupiahInput
+                          value={editingBookingData.makeupPrice ?? 0}
+                          onValueChange={(val) =>
+                            setEditingBookingData({
+                              ...editingBookingData,
+                              makeupPrice: val === '' ? 0 : val,
+                            })
+                          }
+                          className="w-full pl-9 pr-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
               ) : (
                 <div>
                   <label className="block font-semibold text-[#595959] mb-1">Total Biaya Layanan (IDR)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="50000"
-                    value={editingBookingData.totalPrice ?? 0}
-                    onChange={(e) =>
-                      setEditingBookingData({
-                        ...editingBookingData,
-                        totalPrice: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
-                  />
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-[#8C8C8C]">
+                      Rp
+                    </span>
+                    <RupiahInput
+                      value={editingBookingData.totalPrice ?? 0}
+                      onValueChange={(val) =>
+                        setEditingBookingData({
+                          ...editingBookingData,
+                          totalPrice: val === '' ? 0 : val,
+                        })
+                      }
+                      className="w-full pl-9 pr-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums"
+                    />
+                  </div>
                 </div>
               )}
 

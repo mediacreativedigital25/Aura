@@ -171,7 +171,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
       ownerNotificationPhone: profileDraft.ownerNotificationPhone.trim() || undefined,
       instagramHandle: profileDraft.instagramHandle.trim(),
       operationalHours: profileDraft.operationalHours,
-      dpPercentage: Math.min(100, Math.max(10, Number(profileDraft.dpPercentage) || 30)),
+      dpPercentage: Math.min(100, Math.max(1, Number(profileDraft.dpPercentage) || 30)),
       portraitImage: profileDraft.portraitImage,
       heroImage: profileDraft.heroImage,
       termsAndConditions: cleanedTerms,
@@ -720,12 +720,18 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                 <label className={labelClass}>Persentase Minimal Uang Muka (DP %)</label>
                 <input
                   type="number"
-                  min="10"
+                  min="1"
                   max="100"
-                  step="5"
-                  value={profileDraft.dpPercentage}
+                  step="1"
+                  value={profileDraft.dpPercentage || ''}
                   onChange={(e) =>
-                    setProfileDraft({ ...profileDraft, dpPercentage: Number(e.target.value) || 30 })
+                    setProfileDraft({
+                      ...profileDraft,
+                      dpPercentage:
+                        e.target.value === ''
+                          ? 0
+                          : Math.min(100, Math.max(0, Number(e.target.value))),
+                    })
                   }
                   className={inputClass}
                 />
@@ -749,7 +755,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const dp = Math.min(100, Math.max(10, Number(profileDraft.dpPercentage) || 30));
+                    const dp = Math.min(100, Math.max(1, Number(profileDraft.dpPercentage) || 30));
                     setProfileDraft((prev) => ({
                       ...prev,
                       termsAndConditions: [

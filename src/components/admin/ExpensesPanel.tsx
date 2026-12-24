@@ -13,6 +13,7 @@ import {
   paginateList,
 } from './AdminFilterToolbar';
 import { useConfirm } from '../common/ConfirmDialog';
+import { RupiahInput } from '../common/RupiahInput';
 import {
   Receipt,
   Plus,
@@ -1035,15 +1036,13 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block font-semibold text-[#595959] mb-1">Nominal (Rp) *</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1000"
+                  <RupiahInput
                     required
+                    zeroAsEmpty
                     disabled={isCrRefundExpense(editingExpense)}
-                    placeholder="350000"
-                    value={formAmount || ''}
-                    onChange={(e) => setFormAmount(Number(e.target.value))}
+                    placeholder="350.000"
+                    value={formAmount}
+                    onValueChange={(val) => setFormAmount(val === '' ? 0 : val)}
                     className="w-full px-3 py-2 border border-[#E6EBF1] rounded-xl text-[#262626] font-semibold financial-amount disabled:bg-[#FAFAFA] disabled:text-[#8C8C8C] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
                   />
                 </div>
