@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   PortfolioItem,
   HomepageConfig,
@@ -11,7 +11,6 @@ import {
   INITIAL_SERVICE_CATEGORIES,
 } from '../data/initialData';
 import { resolveSectionStyles } from '../lib/homepageStyles';
-import { ResponsiveFilterTabs } from './common/ResponsiveFilterTabs';
 import { X, SlidersHorizontal, Eye, ChevronLeft, ChevronRight, ArrowRight } from 'lucide-react';
 
 interface PortfolioSectionProps {
@@ -38,56 +37,20 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
   eventTypes = INITIAL_EVENT_TYPES,
   onBookLook,
 }) => {
-  const [activeDivision, setActiveDivision] = useState<string>('all');
-  const [activeFilter, setActiveFilter] = useState<string>('all');
   const [selectedItem, setSelectedItem] = useState<PortfolioItem | null>(null);
   const [activeSlide, setActiveSlide] = useState<number>(0);
   const carouselRef = useRef<HTMLDivElement>(null);
 
-  const activeCategories = useMemo(
-    () => serviceCategories.filter((c) => c.isActive),
-    [serviceCategories]
-  );
-
-  const activeEventTypes = useMemo(
-    () => eventTypes.filter((ev) => ev.isActive),
-    [eventTypes]
-  );
-
   // Before & After Interactive Slider State
   const [sliderPosition, setSliderPosition] = useState<number>(50);
 
-  const filteredItems = useMemo(() => {
-    return portfolio.filter((item) => {
-      const div = getPortfolioDivision(item);
-      const matchDivision = activeDivision === 'all' || div === activeDivision;
-      const matchCategory = activeFilter === 'all' || item.category === activeFilter;
-      return matchDivision && matchCategory;
-    });
-  }, [portfolio, activeDivision, activeFilter]);
+  const filteredItems = portfolio;
 
   // Signature item for before & after demo (prefer makeup item with beforeImage)
   const signatureItem =
     portfolio.find((p) => p.beforeImage) ||
     portfolio.find((p) => getPortfolioDivision(p) === 'makeup') ||
     portfolio[0];
-
-  const resetCarousel = () => {
-    setActiveSlide(0);
-    if (carouselRef.current) {
-      carouselRef.current.scrollTo({ left: 0, behavior: 'smooth' });
-    }
-  };
-
-  const handleDivisionChange = (divisionId: string) => {
-    setActiveDivision(divisionId);
-    resetCarousel();
-  };
-
-  const handleFilterChange = (categoryId: string) => {
-    setActiveFilter(categoryId);
-    resetCarousel();
-  };
 
   const handleCarouselScroll = () => {
     const el = carouselRef.current;
@@ -268,7 +231,7 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
         )}
 
         {/* Section Header: Koleksi Dekorasi Acara & Tata Rias Pengantin */}
-        <div className={`${styles.textAlignClass} max-w-2xl ${styles.blockAlignClass} mb-5 sm:mb-7`}>
+        <div className={`${styles.textAlignClass} max-w-2xl ${styles.blockAlignClass} mb-7 sm:mb-10`}>
           {config.kicker && (
             <div
               style={styles.kickerStyle}
@@ -289,55 +252,6 @@ export const PortfolioSection: React.FC<PortfolioSectionProps> = ({
           >
             {config.subtitle}
           </p>
-        </div>
-
-        {/* Division Switcher & Event Type Filter Tabs (Full comfortable width on tablet/desktop) */}
-        <div className="max-w-6xl mx-auto mb-7 sm:mb-10 space-y-2.5 min-w-0">
-          <ResponsiveFilterTabs
-            ariaLabel="Filter Kategori Portofolio"
-            variant="primary"
-            surface="muted"
-            align={
-              styles.flexJustifyClass === 'justify-start'
-                ? 'start'
-                : styles.flexJustifyClass === 'justify-end'
-                ? 'end'
-                : 'center'
-            }
-            activeId={activeDivision}
-            onChange={handleDivisionChange}
-            activeStyle={
-              config.style?.buttonBgColor || config.style?.buttonTextColor
-                ? {
-                    backgroundColor: config.style?.buttonBgColor,
-                    color: config.style?.buttonTextColor,
-                  }
-                : undefined
-            }
-            options={[
-              { id: 'all', label: 'Semua Karya' },
-              ...activeCategories.map((c) => ({ id: c.id, label: c.name })),
-            ]}
-          />
-
-          <ResponsiveFilterTabs
-            ariaLabel="Filter Jenis Acara Portofolio"
-            variant="secondary"
-            surface="muted"
-            align={
-              styles.flexJustifyClass === 'justify-start'
-                ? 'start'
-                : styles.flexJustifyClass === 'justify-end'
-                ? 'end'
-                : 'center'
-            }
-            activeId={activeFilter}
-            onChange={handleFilterChange}
-            options={[
-              { id: 'all', label: 'Semua Acara' },
-              ...activeEventTypes.map((ev) => ({ id: ev.id, label: ev.name })),
-            ]}
-          />
         </div>
 
         {/* Portfolio Cards: 2 cols on mobile, 3 cols on tablet, 4 cols on desktop grid */}
