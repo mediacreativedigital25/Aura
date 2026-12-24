@@ -911,6 +911,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [pkgCategory, setPkgCategory] = useState<ServicePackage['category']>('wedding');
   const [pkgDivision, setPkgDivision] = useState<string>('makeup');
   const [pkgPrice, setPkgPrice] = useState<number>(0);
+  const [pkgDownPaymentMin, setPkgDownPaymentMin] = useState<number | ''>('');
   const [pkgDuration, setPkgDuration] = useState<number | ''>('');
   const [pkgDescription, setPkgDescription] = useState<string>('');
   const [pkgInclusions, setPkgInclusions] = useState<string[]>(['']);
@@ -1721,7 +1722,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const numPrice = Math.max(0, Number(pkgPrice) || 0);
     const parsedDuration = pkgDuration === '' ? 0 : Number(pkgDuration);
     const numDuration = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 0;
-    const downPaymentMin = Math.round(numPrice * 0.3);
+    const parsedDp = pkgDownPaymentMin === '' ? 0 : Math.round(Number(pkgDownPaymentMin));
+    const downPaymentMin =
+      Number.isFinite(parsedDp) && parsedDp > 0
+        ? numPrice > 0
+          ? Math.min(numPrice, parsedDp)
+          : parsedDp
+        : 0;
 
     if (editingPkg) {
       onUpdatePackage({
@@ -6911,6 +6918,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               : serviceCategories[0]?.id || 'makeup'
                           );
                           setPkgPrice(0);
+                          setPkgDownPaymentMin('');
                           setPkgDuration('');
                           setPkgDescription('');
                           setPkgInclusions(['']);
@@ -6980,7 +6988,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </td>
                                 <td className="p-3.5">
                                   <div className="financial-amount font-bold text-[#262626] tabular-nums">{formatRupiah(pkg.price)}</div>
-                                  <div className="text-[11px] text-[#8C8C8C] tabular-nums">DP Min: {formatRupiah(pkg.downPaymentMin)}</div>
+                                  <div className="text-[11px] text-[#8C8C8C] tabular-nums">
+                                    {pkg.downPaymentMin > 0
+                                      ? `DP Min: ${formatRupiah(pkg.downPaymentMin)}`
+                                      : `DP Default: ${profile.dpPercentage || 30}%`}
+                                  </div>
                                 </td>
                                 <td className="p-3.5 text-slate-600 tabular-nums">
                                   {pkg.durationHours > 0 ? (
@@ -7006,6 +7018,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         setPkgCategory(pkg.category);
                                         setPkgDivision(pkg.serviceDivision || getPackageDivision(pkg));
                                         setPkgPrice(pkg.price);
+                                        setPkgDownPaymentMin(pkg.downPaymentMin > 0 ? pkg.downPaymentMin : '');
                                         setPkgDuration(pkg.durationHours > 0 ? pkg.durationHours : '');
                                         setPkgDescription(pkg.description);
                                         setPkgInclusions(pkg.inclusions.length > 0 ? [...pkg.inclusions] : ['']);
@@ -8048,6 +8061,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     categories={serviceCategories}
                     eventTypes={eventTypes}
                     promotions={promotions}
+                    defaultDpPercentage={profile.dpPercentage || 30}
                     onCheckoutPackage={(pkg) => {
                       setSelectedPkgForDashboardBooking(pkg);
                       setIsBookingModalOpen(true);
@@ -8645,19 +8659,66 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-[#595959] mb-1">Durasi (Jam)</label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block font-semibold text-[#595959]">Minimal DP (IDR)</label>
+                    {pkgPrice > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPkgDownPaymentMin(
+                            Math.round((pkgPrice * (profile.dpPercentage || 30)) / 100)
+                          )
+                        }
+                        className="text-[10px] font-medium text-[#1677FF] hover:underline"
+                      >
+                        Isi {profile.dpPercentage || 30}%
+                      </button>
+                    )}
+                  </div>
                   <input
                     type="number"
                     min={0}
-                    max={24}
-                    placeholder="Kosongkan jika fleksibel"
-                    value={pkgDuration}
+                    step="50000"
+                    placeholder={
+                      pkgPrice > 0
+                        ? `Default ${profile.dpPercentage || 30}% (${formatRupiah(
+                            Math.round((pkgPrice * (profile.dpPercentage || 30)) / 100)
+                          )})`
+                        : `Kosongkan = default ${profile.dpPercentage || 30}%`
+                    }
+                    value={pkgDownPaymentMin}
                     onChange={(e) =>
-                      setPkgDuration(e.target.value === '' ? '' : Math.max(0, Number(e.target.value)))
+                      setPkgDownPaymentMin(
+                        e.target.value === '' ? '' : Math.max(0, Number(e.target.value))
+                      )
                     }
                     className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums placeholder:text-[#BFBFBF]"
                   />
+                  <p className="mt-1 text-[10px] text-[#8C8C8C]">
+                    {pkgDownPaymentMin !== '' && Number(pkgDownPaymentMin) > 0
+                      ? pkgPrice > 0
+                        ? Number(pkgDownPaymentMin) > pkgPrice
+                          ? 'Melebihi harga paket; saat disimpan akan disesuaikan ke total harga.'
+                          : `Setara ${Math.round((Number(pkgDownPaymentMin) / pkgPrice) * 100)}% dari harga paket.`
+                        : 'Nominal DP minimum khusus paket ini.'
+                      : `Kosong = mengikuti DP default bisnis (${profile.dpPercentage || 30}%).`}
+                  </p>
                 </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#595959] mb-1">Durasi (Jam)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={24}
+                  placeholder="Kosongkan jika fleksibel"
+                  value={pkgDuration}
+                  onChange={(e) =>
+                    setPkgDuration(e.target.value === '' ? '' : Math.max(0, Number(e.target.value)))
+                  }
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums placeholder:text-[#BFBFBF]"
+                />
               </div>
 
               <div>

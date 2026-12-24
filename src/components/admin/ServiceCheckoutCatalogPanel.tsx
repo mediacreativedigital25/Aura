@@ -26,6 +26,7 @@ interface ServiceCheckoutCatalogPanelProps {
   categories: ServiceCategoryItem[];
   eventTypes: EventTypeItem[];
   promotions?: Promotion[];
+  defaultDpPercentage?: number;
   onCheckoutPackage: (pkg: ServicePackage) => void;
   onOpenCustomCheckout: () => void;
   onEditPackage?: (pkg: ServicePackage) => void;
@@ -37,6 +38,7 @@ export const ServiceCheckoutCatalogPanel: React.FC<ServiceCheckoutCatalogPanelPr
   categories,
   eventTypes,
   promotions = [],
+  defaultDpPercentage = 30,
   onCheckoutPackage,
   onOpenCustomCheckout,
   onEditPackage,
@@ -231,7 +233,11 @@ export const ServiceCheckoutCatalogPanel: React.FC<ServiceCheckoutCatalogPanelPr
                     </td>
                     <td className="p-3.5">
                       <div className="financial-amount font-bold text-[#262626] tabular-nums">{formatRupiah(pkg.price)}</div>
-                      <div className="text-[11px] text-[#8C8C8C] tabular-nums">DP Min: {formatRupiah(pkg.downPaymentMin)}</div>
+                      <div className="text-[11px] text-[#8C8C8C] tabular-nums">
+                        {pkg.downPaymentMin > 0
+                          ? `DP Min: ${formatRupiah(pkg.downPaymentMin)}`
+                          : `DP Default: ${defaultDpPercentage}%`}
+                      </div>
                     </td>
                     <td className="p-3.5 text-slate-600 tabular-nums">
                       {pkg.durationHours > 0 ? (

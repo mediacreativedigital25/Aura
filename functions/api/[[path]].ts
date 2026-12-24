@@ -1779,15 +1779,16 @@ async function syncSupabaseTable(
 
 function mapPackageToRow(pkg: Record<string, unknown>, tenantId = 'default') {
   const parsedDuration = Number(pkg.durationHours);
+  const parsedDp = Number(pkg.downPaymentMin);
   return {
     id: pkg.id,
     tenant_id: sanitizeTenantId(tenantId),
     name: pkg.name,
     category: pkg.category,
     service_division: pkg.serviceDivision || 'makeup',
-    price: Number(pkg.price || 0),
+    price: Math.max(0, Math.round(Number(pkg.price) || 0)),
     duration_hours: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 0,
-    down_payment_min: Number(pkg.downPaymentMin || 0),
+    down_payment_min: Number.isFinite(parsedDp) && parsedDp > 0 ? Math.round(parsedDp) : 0,
     description: pkg.description || '',
     inclusions: Array.isArray(pkg.inclusions) ? pkg.inclusions : [],
     is_popular: Boolean(pkg.isPopular),
@@ -1798,14 +1799,15 @@ function mapPackageToRow(pkg: Record<string, unknown>, tenantId = 'default') {
 
 function mapRowToPackage(row: Record<string, unknown>) {
   const parsedDuration = Number(row.duration_hours);
+  const parsedDp = Number(row.down_payment_min);
   return {
     id: row.id,
     name: row.name,
     category: row.category,
     serviceDivision: (row.service_division as 'makeup' | 'decor' | undefined) || 'makeup',
-    price: Number(row.price || 0),
+    price: Math.max(0, Number(row.price) || 0),
     durationHours: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 0,
-    downPaymentMin: Number(row.down_payment_min || 0),
+    downPaymentMin: Number.isFinite(parsedDp) && parsedDp > 0 ? Math.round(parsedDp) : 0,
     description: row.description || '',
     inclusions: Array.isArray(row.inclusions) ? row.inclusions : [],
     isPopular: Boolean(row.is_popular),
@@ -8502,7 +8504,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       }
 
       const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
-      const [bookingRows, cashRows, txRows, configRows] = await Promise.all([
+      const [bookingRows, cashRows, txRows, configRows, packageRows] = await Promise.all([
         sbSelect(sb.url, sb.serviceKey, 'mua_bookings', tenantFilter),
         sbSelect(sb.url, sb.serviceKey, 'mua_cash_accounts', tenantFilter),
         sbSelect(sb.url, sb.serviceKey, 'mua_payment_transactions', tenantFilter),
@@ -8511,6 +8513,12 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           sb.serviceKey,
           'mua_atelier_config',
           `id=eq.${encodeURIComponent(tid)}&select=profile`
+        ).catch(() => []),
+        sbSelect(
+          sb.url,
+          sb.serviceKey,
+          'mua_packages',
+          `tenant_id=eq.${encodeURIComponent(tid)}&select=id,name,down_payment_min`
         ).catch(() => []),
       ]);
 
@@ -8566,12 +8574,41 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       }
       const rawAmount = Math.round(Number(body.amount) || 0);
 
+      const cartItems = Array.isArray(matched.cartItems)
+        ? (matched.cartItems as Array<Record<string, unknown>>)
+        : [];
+      const pkgIdCandidates = [
+        cartItems[0]?.packageId,
+        matched.decorPackageId,
+        matched.serviceId,
+      ]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean);
+      const serviceNameLower = String(matched.serviceName || '').trim().toLowerCase();
+      const matchedPkg =
+        packageRows.find((p) => pkgIdCandidates.includes(String(p.id || '').trim())) ||
+        packageRows.find((p) => {
+          const pName = String(p.name || '').trim().toLowerCase();
+          return Boolean(pName) && serviceNameLower.includes(pName);
+        });
+      const specificMinDp =
+        matchedPkg && Number(matchedPkg.down_payment_min) > 0
+          ? Math.round(Number(matchedPkg.down_payment_min))
+          : 0;
+
       if (dpPaid === 0 && remaining > 0) {
-        const minDpRequired = Math.min(remaining, Math.round((totalPrice * dpPercentage) / 100));
+        const minDpRequired =
+          specificMinDp > 0
+            ? Math.min(remaining, specificMinDp)
+            : Math.min(remaining, Math.round((totalPrice * dpPercentage) / 100));
+        const dpPolicyLabel =
+          specificMinDp > 0
+            ? `Rp ${minDpRequired.toLocaleString('id-ID')}`
+            : `${dpPercentage}% (Rp ${minDpRequired.toLocaleString('id-ID')})`;
         if (rawAmount > 0 && rawAmount < minDpRequired) {
           return jsonResponse(
             {
-              error: `Nominal pembayaran pertama minimal DP ${dpPercentage}% (Rp ${minDpRequired.toLocaleString('id-ID')}).`,
+              error: `Nominal pembayaran pertama minimal DP ${dpPolicyLabel}.`,
             },
             400
           );
@@ -8579,7 +8616,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         if (rawAmount <= 0) {
           return jsonResponse(
             {
-              error: `Mohon isi nominal pembayaran pertama minimal DP ${dpPercentage}% (Rp ${minDpRequired.toLocaleString('id-ID')}).`,
+              error: `Mohon isi nominal pembayaran pertama minimal DP ${dpPolicyLabel}.`,
             },
             400
           );

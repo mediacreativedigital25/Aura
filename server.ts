@@ -4740,7 +4740,7 @@ async function startServer() {
       const tid = domainTenant.id;
       const tenantFilter = `tenant_id=eq.${encodeURIComponent(tid)}&select=*`;
 
-      const [bookingRows, cashRows, txRows, configRows] = await Promise.all([
+      const [bookingRows, cashRows, txRows, configRows, packageRows] = await Promise.all([
         selectSupabaseTable(creds.url, creds.serviceKey, 'mua_bookings', tenantFilter),
         selectSupabaseTable(creds.url, creds.serviceKey, 'mua_cash_accounts', tenantFilter),
         selectSupabaseTable(creds.url, creds.serviceKey, 'mua_payment_transactions', tenantFilter),
@@ -4749,6 +4749,12 @@ async function startServer() {
           creds.serviceKey,
           'mua_atelier_config',
           `id=eq.${encodeURIComponent(tid)}&select=profile`
+        ).catch(() => []),
+        selectSupabaseTable(
+          creds.url,
+          creds.serviceKey,
+          'mua_packages',
+          `tenant_id=eq.${encodeURIComponent(tid)}&select=id,name,down_payment_min`
         ).catch(() => []),
       ]);
 
@@ -4806,17 +4812,46 @@ async function startServer() {
       }
       const rawAmount = Math.round(Number(req.body?.amount) || 0);
 
+      const cartItems = Array.isArray(matched.cartItems)
+        ? (matched.cartItems as Array<Record<string, unknown>>)
+        : [];
+      const pkgIdCandidates = [
+        cartItems[0]?.packageId,
+        matched.decorPackageId,
+        matched.serviceId,
+      ]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean);
+      const serviceNameLower = String(matched.serviceName || '').trim().toLowerCase();
+      const matchedPkg =
+        packageRows.find((p) => pkgIdCandidates.includes(String(p.id || '').trim())) ||
+        packageRows.find((p) => {
+          const pName = String(p.name || '').trim().toLowerCase();
+          return Boolean(pName) && serviceNameLower.includes(pName);
+        });
+      const specificMinDp =
+        matchedPkg && Number(matchedPkg.down_payment_min) > 0
+          ? Math.round(Number(matchedPkg.down_payment_min))
+          : 0;
+
       if (dpPaid === 0 && remaining > 0) {
-        const minDpRequired = Math.min(remaining, Math.round((totalPrice * dpPercentage) / 100));
+        const minDpRequired =
+          specificMinDp > 0
+            ? Math.min(remaining, specificMinDp)
+            : Math.min(remaining, Math.round((totalPrice * dpPercentage) / 100));
+        const dpPolicyLabel =
+          specificMinDp > 0
+            ? `Rp ${minDpRequired.toLocaleString('id-ID')}`
+            : `${dpPercentage}% (Rp ${minDpRequired.toLocaleString('id-ID')})`;
         if (rawAmount > 0 && rawAmount < minDpRequired) {
           res.status(400).json({
-            error: `Nominal pembayaran pertama minimal DP ${dpPercentage}% (Rp ${minDpRequired.toLocaleString('id-ID')}).`,
+            error: `Nominal pembayaran pertama minimal DP ${dpPolicyLabel}.`,
           });
           return;
         }
         if (rawAmount <= 0) {
           res.status(400).json({
-            error: `Mohon isi nominal pembayaran pertama minimal DP ${dpPercentage}% (Rp ${minDpRequired.toLocaleString('id-ID')}).`,
+            error: `Mohon isi nominal pembayaran pertama minimal DP ${dpPolicyLabel}.`,
           });
           return;
         }

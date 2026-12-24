@@ -437,9 +437,10 @@ const ServicePickerPopup: React.FC<ServicePickerPopupProps> = ({
                             isAdmin ? 'text-[#8C8C8C]' : 'text-stone-500'
                           }`}
                         >
-                          {pkg.durationHours ? <span>Durasi {pkg.durationHours} Jam</span> : null}
-                          {pkg.downPaymentMin ? (
-                            <span>· DP Min {formatRupiah(pkg.downPaymentMin)}</span>
+                          {pkg.durationHours > 0 ? <span>Durasi {pkg.durationHours} Jam</span> : null}
+                          {pkg.durationHours > 0 && pkg.downPaymentMin > 0 ? <span>·</span> : null}
+                          {pkg.downPaymentMin > 0 ? (
+                            <span>DP Min {formatRupiah(pkg.downPaymentMin)}</span>
                           ) : null}
                         </div>
                       </div>

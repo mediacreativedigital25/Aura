@@ -428,7 +428,14 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
                             <span aria-hidden="true">·</span>
                           </>
                         )}
-                        <span>DP {formatRupiah(pkg.downPaymentMin)}</span>
+                        <span>
+                          DP{' '}
+                          {formatRupiah(
+                            pkg.downPaymentMin > 0
+                              ? pkg.downPaymentMin
+                              : Math.round((pkg.price * (profile.dpPercentage || 30)) / 100)
+                          )}
+                        </span>
                       </div>
                     </div>
 

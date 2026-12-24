@@ -1233,15 +1233,16 @@ export async function testSupabaseTables(
 // Snake_case <-> CamelCase Mappers
 function mapPackageToRow(pkg: Record<string, unknown>, tenantId = 'default') {
   const parsedDuration = Number(pkg.durationHours);
+  const parsedDp = Number(pkg.downPaymentMin);
   return {
     id: pkg.id,
     tenant_id: sanitizeTenantId(tenantId),
     name: pkg.name,
     category: pkg.category,
     service_division: pkg.serviceDivision || 'makeup',
-    price: Number(pkg.price || 0),
+    price: Math.max(0, Math.round(Number(pkg.price) || 0)),
     duration_hours: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 0,
-    down_payment_min: Number(pkg.downPaymentMin || 0),
+    down_payment_min: Number.isFinite(parsedDp) && parsedDp > 0 ? Math.round(parsedDp) : 0,
     description: pkg.description || '',
     inclusions: Array.isArray(pkg.inclusions) ? pkg.inclusions : [],
     is_popular: Boolean(pkg.isPopular),
@@ -1252,14 +1253,15 @@ function mapPackageToRow(pkg: Record<string, unknown>, tenantId = 'default') {
 
 function mapRowToPackage(row: Record<string, unknown>) {
   const parsedDuration = Number(row.duration_hours);
+  const parsedDp = Number(row.down_payment_min);
   return {
     id: row.id,
     name: row.name,
     category: row.category,
     serviceDivision: (row.service_division as string | undefined) || 'makeup',
-    price: Number(row.price || 0),
+    price: Math.max(0, Number(row.price) || 0),
     durationHours: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 0,
-    downPaymentMin: Number(row.down_payment_min || 0),
+    downPaymentMin: Number.isFinite(parsedDp) && parsedDp > 0 ? Math.round(parsedDp) : 0,
     description: row.description || '',
     inclusions: Array.isArray(row.inclusions) ? row.inclusions : [],
     isPopular: Boolean(row.is_popular),
