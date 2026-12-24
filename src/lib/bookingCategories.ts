@@ -54,11 +54,17 @@ export const PACKAGE_ADDONS_CATALOG: PackageAddon[] = [
   },
 ];
 
-export function getAddonsForPackage(pkg: ServicePackage): PackageAddon[] {
-  const div = getPackageDivision(pkg);
-  return PACKAGE_ADDONS_CATALOG.filter(
-    (addon) => addon.division === 'all' || addon.division === div
-  );
+export function getAddonsForPackage(
+  pkg: ServicePackage,
+  addonsCatalog?: PackageAddon[]
+): PackageAddon[] {
+  const div = pkg.serviceDivision || getPackageDivision(pkg);
+  const source = addonsCatalog !== undefined ? addonsCatalog : PACKAGE_ADDONS_CATALOG;
+  return source.filter((addon) => {
+    if (addon.isActive === false) return false;
+    const addonDiv = addon.division || 'all';
+    return addonDiv === 'all' || addonDiv === div;
+  });
 }
 
 export function getCartItemUnitPrice(item: Pick<CartItem, 'price' | 'addons'>): number {

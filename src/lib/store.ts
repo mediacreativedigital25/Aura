@@ -293,6 +293,7 @@ let currentPaymentTransactions: PaymentTransaction[] = [];
 let currentPromotions: Promotion[] = [];
 let currentServiceCategories: ServiceCategoryItem[] = [];
 let currentEventTypes: EventTypeItem[] = [];
+let currentAddons: PackageAddon[] = [];
 let currentCart: CartItem[] = [];
 let currentRecentOrders: RecentOrderSummary[] = [];
 let currentExpenses: ExpenseItem[] = [];
@@ -489,6 +490,7 @@ export interface StoreSnapshot {
   promotions?: Promotion[];
   serviceCategories?: ServiceCategoryItem[];
   eventTypes?: EventTypeItem[];
+  addons?: PackageAddon[];
   expenses?: ExpenseItem[];
 }
 
@@ -544,6 +546,7 @@ export const store = {
     promotions: currentPromotions,
     serviceCategories: currentServiceCategories,
     eventTypes: currentEventTypes,
+    addons: currentAddons,
     expenses: currentExpenses,
   }),
 
@@ -626,6 +629,10 @@ export const store = {
     if (Array.isArray(data.eventTypes)) {
       currentEventTypes = data.eventTypes;
       notifyStoreUpdated('eventTypes');
+    }
+    if (Array.isArray(data.addons)) {
+      currentAddons = data.addons;
+      notifyStoreUpdated('addons');
     }
     if (Array.isArray(data.expenses)) {
       currentExpenses = data.expenses;
@@ -715,6 +722,7 @@ export const store = {
           currentPromotions = [];
           currentServiceCategories = [];
           currentEventTypes = [];
+          currentAddons = [];
           currentExpenses = [];
           currentCart = [];
           currentRecentOrders = [];
@@ -780,6 +788,7 @@ export const store = {
           notifyStoreUpdated('promotions');
           notifyStoreUpdated('serviceCategories');
           notifyStoreUpdated('eventTypes');
+          notifyStoreUpdated('addons');
           notifyStoreUpdated('expenses');
           notifyStoreUpdated('profile');
           notifyStoreUpdated('homepage');
@@ -1258,6 +1267,13 @@ export const store = {
     void syncToServerDirect({ eventTypes });
   },
 
+  getAddons: () => currentAddons,
+  saveAddons: (addons: PackageAddon[]) => {
+    currentAddons = addons;
+    notifyStoreUpdated('addons');
+    void syncToServerDirect({ addons });
+  },
+
   getCart: () => currentCart,
   saveCart: (items: CartItem[]) => {
     currentCart = items;
@@ -1404,6 +1420,7 @@ export function useMUAStore() {
     store.getServiceCategories()
   );
   const [eventTypes, setEventTypes] = useState<EventTypeItem[]>(store.getEventTypes());
+  const [addons, setAddons] = useState<PackageAddon[]>(store.getAddons());
   const [cart, setCart] = useState<CartItem[]>(store.getCart());
   const [recentOrders, setRecentOrders] = useState<RecentOrderSummary[]>(store.getRecentOrders());
   const [expenses, setExpenses] = useState<ExpenseItem[]>(store.getExpenses());
@@ -1439,6 +1456,7 @@ export function useMUAStore() {
       setPromotions([...store.getPromotions()]);
       setServiceCategories([...store.getServiceCategories()]);
       setEventTypes([...store.getEventTypes()]);
+      setAddons([...store.getAddons()]);
       setCart([...store.getCart()]);
       setRecentOrders([...store.getRecentOrders()]);
       setExpenses([...store.getExpenses()]);
@@ -1488,6 +1506,7 @@ export function useMUAStore() {
     promotions,
     serviceCategories,
     eventTypes,
+    addons,
     cart,
     recentOrders,
     expenses,

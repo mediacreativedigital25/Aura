@@ -3526,6 +3526,7 @@ async function startServer() {
           homepageConfig: db.homepageConfig,
           serviceCategories: db.serviceCategories || [],
           eventTypes: db.eventTypes || [],
+          addons: Array.isArray(db.addons) ? db.addons : [],
           promotions: activePublicPromotions,
           cashAccounts: publicBankAccounts,
           bookings: isClient ? clientBookings : undefined,
@@ -3588,6 +3589,34 @@ async function startServer() {
       }
       if (Array.isArray(body.eventTypes)) {
         patch.eventTypes = body.eventTypes;
+      }
+      if (Array.isArray(body.addons)) {
+        const seenAddonIds = new Set<string>();
+        patch.addons = body.addons
+          .slice(0, 300)
+          .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+          .map((a) => {
+            const id = String(a.id || '').trim().slice(0, 80);
+            const name = String(a.name || '').trim().slice(0, 120);
+            const rawPrice = Number(a.price);
+            const price =
+              Number.isFinite(rawPrice) && rawPrice >= 0
+                ? Math.min(Math.round(rawPrice), 1e12)
+                : 0;
+            const description =
+              typeof a.description === 'string' ? a.description.trim().slice(0, 500) : '';
+            const division =
+              typeof a.division === 'string' && a.division.trim()
+                ? a.division.trim().slice(0, 80)
+                : 'all';
+            const isActive = a.isActive !== false;
+            return { id, name, price, description, division, isActive };
+          })
+          .filter((a) => {
+            if (!a.id || !a.name || seenAddonIds.has(a.id)) return false;
+            seenAddonIds.add(a.id);
+            return true;
+          });
       }
 
       const tid = req.effectiveTenantId || 'default';
@@ -3944,6 +3973,7 @@ async function startServer() {
           promotions: [],
           serviceCategories: [],
           eventTypes: [],
+          addons: [],
           expenses: [],
         };
         await pushStoreToSupabase(creds.url, creds.serviceKey, emptyDb, tid);

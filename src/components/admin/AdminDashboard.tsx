@@ -18,6 +18,7 @@ import {
   Promotion,
   ServiceCategoryItem,
   EventTypeItem,
+  PackageAddon,
   MessageTemplateKey,
   ExpenseItem,
   TenantRecord,
@@ -33,6 +34,7 @@ import { PaymentPanel } from './PaymentPanel';
 import { ExpensesPanel } from './ExpensesPanel';
 import { PromotionsPanel } from './PromotionsPanel';
 import { PackageCatalogMetaPanel } from './PackageCatalogMetaPanel';
+import { PackageAddonsPanel } from './PackageAddonsPanel';
 import { ServiceCheckoutCatalogPanel } from './ServiceCheckoutCatalogPanel';
 import { MessageTemplatesPanel } from './MessageTemplatesPanel';
 import { ChangelogPanel } from './ChangelogPanel';
@@ -213,8 +215,10 @@ interface AdminDashboardProps {
   onSavePromotions?: (promos: Promotion[]) => void;
   serviceCategories?: ServiceCategoryItem[];
   eventTypes?: EventTypeItem[];
+  addons?: PackageAddon[];
   onSaveServiceCategories?: (categories: ServiceCategoryItem[]) => void;
   onSaveEventTypes?: (eventTypes: EventTypeItem[]) => void;
+  onSaveAddons?: (addons: PackageAddon[]) => void;
   expenses?: ExpenseItem[];
   onAddExpense?: (exp: ExpenseItem) => void;
   onUpdateExpense?: (exp: ExpenseItem) => void;
@@ -238,6 +242,7 @@ type TabType =
   | 'packages'
   | 'package-categories'
   | 'package-event-types'
+  | 'package-addons'
   | 'portfolio'
   | 'reviews'
   | 'settings-profile'
@@ -286,6 +291,7 @@ function mapUrlToTab(slug: string): TabType | null {
   if (s === 'paket' || s === 'packages') return 'packages';
   if (s === 'kategori-paket' || s === 'package-categories') return 'package-categories';
   if (s === 'jenis-acara' || s === 'package-event-types') return 'package-event-types';
+  if (s === 'add-on' || s === 'addon' || s === 'addons' || s === 'package-addons') return 'package-addons';
   if (s === 'portofolio' || s === 'portfolio') return 'portfolio';
   if (s === 'ulasan' || s === 'reviews') return 'reviews';
   if (s === 'tenant' || s === 'tenants' || s === 'multi-domain' || s === 'settings-tenants') return 'settings-tenants';
@@ -322,7 +328,7 @@ function mapUrlToTab(slug: string): TabType | null {
   const validTabs: TabType[] = [
     'overview', 'sales-new', 'sales-create', 'bookings', 'invoices', 'promotions',
     'payment-bills', 'payment-receive', 'payment-cashbank', 'payment-reports', 'payment-expenses', 'approvals',
-    'schedule', 'packages', 'package-categories', 'package-event-types',
+    'schedule', 'packages', 'package-categories', 'package-event-types', 'package-addons',
     'portfolio', 'reviews', 'settings-profile', 'settings-homepage',
     'settings-users', 'settings-templates', 'settings-documents', 'settings-subscription', 'subscription-active', 'subscription-packages', 'subscription-bills', 'subscription-history', 'subscription-contract', 'settings-tenants', 'super-admin-services', 'super-admin-invoices', 'super-admin-contracts', 'super-admin-customizer', 'settings-changelog', 'settings', 'account-security',
     'client-bookings', 'client-reviews', 'client-services'
@@ -348,6 +354,7 @@ function mapTabToUrl(tab: TabType): string {
   if (tab === 'packages') return 'paket';
   if (tab === 'package-categories') return 'kategori-paket';
   if (tab === 'package-event-types') return 'jenis-acara';
+  if (tab === 'package-addons') return 'add-on';
   if (tab === 'portfolio') return 'portofolio';
   if (tab === 'reviews') return 'ulasan';
   if (tab === 'settings-changelog') return 'changelog';
@@ -410,7 +417,8 @@ function getMenuGroupForTab(
   if (
     tab === 'packages' ||
     tab === 'package-categories' ||
-    tab === 'package-event-types'
+    tab === 'package-event-types' ||
+    tab === 'package-addons'
   ) {
     return 'packages';
   }
@@ -496,8 +504,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onSavePromotions,
   serviceCategories = [],
   eventTypes = [],
+  addons = [],
   onSaveServiceCategories,
   onSaveEventTypes,
+  onSaveAddons,
   expenses = [],
   onAddExpense,
   onUpdateExpense,
@@ -2355,6 +2365,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'packages',
         'package-categories',
         'package-event-types',
+        'package-addons',
         'portfolio',
         'reviews',
         'settings-profile',
@@ -2398,6 +2409,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'packages',
         'package-categories',
         'package-event-types',
+        'package-addons',
         'portfolio',
         'reviews',
         'settings-changelog',
@@ -2890,7 +2902,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left ${
                     effectiveTab === 'packages' ||
                     effectiveTab === 'package-categories' ||
-                    effectiveTab === 'package-event-types'
+                    effectiveTab === 'package-event-types' ||
+                    effectiveTab === 'package-addons'
                       ? 'bg-slate-100/80 text-slate-900 font-semibold'
                       : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
                   }`}
@@ -2900,7 +2913,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       className={`w-4 h-4 ${
                         effectiveTab === 'packages' ||
                         effectiveTab === 'package-categories' ||
-                        effectiveTab === 'package-event-types'
+                        effectiveTab === 'package-event-types' ||
+                        effectiveTab === 'package-addons'
                           ? 'text-[#1677FF]'
                           : 'text-slate-400 group-hover:text-[#1677FF]'
                       }`}
@@ -2984,6 +2998,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         }`}
                       />
                       <span>Jenis Acara</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('package-addons');
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors text-left text-xs ${
+                        effectiveTab === 'package-addons'
+                          ? 'bg-[#E6F4FF] text-[#1677FF] font-semibold border-r-2 border-[#1677FF]'
+                          : 'text-slate-600 hover:bg-[#F5F5F5] hover:text-[#1677FF]'
+                      }`}
+                    >
+                      <Sparkles
+                        className={`w-3.5 h-3.5 ${
+                          effectiveTab === 'package-addons'
+                            ? 'text-[#1677FF]'
+                            : 'text-slate-400 group-hover:text-[#1677FF]'
+                        }`}
+                      />
+                      <span>Add-On Layanan</span>
                     </button>
                   </div>
                 </div>
@@ -3962,6 +3998,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Kategori Paket' };
                 case 'package-event-types':
                   return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Jenis Acara' };
+                case 'package-addons':
+                  return { group: { label: 'Paket & Harga', menuGroup: 'packages', tab: 'packages' }, current: 'Add-On Layanan' };
                 case 'settings-profile':
                   return { group: { label: 'Pengaturan Sistem', menuGroup: 'setting', tab: 'settings-profile' }, current: 'Profil & Alamat' };
                 case 'settings-homepage':
@@ -7164,6 +7202,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setPackageEventFilter(eventId);
                     setActiveTab('packages');
                   }}
+                />
+              )}
+
+              {/* TAB 4D: ADD-ON LAYANAN */}
+              {effectiveTab === 'package-addons' && (
+                <PackageAddonsPanel
+                  addons={addons}
+                  categories={serviceCategories}
+                  onSaveAddons={onSaveAddons || ((items) => store.saveAddons(items))}
                 />
               )}
 

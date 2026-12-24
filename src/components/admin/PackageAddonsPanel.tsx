@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { PackageAddon, ServiceCategoryItem } from '../../types/mua';
 import { PACKAGE_ADDONS_CATALOG } from '../../lib/bookingCategories';
 import { formatRupiah } from '../../lib/fonnte';
+import { RupiahInput } from '../common/RupiahInput';
+import { useConfirm } from '../common/ConfirmDialog';
 import {
   AdminFilterToolbar,
   AdminPaginationFooter,
@@ -9,7 +11,6 @@ import {
   paginateList,
   PageSizeOption,
 } from './AdminFilterToolbar';
-import { useConfirm, useToast } from '../common/ConfirmDialog';
 import {
   Plus,
   Edit,
@@ -18,11 +19,10 @@ import {
   X,
   AlertCircle,
   Sparkles,
-  RotateCcw,
 } from 'lucide-react';
 
 interface PackageAddonsPanelProps {
-  addons?: PackageAddon[];
+  addons: PackageAddon[];
   categories: ServiceCategoryItem[];
   onSaveAddons: (items: PackageAddon[]) => void;
 }
@@ -40,69 +40,64 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
   onSaveAddons,
 }) => {
   const confirm = useConfirm();
-  const toast = useToast();
-
-  const isUsingFallback = !Array.isArray(addons);
-  const items: PackageAddon[] = useMemo(
-    () => (Array.isArray(addons) ? addons : PACKAGE_ADDONS_CATALOG),
-    [addons]
-  );
-
-  const categoryOptions = useMemo(() => {
-    const active = categories.filter((c) => c.isActive);
-    if (active.length > 0) return active;
-    return [
-      { id: 'makeup', name: 'Makeup', isActive: true },
-      { id: 'decor', name: 'Decor', isActive: true },
-    ];
-  }, [categories]);
-
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<PackageAddon | null>(null);
   const [formName, setFormName] = useState('');
-  const [formSlug, setFormSlug] = useState('');
+  const [formPrice, setFormPrice] = useState<number>(0);
   const [formDivision, setFormDivision] = useState<string>('all');
-  const [formPrice, setFormPrice] = useState<string>('0');
   const [formDesc, setFormDesc] = useState('');
   const [formActive, setFormActive] = useState(true);
   const [errorBanner, setErrorBanner] = useState('');
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [divisionFilter, setDivisionFilter] = useState<string>('all_filter');
+  const [divisionFilter, setDivisionFilter] = useState<string>('all-filter');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [pageSize, setPageSize] = useState<PageSizeOption>(10);
   const [page, setPage] = useState(1);
 
-  const resolveDivisionLabel = (division?: string): string => {
+  const divisionOptions = useMemo(() => {
+    const active = categories.filter((c) => c.isActive);
+    const list: Array<{ id: string; name: string }> = active.map((c) => ({
+      id: c.id,
+      name: c.name,
+    }));
+    if (!list.some((c) => c.id === 'makeup')) {
+      list.push({ id: 'makeup', name: 'Make Up Artist' });
+    }
+    if (!list.some((c) => c.id === 'decor')) {
+      list.push({ id: 'decor', name: 'Dekorasi' });
+    }
+    return list;
+  }, [categories]);
+
+  const getDivisionLabel = (division?: string) => {
     if (!division || division === 'all') return 'Semua Kategori';
-    const matched = categories.find((c) => c.id === division) || categoryOptions.find((c) => c.id === division);
-    if (matched) return matched.name;
-    if (division === 'makeup') return 'Makeup';
-    if (division === 'decor') return 'Decor';
+    const found = divisionOptions.find((d) => d.id === division);
+    if (found) return found.name;
+    const anyCat = categories.find((c) => c.id === division);
+    if (anyCat) return anyCat.name;
     return division;
   };
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((it) => {
-      const isItemActive = it.isActive !== false;
-      if (statusFilter === 'active' && !isItemActive) return false;
-      if (statusFilter === 'inactive' && isItemActive) return false;
-
-      const itemDiv = it.division || 'all';
-      if (divisionFilter !== 'all_filter') {
-        if (itemDiv !== divisionFilter) return false;
+    return addons.filter((it) => {
+      const active = it.isActive !== false;
+      if (statusFilter === 'active' && !active) return false;
+      if (statusFilter === 'inactive' && active) return false;
+      if (divisionFilter !== 'all-filter') {
+        const div = it.division || 'all';
+        if (div !== divisionFilter) return false;
       }
-
       if (q) {
         const matchName = it.name.toLowerCase().includes(q);
-        const matchId = it.id.toLowerCase().includes(q);
         const matchDesc = (it.description || '').toLowerCase().includes(q);
-        if (!matchName && !matchId && !matchDesc) return false;
+        const matchId = it.id.toLowerCase().includes(q);
+        if (!matchName && !matchDesc && !matchId) return false;
       }
       return true;
     });
-  }, [items, searchQuery, statusFilter, divisionFilter]);
+  }, [addons, searchQuery, divisionFilter, statusFilter]);
 
   const paginated = useMemo(
     () => paginateList(filteredItems, pageSize, page),
@@ -112,9 +107,8 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
   const openAddModal = () => {
     setEditingItem(null);
     setFormName('');
-    setFormSlug('');
+    setFormPrice(0);
     setFormDivision('all');
-    setFormPrice('');
     setFormDesc('');
     setFormActive(true);
     setErrorBanner('');
@@ -124,109 +118,76 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
   const openEditModal = (item: PackageAddon) => {
     setEditingItem(item);
     setFormName(item.name);
-    setFormSlug(item.id);
+    setFormPrice(Number(item.price) || 0);
     setFormDivision(item.division || 'all');
-    setFormPrice(String(Math.max(0, Number(item.price) || 0)));
     setFormDesc(item.description || '');
     setFormActive(item.isActive !== false);
     setErrorBanner('');
     setModalOpen(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = formName.trim();
-    if (!cleanName) return;
-
-    const numericPrice = Math.max(0, Math.round(Number(formPrice) || 0));
-    const cleanId = editingItem
-      ? editingItem.id
-      : slugifyId(formSlug || `addon-${cleanName}`);
-
-    if (!cleanId) {
-      setErrorBanner('Kode add-on layanan tidak valid.');
+    if (!cleanName) {
+      setErrorBanner('Nama Add-On wajib diisi.');
       return;
     }
 
-    if (!editingItem && items.some((it) => it.id === cleanId)) {
-      setErrorBanner(`Kode "${cleanId}" sudah digunakan. Gunakan nama atau kode lain.`);
-      return;
+    const baseId = editingItem ? editingItem.id : `addon-${slugifyId(cleanName) || Date.now()}`;
+    let cleanId = baseId;
+    if (!editingItem && addons.some((it) => it.id === cleanId)) {
+      cleanId = `${baseId}-${Date.now().toString().slice(-4)}`;
     }
-
-    const ok = await confirm({
-      title: editingItem ? 'Simpan Perubahan Add-on?' : 'Simpan Add-on Baru?',
-      description: `Add-on "${cleanName}" (${formatRupiah(numericPrice)}) akan disimpan ke daftar layanan tambahan.`,
-      confirmLabel: 'Ya, Simpan',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
 
     const updatedEntry: PackageAddon = {
       id: cleanId,
       name: cleanName,
-      price: numericPrice,
-      description: formDesc.trim() || undefined,
+      price: Math.max(0, Math.round(Number(formPrice) || 0)),
+      description: formDesc.trim(),
       division: formDivision || 'all',
       isActive: formActive,
     };
 
     const nextList = editingItem
-      ? items.map((it) => (it.id === editingItem.id ? updatedEntry : it))
-      : [...items, updatedEntry];
+      ? addons.map((it) => (it.id === editingItem.id ? updatedEntry : it))
+      : [...addons, updatedEntry];
 
     onSaveAddons(nextList);
-    setErrorBanner('');
     setModalOpen(false);
-    toast.success(`Add-on "${cleanName}" berhasil disimpan.`);
+    setErrorBanner('');
   };
 
   const handleToggleActive = (item: PackageAddon) => {
-    const currentlyActive = item.isActive !== false;
-    const nextList = items.map((it) =>
-      it.id === item.id ? { ...it, isActive: !currentlyActive } : it
+    const nextActive = item.isActive === false;
+    onSaveAddons(
+      addons.map((it) => (it.id === item.id ? { ...it, isActive: nextActive } : it))
     );
-    onSaveAddons(nextList);
   };
 
   const handleDelete = async (item: PackageAddon) => {
     const ok = await confirm({
-      title: 'Hapus Add-on Layanan?',
-      description: `Add-on "${item.name}" akan dihapus permanen dari pilihan detail paket. Tindakan ini tidak dapat dibatalkan.`,
-      variant: 'danger',
+      title: 'Hapus Add-On?',
+      description: `Layanan tambahan "${item.name}" akan dihapus dari daftar Add-On. Pesanan lama yang sudah dibuat tidak akan terpengaruh.`,
       confirmLabel: 'Ya, Hapus',
       cancelLabel: 'Tidak',
+      variant: 'danger',
     });
     if (!ok) return;
-    const nextList = items.filter((it) => it.id !== item.id);
-    onSaveAddons(nextList);
-    setErrorBanner('');
-    toast.success(`Add-on "${item.name}" berhasil dihapus.`);
+    onSaveAddons(addons.filter((it) => it.id !== item.id));
   };
 
-  const handleResetDefaults = async () => {
-    const ok = await confirm({
-      title: 'Muat Template Add-on Bawaan?',
-      description:
-        'Daftar Add-on Layanan akan diisi dengan 6 template bawaan (Makeup & Decor).',
-      confirmLabel: 'Ya, Muat Template',
-      cancelLabel: 'Tidak',
-      variant: 'primary',
-    });
-    if (!ok) return;
-    onSaveAddons(PACKAGE_ADDONS_CATALOG.map((item) => ({ ...item, isActive: true })));
-    toast.success('Template Add-on bawaan berhasil disimpan.');
+  const handleLoadStarter = () => {
+    onSaveAddons(
+      PACKAGE_ADDONS_CATALOG.map((item) => ({
+        ...item,
+        isActive: true,
+      }))
+    );
   };
-
-  const activeCount = items.filter((i) => i.isActive !== false).length;
-  const averagePrice = useMemo(() => {
-    if (items.length === 0) return 0;
-    const total = items.reduce((sum, item) => sum + (Number(item.price) || 0), 0);
-    return Math.round(total / items.length);
-  }, [items]);
 
   const hasFilters = Boolean(
-    searchQuery.trim() || divisionFilter !== 'all_filter' || statusFilter !== 'all'
+    searchQuery.trim() || divisionFilter !== 'all-filter' || statusFilter !== 'all'
   );
 
   return (
@@ -237,7 +198,7 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
           setSearchQuery(val);
           setPage(1);
         }}
-        searchPlaceholder="Cari nama add-on, kode, atau deskripsi..."
+        searchPlaceholder="Cari nama Add-On atau deskripsi..."
         filters={
           <>
             <select
@@ -247,13 +208,13 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
                 setPage(1);
               }}
               className={ADMIN_SELECT_CLS}
-              aria-label="Filter Kategori Add-on"
+              aria-label="Filter Kategori Layanan"
             >
-              <option value="all_filter">Semua Kategori</option>
-              <option value="all">Berlaku Umum (Semua)</option>
-              {categoryOptions.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
+              <option value="all-filter">Semua Kategori</option>
+              <option value="all">Umum (Semua Paket)</option>
+              {divisionOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.name}
                 </option>
               ))}
             </select>
@@ -264,7 +225,7 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
                 setPage(1);
               }}
               className={ADMIN_SELECT_CLS}
-              aria-label="Filter Status Add-on"
+              aria-label="Filter Status"
             >
               <option value="all">Semua Status</option>
               <option value="active">Aktif</option>
@@ -280,44 +241,21 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
         hasActiveFilters={hasFilters}
         onReset={() => {
           setSearchQuery('');
-          setDivisionFilter('all_filter');
+          setDivisionFilter('all-filter');
           setStatusFilter('all');
           setPage(1);
         }}
         actions={
-          <div className="flex items-center gap-2">
-            {items.length === 0 && (
-              <button
-                type="button"
-                onClick={handleResetDefaults}
-                className="h-9 px-3 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Muat Template</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5 shadow-xs"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Tambah Add-on</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5 shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Add-On</span>
+          </button>
         }
       />
-
-      {isUsingFallback && (
-        <div className="p-3.5 rounded-xl bg-[#E6F4FF] border border-[#91CAFF] text-xs text-[#0958D9] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-start sm:items-center gap-2">
-            <Sparkles className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
-            <span>
-              Menampilkan daftar Add-on bawaan. Tambah, ubah, atau hapus item apa pun untuk menyimpan konfigurasi khusus bisnis Anda.
-            </span>
-          </div>
-        </div>
-      )}
 
       {errorBanner && (
         <div className="p-3.5 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-xs text-[#CF1322] flex items-center justify-between gap-3">
@@ -335,43 +273,15 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
         </div>
       )}
 
-      {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
-            Total Add-on Layanan
-          </span>
-          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
-            {items.length}
-          </p>
-        </div>
-        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
-            Status Aktif
-          </span>
-          <p className="financial-amount text-lg sm:text-xl font-bold text-[#389E0D] mt-1 tabular-nums">
-            {activeCount}
-          </p>
-        </div>
-        <div className="bg-white p-3.5 rounded-xl border border-[#E6EBF1] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-          <span className="text-[11px] text-[#8C8C8C] font-semibold uppercase tracking-wider block">
-            Rata-rata Biaya Tambahan
-          </span>
-          <p className="financial-amount text-lg sm:text-xl font-bold text-[#262626] mt-1 tabular-nums">
-            {formatRupiah(averagePrice)}
-          </p>
-        </div>
-      </div>
-
       {/* Data Table */}
       <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[13px] text-slate-800">
             <thead className="bg-[#FAFAFA] border-b border-[#E6EBF1] text-[#595959] font-bold uppercase tracking-wider text-[11px]">
               <tr>
-                <th className="p-3.5">Nama Add-on</th>
-                <th className="p-3.5">Kategori Layanan</th>
-                <th className="p-3.5">Harga Tambahan</th>
+                <th className="p-3.5">Nama Add-On</th>
+                <th className="p-3.5">Berlaku Untuk</th>
+                <th className="p-3.5 text-right">Harga</th>
                 <th className="p-3.5 text-center">Status</th>
                 <th className="p-3.5 text-right">Aksi</th>
               </tr>
@@ -381,22 +291,21 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
                 const isActive = item.isActive !== false;
                 return (
                   <tr key={item.id} className="hover:bg-[#FAFAFA] transition-colors">
-                    <td className="p-3.5 max-w-md">
+                    <td className="p-3.5">
                       <div className="font-semibold text-[#262626]">{item.name}</div>
                       {item.description && (
-                        <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
+                        <div className="text-xs text-[#8C8C8C] mt-0.5 line-clamp-2 max-w-md">
                           {item.description}
                         </div>
                       )}
-                      <div className="font-mono text-[10px] text-[#8C8C8C] mt-1">{item.id}</div>
                     </td>
                     <td className="p-3.5">
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-[#F5F5F5] text-slate-700 text-[11px] font-medium">
-                        {resolveDivisionLabel(item.division)}
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F5F5F5] text-slate-700 text-xs font-medium">
+                        {getDivisionLabel(item.division)}
                       </span>
                     </td>
-                    <td className="p-3.5 font-bold text-[#262626] tabular-nums">
-                      + {formatRupiah(item.price)}
+                    <td className="p-3.5 text-right font-semibold text-[#262626] tabular-nums whitespace-nowrap">
+                      {formatRupiah(item.price)}
                     </td>
                     <td className="p-3.5 text-center">
                       <button
@@ -417,16 +326,18 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => openEditModal(item)}
-                          className="p-1.5 text-slate-600 hover:text-[#1677FF] hover:bg-[#F5F5F5] rounded-md transition-colors"
-                          title="Ubah Add-on"
+                          className="p-1.5 rounded-lg text-slate-600 hover:bg-[#E6F4FF] hover:text-[#1677FF] transition-colors"
+                          title="Edit Add-On"
+                          aria-label={`Edit ${item.name}`}
                         >
                           <Edit className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => handleDelete(item)}
-                          className="p-1.5 text-[#8C8C8C] hover:text-[#CF1322] hover:bg-[#FFF1F0] rounded-md transition-colors"
-                          title="Hapus Add-on"
+                          className="p-1.5 rounded-lg text-slate-500 hover:bg-[#FFF1F0] hover:text-[#FF4D4F] transition-colors"
+                          title="Hapus Add-On"
+                          aria-label={`Hapus ${item.name}`}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -435,18 +346,53 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
                   </tr>
                 );
               })}
-              {filteredItems.length === 0 && (
+
+              {paginated.pagedItems.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="p-8 text-center text-[#8C8C8C]">
-                    {hasFilters
-                      ? 'Tidak ada add-on layanan yang cocok dengan filter.'
-                      : 'Belum ada data add-on layanan.'}
+                  <td colSpan={5} className="p-10 text-center">
+                    <div className="max-w-sm mx-auto space-y-3">
+                      <div className="w-10 h-10 rounded-full bg-[#F5F5F5] text-[#8C8C8C] flex items-center justify-center mx-auto">
+                        <Sparkles className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-1">
+                        <p className="text-sm font-medium text-[#262626]">
+                          {addons.length === 0
+                            ? 'Belum ada produk Add-On'
+                            : 'Tidak ada Add-On yang cocok'}
+                        </p>
+                        <p className="text-xs text-[#8C8C8C]">
+                          {addons.length === 0
+                            ? 'Tambahkan layanan tambahan seperti rias keluarga, trial makeup, atau upgrade dekorasi agar pelanggan dapat memilihnya saat booking.'
+                            : 'Coba ubah kata kunci pencarian atau filter yang dipilih.'}
+                        </p>
+                      </div>
+                      {addons.length === 0 && (
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={openAddModal}
+                            className="h-8 px-3.5 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Tambah Add-On</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleLoadStarter}
+                            className="h-8 px-3.5 bg-[#F5F5F5] hover:bg-[#E6EBF1] text-slate-700 rounded-lg text-xs font-medium"
+                          >
+                            Muat Contoh Add-On
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
+
         <AdminPaginationFooter
           totalItems={filteredItems.length}
           startIdx={paginated.startIdx}
@@ -459,128 +405,117 @@ export const PackageAddonsPanel: React.FC<PackageAddonsPanelProps> = ({
 
       {/* Add / Edit Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-xl max-w-md w-full shadow-2xl border border-[#E6EBF1] overflow-hidden text-xs my-auto">
-            <div className="px-6 py-4 bg-white border-b border-[#F0F0F0] flex items-center justify-between gap-3">
-              <h4 className="font-sans text-base font-semibold tracking-tight text-[#262626]">
-                {editingItem ? 'Edit Add-on Layanan' : 'Tambah Add-on Layanan Baru'}
-              </h4>
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-[#E6EBF1] shadow-xl max-w-md w-full overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-[#E6EBF1] flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#262626]">
+                {editingItem ? 'Edit Add-On Layanan' : 'Tambah Add-On Layanan'}
+              </h3>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8C8C8C] hover:text-[#262626] hover:bg-[#F5F5F5] transition-colors shrink-0"
-                aria-label="Tutup modal add-on"
+                className="p-1 rounded-lg text-[#8C8C8C] hover:bg-[#F5F5F5] hover:text-[#262626]"
+                aria-label="Tutup"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="p-6 space-y-3.5">
+            <form onSubmit={handleSave} className="p-5 space-y-4 text-xs">
               <div>
-                <label className="block font-semibold text-[#595959] mb-1">
-                  Nama Add-on *
+                <label className="block font-medium text-[#262626] mb-1.5">
+                  Nama Add-On <span className="text-[#FF4D4F]">*</span>
                 </label>
                 <input
                   type="text"
-                  required
-                  autoFocus
-                  placeholder="Contoh: Tambah Rias Bridesmaid / Keluarga (1 Orang)"
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                  placeholder="Contoh: Tambah Rias Bridesmaid (1 Orang)"
+                  className="w-full h-9 px-3 border border-[#E6EBF1] rounded-lg text-[#262626] placeholder:text-[#BFBFBF] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/20 focus:border-[#1677FF]"
+                  required
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-[#595959] mb-1">
-                    Kategori Layanan
-                  </label>
-                  <select
-                    value={formDivision}
-                    onChange={(e) => setFormDivision(e.target.value)}
-                    className="w-full px-3 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] bg-white focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
-                  >
-                    <option value="all">Semua Kategori</option>
-                    {categoryOptions.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-[#595959] mb-1">
-                    Harga Tambahan (IDR) *
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min={0}
-                    step={1000}
-                    placeholder="400000"
+              <div>
+                <label className="block font-medium text-[#262626] mb-1.5">
+                  Harga Add-On (Rp) <span className="text-[#FF4D4F]">*</span>
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8C8C8C] font-medium pointer-events-none">
+                    Rp
+                  </span>
+                  <RupiahInput
                     value={formPrice}
-                    onChange={(e) => setFormPrice(e.target.value)}
-                    className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                    zeroAsEmpty
+                    onValueChange={(val) => setFormPrice(val === '' ? 0 : val)}
+                    placeholder="Contoh: 400.000"
+                    className="w-full h-9 pl-9 pr-3 border border-[#E6EBF1] rounded-lg text-[#262626] font-sans tabular-nums placeholder:text-[#BFBFBF] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/20 focus:border-[#1677FF]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-[#595959] mb-1">
-                  Kode Referensi
+                <label className="block font-medium text-[#262626] mb-1.5">
+                  Berlaku Untuk Kategori
                 </label>
-                <input
-                  type="text"
-                  disabled={Boolean(editingItem)}
-                  placeholder={slugifyId(formName ? `addon-${formName}` : '') || 'otomatis-dari-nama'}
-                  value={formSlug}
-                  onChange={(e) => setFormSlug(slugifyId(e.target.value))}
-                  className={`w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl font-mono focus:outline-none ${
-                    editingItem
-                      ? 'bg-[#F5F5F5] text-[#8C8C8C] cursor-not-allowed'
-                      : 'text-[#262626]'
-                  }`}
-                />
+                <select
+                  value={formDivision}
+                  onChange={(e) => setFormDivision(e.target.value)}
+                  className="w-full h-9 px-3 border border-[#E6EBF1] rounded-lg bg-white text-[#262626] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/20 focus:border-[#1677FF]"
+                >
+                  <option value="all">Semua Kategori (Tampil di semua paket)</option>
+                  {divisionOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
-                <label className="block font-semibold text-[#595959] mb-1">Deskripsi</label>
+                <label className="block font-medium text-[#262626] mb-1.5">
+                  Deskripsi Singkat (Opsional)
+                </label>
                 <textarea
-                  rows={2}
-                  placeholder="Keterangan singkat fasilitas tambahan yang didapatkan klien..."
                   value={formDesc}
                   onChange={(e) => setFormDesc(e.target.value)}
-                  className="w-full px-3.5 py-2.5 border border-[#E6EBF1] rounded-xl text-[#262626] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/25 focus:border-[#1677FF]"
+                  rows={3}
+                  placeholder="Jelaskan apa saja yang termasuk dalam Add-On ini..."
+                  className="w-full px-3 py-2 border border-[#E6EBF1] rounded-lg text-[#262626] placeholder:text-[#BFBFBF] focus:outline-none focus:ring-2 focus:ring-[#1677FF]/20 focus:border-[#1677FF] resize-none"
                 />
               </div>
 
-              <label className="flex items-center gap-2 pt-1 cursor-pointer">
+              <label className="flex items-center gap-2.5 cursor-pointer select-none pt-1">
                 <input
                   type="checkbox"
                   checked={formActive}
                   onChange={(e) => setFormActive(e.target.checked)}
-                  className="rounded border-[#D9D9D9] text-[#1677FF] focus:ring-[#1677FF]/25"
+                  className="w-4 h-4 rounded border-slate-300 text-[#1677FF] focus:ring-[#1677FF]"
                 />
-                <span className="font-medium text-[#595959]">
-                  Aktifkan agar tampil di pilihan detail paket klien
+                <span className="text-[#262626] font-medium">
+                  Aktif (tampilkan di modal Detail &amp; Add-on pelanggan)
                 </span>
               </label>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-[#F0F0F0]">
+              <div className="pt-3 border-t border-[#E6EBF1] flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 bg-white border border-[#D9D9D9] hover:border-[#1677FF] hover:text-[#1677FF] text-[#595959] rounded-lg font-medium transition-colors"
+                  className="h-9 px-4 rounded-lg border border-[#E6EBF1] bg-white hover:bg-[#F5F5F5] text-slate-700 font-medium transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg font-medium transition-colors"
+                  className="h-9 px-4 rounded-lg bg-[#1677FF] hover:bg-[#0958D9] text-white font-medium transition-colors"
                 >
-                  Simpan
+                  {editingItem ? 'Simpan Perubahan' : 'Simpan Add-On'}
                 </button>
               </div>
             </form>

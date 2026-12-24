@@ -120,6 +120,7 @@ export default function App() {
     promotions,
     serviceCategories,
     eventTypes,
+    addons,
     cart,
     recentOrders,
     expenses,
@@ -438,8 +439,10 @@ export default function App() {
         onSavePromotions={(promos) => store.savePromotions(promos)}
         serviceCategories={serviceCategories}
         eventTypes={eventTypes}
+        addons={addons}
         onSaveServiceCategories={(cats) => store.saveServiceCategories(cats)}
         onSaveEventTypes={(evts) => store.saveEventTypes(evts)}
+        onSaveAddons={(items) => store.saveAddons(items)}
         expenses={expenses}
         onAddExpense={(exp) => store.addExpense(exp)}
         onUpdateExpense={(exp) => store.updateExpense(exp)}
@@ -666,6 +669,7 @@ export default function App() {
             config={homepageConfig.pricing}
             serviceCategories={serviceCategories}
             eventTypes={eventTypes}
+            addons={addons}
             cartItems={cart}
             schedule={schedule}
             bookings={bookings}

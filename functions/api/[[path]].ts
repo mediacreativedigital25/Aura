@@ -3960,6 +3960,7 @@ async function pushPayloadToSupabase(
       Array.isArray(payload.promotions) ||
       Array.isArray(payload.serviceCategories) ||
       Array.isArray(payload.eventTypes) ||
+      Array.isArray(payload.addons) ||
       Array.isArray(payload.expenses)
   );
 
@@ -3989,6 +3990,34 @@ async function pushPayloadToSupabase(
     }
     if (Array.isArray(payload.eventTypes)) {
       nextCatalogMeta.eventTypes = payload.eventTypes;
+    }
+    if (Array.isArray(payload.addons)) {
+      const seenAddonIds = new Set<string>();
+      nextCatalogMeta.addons = payload.addons
+        .slice(0, 300)
+        .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+        .map((a) => {
+          const id = String(a.id || '').trim().slice(0, 80);
+          const name = String(a.name || '').trim().slice(0, 120);
+          const rawPrice = Number(a.price);
+          const price =
+            Number.isFinite(rawPrice) && rawPrice >= 0
+              ? Math.min(Math.round(rawPrice), 1e12)
+              : 0;
+          const description =
+            typeof a.description === 'string' ? a.description.trim().slice(0, 500) : '';
+          const division =
+            typeof a.division === 'string' && a.division.trim()
+              ? a.division.trim().slice(0, 80)
+              : 'all';
+          const isActive = a.isActive !== false;
+          return { id, name, price, description, division, isActive };
+        })
+        .filter((a) => {
+          if (!a.id || !a.name || seenAddonIds.has(a.id)) return false;
+          seenAddonIds.add(a.id);
+          return true;
+        });
     }
     if (Array.isArray(payload.expenses)) {
       nextCatalogMeta.expenses = payload.expenses;
@@ -4065,6 +4094,7 @@ async function pullAllFromSupabase(safeUrl: string, serviceKey: string, tenantId
       ? catalogMeta.serviceCategories
       : [],
     eventTypes: Array.isArray(catalogMeta?.eventTypes) ? catalogMeta.eventTypes : [],
+    addons: Array.isArray(catalogMeta?.addons) ? catalogMeta.addons : [],
     expenses: Array.isArray(catalogMeta?.expenses) ? catalogMeta.expenses : [],
     updatedAt:
       typeof configRow?.updated_at === 'string'
@@ -7453,6 +7483,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           homepageConfig: db.homepageConfig,
           serviceCategories: db.serviceCategories,
           eventTypes: db.eventTypes,
+          addons: Array.isArray(db.addons) ? db.addons : [],
           promotions: activePublicPromotions,
           cashAccounts: publicBankAccounts,
           bookings: clientBookings,
@@ -7780,6 +7811,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           promotions: [],
           serviceCategories: [],
           eventTypes: [],
+          addons: [],
           expenses: [],
         },
         tid

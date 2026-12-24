@@ -144,6 +144,7 @@ export interface AtelierDbPayload {
   promotions?: unknown[];
   serviceCategories?: unknown[];
   eventTypes?: unknown[];
+  addons?: unknown[];
   expenses?: unknown[];
   updatedAt?: string;
 }
@@ -1837,6 +1838,7 @@ export async function pushStoreToSupabase(
       Array.isArray(payload.promotions) ||
       Array.isArray(payload.serviceCategories) ||
       Array.isArray(payload.eventTypes) ||
+      Array.isArray(payload.addons) ||
       Array.isArray(payload.expenses)
   );
 
@@ -1875,6 +1877,9 @@ export async function pushStoreToSupabase(
     }
     if (Array.isArray(payload.eventTypes)) {
       nextCatalogMeta.eventTypes = payload.eventTypes;
+    }
+    if (Array.isArray(payload.addons)) {
+      nextCatalogMeta.addons = payload.addons;
     }
     if (Array.isArray(payload.expenses)) {
       nextCatalogMeta.expenses = payload.expenses;
@@ -1968,6 +1973,7 @@ export async function pullStoreFromSupabase(
       ? catalogMeta.serviceCategories
       : [],
     eventTypes: Array.isArray(catalogMeta?.eventTypes) ? catalogMeta.eventTypes : [],
+    addons: Array.isArray(catalogMeta?.addons) ? catalogMeta.addons : [],
     expenses: Array.isArray(catalogMeta?.expenses) ? catalogMeta.expenses : [],
     updatedAt:
       typeof configRow?.updated_at === 'string'
