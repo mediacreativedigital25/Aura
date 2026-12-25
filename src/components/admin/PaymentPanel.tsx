@@ -55,7 +55,9 @@ import {
   AlertTriangle,
   Pencil,
   ArrowLeft,
+  RotateCcw,
 } from 'lucide-react';
+import { SuperAdminResetModal } from './SuperAdminResetModal';
 
 interface PaymentPanelProps {
   mode: 'bills' | 'receive' | 'cashbank' | 'reports';
@@ -65,6 +67,10 @@ interface PaymentPanelProps {
   profile: MUAProfile;
   serviceCategories?: ServiceCategoryItem[];
   authToken?: string;
+  isSuperAdmin?: boolean;
+  tenantId?: string;
+  tenantName?: string;
+  onAfterReset?: () => void | Promise<void>;
   onUpdateBooking: (booking: Booking) => void;
   onAddCashAccount: (account: CashBankAccount) => void;
   onUpdateCashAccount?: (account: CashBankAccount) => void;
@@ -121,6 +127,10 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   profile,
   serviceCategories,
   authToken,
+  isSuperAdmin = false,
+  tenantId = '',
+  tenantName = '',
+  onAfterReset,
   onUpdateBooking,
   onAddCashAccount,
   onUpdateCashAccount,
@@ -133,6 +143,9 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   onSwitchToReceive,
 }) => {
   const confirm = useConfirm();
+  const [selectedTxIds, setSelectedTxIds] = useState<string[]>([]);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const canSuperAdminReset = Boolean(isSuperAdmin && authToken && tenantId);
   const [reportTemplate, setReportTemplate] = useState(
     () => store.getEffectiveDocumentTemplate('financialReport').template
   );
@@ -144,6 +157,11 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     window.addEventListener('aura_storage_updated', syncTpl);
     return () => window.removeEventListener('aura_storage_updated', syncTpl);
   }, []);
+
+  useEffect(() => {
+    setSelectedTxIds([]);
+    setResetModalOpen(false);
+  }, [mode]);
 
   // List Tagihan (Unpaid Bills) State
   const [billsSearch, setBillsSearch] = useState('');
@@ -685,6 +703,31 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       </div>
     );
   };
+
+  const superAdminResetModalNode = canSuperAdminReset ? (
+    <SuperAdminResetModal
+      isOpen={resetModalOpen}
+      onClose={() => setResetModalOpen(false)}
+      authToken={authToken || ''}
+      tenantId={tenantId}
+      tenantName={tenantName || tenantId}
+      mode="selected"
+      selection={{
+        paymentTransactionIds: selectedTxIds,
+        contextLabel:
+          mode === 'receive'
+            ? 'Riwayat Pembayaran (BY)'
+            : 'Mutasi Kas & Bank (KB)',
+        previewCodes: paymentTransactions
+          .filter((tx) => selectedTxIds.includes(tx.id))
+          .map((tx) => tx.receiptCode),
+      }}
+      onSuccess={async () => {
+        setSelectedTxIds([]);
+        await onAfterReset?.();
+      }}
+    />
+  ) : null;
 
   // =========================================================================
   // MODE 0: LIST TAGIHAN (KHUSUS TAGIHAN BELUM LUNAS)
@@ -1607,12 +1650,59 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
             </div>
           )}
 
+          {canSuperAdminReset && selectedTxIds.length > 0 && (
+            <div className="p-3 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-xs flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[#CF1322] font-medium">
+                <strong>{selectedTxIds.length}</strong> transaksi pembayaran dipilih (DP/lunas
+                pesanan akan dihitung ulang otomatis).
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTxIds([])}
+                  className="h-8 px-3 rounded-lg border border-[#FFA39E] bg-white hover:bg-[#FFF1F0] text-[#CF1322] font-medium transition-colors"
+                >
+                  Batal Pilih
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResetModalOpen(true)}
+                  className="h-8 px-3 rounded-lg bg-[#CF1322] hover:bg-[#A8071A] text-white font-semibold inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Pilihan ({selectedTxIds.length}) · Super Admin</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Incoming Payment History Ledger - Standardized Clean Columns */}
           <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[13px] text-[#262626]">
                 <thead className="bg-[#FAFAFA] border-b border-[#F0F0F0] text-[#8C8C8C] font-semibold uppercase tracking-wider text-[11px]">
                   <tr>
+                    {canSuperAdminReset && (
+                      <th className="p-3.5 w-10 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label="Pilih semua riwayat pembayaran di halaman ini"
+                          checked={
+                            pagedHistory.pagedItems.length > 0 &&
+                            pagedHistory.pagedItems.every((item) => selectedTxIds.includes(item.id))
+                          }
+                          onChange={(e) => {
+                            const pageIds = pagedHistory.pagedItems.map((item) => item.id);
+                            if (e.target.checked) {
+                              setSelectedTxIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+                            } else {
+                              setSelectedTxIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+                            }
+                          }}
+                          className="w-4 h-4 rounded border-slate-300 text-[#CF1322] focus:ring-[#CF1322] cursor-pointer"
+                        />
+                      </th>
+                    )}
                     <th className="p-3.5 w-10">No</th>
                     <th className="p-3.5">Kode Client</th>
                     <th className="p-3.5">Kode BY</th>
@@ -1630,14 +1720,38 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                     const isPending = txStatus === 'pending';
                     const isRejected = txStatus === 'rejected';
                     const isBusy = verifyingTxId === tx.id;
+                    const isRowSelected = selectedTxIds.includes(tx.id);
 
                     return (
                       <tr
                         key={tx.id}
                         className={`transition-colors ${
-                          isPending ? 'bg-[#FFFBE6]/35 hover:bg-[#FFFBE6]/60' : 'hover:bg-[#FAFAFA]'
+                          isRowSelected
+                            ? 'bg-[#FFF1F0]/45 hover:bg-[#FFF1F0]/70'
+                            : isPending
+                            ? 'bg-[#FFFBE6]/35 hover:bg-[#FFFBE6]/60'
+                            : 'hover:bg-[#FAFAFA]'
                         }`}
                       >
+                        {canSuperAdminReset && (
+                          <td className="p-3.5 w-10 text-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`Pilih ${tx.receiptCode}`}
+                              checked={isRowSelected}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedTxIds((prev) =>
+                                    prev.includes(tx.id) ? prev : [...prev, tx.id]
+                                  );
+                                } else {
+                                  setSelectedTxIds((prev) => prev.filter((id) => id !== tx.id));
+                                }
+                              }}
+                              className="w-4 h-4 rounded border-slate-300 text-[#CF1322] focus:ring-[#CF1322] cursor-pointer"
+                            />
+                          </td>
+                        )}
                         <td className="p-3.5 tabular-nums text-[#8C8C8C]">{rowNo}</td>
                         <td className="p-3.5 font-mono font-medium text-slate-800 whitespace-nowrap">
                           {tx.clientCode || '-'}
@@ -1716,7 +1830,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                   })}
                   {filteredHistory.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="p-10 text-center text-[#8C8C8C]">
+                      <td colSpan={canSuperAdminReset ? 9 : 8} className="p-10 text-center text-[#8C8C8C]">
                         <p>
                           {incomingPayments.length === 0
                             ? 'Belum ada riwayat penerimaan pembayaran.'
@@ -1834,6 +1948,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
             </div>
           </div>
         )}
+        {superAdminResetModalNode}
       </>
     );
   }
@@ -2266,12 +2381,59 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
           </div>
         )}
 
+        {canSuperAdminReset && selectedTxIds.length > 0 && (
+          <div className="p-3 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-xs flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[#CF1322] font-medium">
+              <strong>{selectedTxIds.length}</strong> mutasi kas/bank dipilih untuk reset (saldo
+              rekening &amp; referensi terkait dihitung ulang otomatis).
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedTxIds([])}
+                className="h-8 px-3 rounded-lg border border-[#FFA39E] bg-white hover:bg-[#FFF1F0] text-[#CF1322] font-medium transition-colors"
+              >
+                Batal Pilih
+              </button>
+              <button
+                type="button"
+                onClick={() => setResetModalOpen(true)}
+                className="h-8 px-3 rounded-lg bg-[#CF1322] hover:bg-[#A8071A] text-white font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Pilihan ({selectedTxIds.length}) · Super Admin</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Ledger Table */}
         <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-xs">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[13px] text-slate-800">
               <thead className="bg-[#FAFAFA] border-b border-[#E6EBF1] text-[#595959] font-bold uppercase tracking-wider text-[11px]">
                 <tr>
+                  {canSuperAdminReset && (
+                    <th className="p-3.5 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua mutasi di halaman ini"
+                        checked={
+                          pagedLedger.pagedItems.length > 0 &&
+                          pagedLedger.pagedItems.every((item) => selectedTxIds.includes(item.id))
+                        }
+                        onChange={(e) => {
+                          const pageIds = pagedLedger.pagedItems.map((item) => item.id);
+                          if (e.target.checked) {
+                            setSelectedTxIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+                          } else {
+                            setSelectedTxIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+                          }
+                        }}
+                        className="w-4 h-4 rounded border-slate-300 text-[#CF1322] focus:ring-[#CF1322] cursor-pointer"
+                      />
+                    </th>
+                  )}
                   <th className="p-3.5 w-10">No</th>
                   <th className="p-3.5">Kode Mutasi</th>
                   <th className="p-3.5">Tanggal</th>
@@ -2283,8 +2445,29 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F0F0F0]">
-                {pagedLedger.pagedItems.map((tx, idx) => (
-                  <tr key={tx.id} className="hover:bg-[#FAFAFA]">
+                {pagedLedger.pagedItems.map((tx, idx) => {
+                  const isRowSelected = selectedTxIds.includes(tx.id);
+                  return (
+                  <tr key={tx.id} className={isRowSelected ? 'bg-[#FFF1F0]/45 hover:bg-[#FFF1F0]/70' : 'hover:bg-[#FAFAFA]'}>
+                    {canSuperAdminReset && (
+                      <td className="p-3.5 w-10 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih ${tx.receiptCode}`}
+                          checked={isRowSelected}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedTxIds((prev) =>
+                                prev.includes(tx.id) ? prev : [...prev, tx.id]
+                              );
+                            } else {
+                              setSelectedTxIds((prev) => prev.filter((id) => id !== tx.id));
+                            }
+                          }}
+                          className="w-4 h-4 rounded border-slate-300 text-[#CF1322] focus:ring-[#CF1322] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     <td className="p-3.5 tabular-nums text-[#8C8C8C]">{(pagedLedger.startIdx || 1) + idx}</td>
                     <td className="p-3.5 font-mono font-semibold text-[#262626]">{tx.receiptCode}</td>
                     <td className="p-3.5 tabular-nums">{formatIndonesianDate(tx.date)}</td>
@@ -2358,10 +2541,11 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {filteredLedger.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="p-8 text-center text-[#8C8C8C]">
+                    <td colSpan={canSuperAdminReset ? 9 : 8} className="p-8 text-center text-[#8C8C8C]">
                       Belum ada transaksi mutasi pada filter ini.
                     </td>
                   </tr>
@@ -2689,6 +2873,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
             </div>
           </div>
         )}
+        {superAdminResetModalNode}
       </div>
     );
   }

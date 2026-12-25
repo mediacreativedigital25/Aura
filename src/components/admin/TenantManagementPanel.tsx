@@ -18,7 +18,9 @@ import {
   Info,
   Key,
   MessageCircle,
+  RotateCcw,
 } from 'lucide-react';
+import { SuperAdminResetModal } from './SuperAdminResetModal';
 import { renderMessageTemplate, DEFAULT_MESSAGE_TEMPLATES } from '../../lib/messageTemplates';
 import {
   AdminFilterToolbar,
@@ -108,6 +110,9 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
   // Delete confirmation modal state
   const [deleteTarget, setDeleteTarget] = useState<TenantRecord | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Super Admin transaction reset & audit modal state
+  const [resetTarget, setResetTarget] = useState<TenantRecord | null>(null);
 
   const loadTenants = useCallback(async () => {
     if (!authToken) return;
@@ -598,6 +603,15 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
                           <Pencil className="w-3 h-3" />
                           <span>Edit</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setResetTarget(t)}
+                          className="h-8 px-2.5 text-xs text-[#CF1322] bg-[#FFF1F0] hover:bg-[#FFCCC7] border border-[#FFA39E] rounded-lg inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                          title="Reset transaksi & lihat riwayat audit"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Reset</span>
+                        </button>
                         {t.id !== 'default' && (
                           <button
                             type="button"
@@ -1082,6 +1096,24 @@ export const TenantManagementPanel: React.FC<TenantManagementPanelProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {resetTarget && (
+        <SuperAdminResetModal
+          isOpen={Boolean(resetTarget)}
+          onClose={() => setResetTarget(null)}
+          authToken={authToken}
+          tenantId={resetTarget.id}
+          tenantName={resetTarget.name}
+          mode="bulk"
+          onSuccess={async (entry) => {
+            setBanner({
+              type: 'ok',
+              text: `${entry.label}: ${entry.counts.bookings} pesanan, ${entry.counts.paymentTransactions} pembayaran/mutasi, ${entry.counts.expenses} pengeluaran pada "${resetTarget.name}" telah di-reset.`,
+            });
+            await onSwitchTenant(activeTenantId);
+          }}
+        />
       )}
     </div>
   );

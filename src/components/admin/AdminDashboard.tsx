@@ -39,6 +39,7 @@ import { ServiceCheckoutCatalogPanel } from './ServiceCheckoutCatalogPanel';
 import { MessageTemplatesPanel } from './MessageTemplatesPanel';
 import { ChangelogPanel } from './ChangelogPanel';
 import { TenantManagementPanel } from './TenantManagementPanel';
+import { SuperAdminResetModal } from './SuperAdminResetModal';
 import { TenantSubscriptionPanel } from './TenantSubscriptionPanel';
 import { GlobalServicesPanel } from './GlobalServicesPanel';
 import { SubscriptionOrdersPanel } from './SubscriptionOrdersPanel';
@@ -167,6 +168,7 @@ import {
   ShieldCheck,
   Ban,
   Palette,
+  RotateCcw,
 } from 'lucide-react';
 
 interface AdminDashboardProps {
@@ -982,6 +984,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     () => getActiveTenantId() || store.getTenant()?.id || 'default'
   );
   const [isSwitchingTenant, setIsSwitchingTenant] = useState<boolean>(false);
+  const [selectedSoIds, setSelectedSoIds] = useState<string[]>([]);
+  const [selectedBlIds, setSelectedBlIds] = useState<string[]>([]);
+  const [rowResetTarget, setRowResetTarget] = useState<{
+    bookingIds: string[];
+    contextLabel: string;
+    previewCodes: string[];
+  } | null>(null);
   const [copiedSql, setCopiedSql] = useState<boolean>(false);
   const [fonnteSaveNotice, setFonnteSaveNotice] = useState<string>('');
   const [changelogSaveNotice, setChangelogSaveNotice] = useState<{
@@ -4611,11 +4620,72 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       }
                     />
 
+                    {currentUser.role === 'Super Admin' && authToken && selectedSoIds.length > 0 && (
+                      <div className="p-3 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-xs flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[#CF1322] font-medium">
+                          <strong>{selectedSoIds.length}</strong> pesanan (SO) dipilih. Pembayaran,
+                          refund, dan mutasi kas yang terhubung akan ikut dibersihkan.
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSoIds([])}
+                            className="h-8 px-3 rounded-lg border border-[#FFA39E] bg-white hover:bg-[#FFF1F0] text-[#CF1322] font-medium transition-colors"
+                          >
+                            Batal Pilih
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRowResetTarget({
+                                bookingIds: selectedSoIds,
+                                contextLabel: 'Penjualan / Sales Order (SO)',
+                                previewCodes: bookings
+                                  .filter((item) => selectedSoIds.includes(item.id))
+                                  .map((item) => item.soCode || item.bookingCode),
+                              })
+                            }
+                            className="h-8 px-3 rounded-lg bg-[#CF1322] hover:bg-[#A8071A] text-white font-semibold inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Reset Pilihan ({selectedSoIds.length}) · Super Admin</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-[13px] text-[#262626]">
                           <thead className="bg-[#FAFAFA] border-b border-[#F0F0F0] text-[#8C8C8C] font-semibold uppercase tracking-wider text-[11px]">
                             <tr>
+                              {currentUser.role === 'Super Admin' && authToken && (
+                                <th className="p-3.5 w-10 text-center">
+                                  <input
+                                    type="checkbox"
+                                    aria-label="Pilih semua SO di halaman ini"
+                                    checked={
+                                      pagedSo.pagedItems.length > 0 &&
+                                      pagedSo.pagedItems.every((item) =>
+                                        selectedSoIds.includes(item.id)
+                                      )
+                                    }
+                                    onChange={(e) => {
+                                      const pageIds = pagedSo.pagedItems.map((item) => item.id);
+                                      if (e.target.checked) {
+                                        setSelectedSoIds((prev) =>
+                                          Array.from(new Set([...prev, ...pageIds]))
+                                        );
+                                      } else {
+                                        setSelectedSoIds((prev) =>
+                                          prev.filter((id) => !pageIds.includes(id))
+                                        );
+                                      }
+                                    }}
+                                    className="w-4 h-4 rounded border-slate-300 text-[#CF1322] focus:ring-[#CF1322] cursor-pointer"
+                                  />
+                                </th>
+                              )}
                               <th className="p-3.5 w-12">No</th>
                               <th className="p-3.5">Kode Client</th>
                               <th className="p-3.5">Kode SO</th>
@@ -4641,8 +4711,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 b.status !== 'cancelled' &&
                                 ageHours >= 24;
                               const isExpired72 = isPendingDpFollowUp && ageHours >= 72;
+                              const isRowSelected = selectedSoIds.includes(b.id);
                               return (
-                                <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
+                                <tr
+                                  key={b.id}
+                                  className={
+                                    isRowSelected
+                                      ? 'bg-[#FFF1F0]/45 hover:bg-[#FFF1F0]/70 transition-colors'
+                                      : 'hover:bg-[#FAFAFA] transition-colors'
+                                  }
+                                >
+                                  {currentUser.role === 'Super Admin' && authToken && (
+                                    <td className="p-3.5 w-10 text-center">
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`Pilih ${b.soCode || b.bookingCode}`}
+                                        checked={isRowSelected}
+                                        onChange={(e) => {
+                                          if (e.target.checked) {
+                                            setSelectedSoIds((prev) =>
+                                              prev.includes(b.id) ? prev : [...prev, b.id]
+                                            );
+                                          } else {
+                                            setSelectedSoIds((prev) =>
+                                              prev.filter((id) => id !== b.id)
+                                            );
+                                          }
+                                        }}
+                                        className="w-4 h-4 rounded border-slate-300 text-[#CF1322] focus:ring-[#CF1322] cursor-pointer"
+                                      />
+                                    </td>
+                                  )}
                                   <td className="p-3.5 tabular-nums text-[#8C8C8C]">{(pagedSo.startIdx || 1) + idx}</td>
                                   <td className="p-3.5 font-mono font-medium text-slate-800 tabular-nums whitespace-nowrap">
                                     {b.clientCode || '-'}
@@ -4759,7 +4858,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             })}
                             {soList.length === 0 && (
                               <tr>
-                                <td colSpan={7} className="p-8 text-center text-[#8C8C8C]">
+                                <td
+                                  colSpan={currentUser.role === 'Super Admin' && authToken ? 8 : 7}
+                                  className="p-8 text-center text-[#8C8C8C]"
+                                >
                                   {hasActiveSOCategories
                                     ? 'Tidak ada data Sales Order untuk filter kategori/pencarian ini.'
                                     : soSearch.trim()
@@ -5235,6 +5337,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onDeleteExpense={(id) => onDeleteExpense ? onDeleteExpense(id) : store.deleteExpense(id)}
                   authToken={authToken}
                   r2PublicDomain={r2PublicDomain || settings.r2PublicDomain}
+                  isSuperAdmin={currentUser.role === 'Super Admin'}
+                  tenantId={activeTenantIdState}
+                  tenantName={profile.atelierName || activeTenantIdState}
+                  onAfterReset={async () => {
+                    if (authToken) await store.hydrateFromServer(authToken, true);
+                  }}
                 />
               )}
 
@@ -5259,6 +5367,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   profile={profile}
                   serviceCategories={serviceCategories}
                   authToken={authToken}
+                  isSuperAdmin={currentUser.role === 'Super Admin'}
+                  tenantId={activeTenantIdState}
+                  tenantName={profile.atelierName || activeTenantIdState}
+                  onAfterReset={async () => {
+                    if (authToken) await store.hydrateFromServer(authToken, true);
+                  }}
                   onSwitchToBills={() => setActiveTab('payment-bills')}
                   onSwitchToReceive={() => setActiveTab('payment-receive')}
                   onUpdateBooking={(updated) => {
@@ -6153,12 +6267,73 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       }}
                     />
 
+                    {currentUser.role === 'Super Admin' && authToken && selectedBlIds.length > 0 && (
+                      <div className="p-3 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-xs flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[#CF1322] font-medium">
+                          <strong>{selectedBlIds.length}</strong> Booking List (BL) dipilih.
+                          Pembayaran, refund, dan mutasi kas yang terhubung akan ikut dibersihkan.
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBlIds([])}
+                            className="h-8 px-3 rounded-lg border border-[#FFA39E] bg-white hover:bg-[#FFF1F0] text-[#CF1322] font-medium transition-colors"
+                          >
+                            Batal Pilih
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRowResetTarget({
+                                bookingIds: selectedBlIds,
+                                contextLabel: 'Booking List (BL)',
+                                previewCodes: bookings
+                                  .filter((item) => selectedBlIds.includes(item.id))
+                                  .map((item) => item.blCode || item.soCode || item.bookingCode),
+                              })
+                            }
+                            className="h-8 px-3 rounded-lg bg-[#CF1322] hover:bg-[#A8071A] text-white font-semibold inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Reset Pilihan ({selectedBlIds.length}) · Super Admin</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Booking List Table */}
                     <div className="bg-white rounded-xl border border-[#E6EBF1] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-[13px] text-[#262626]">
                           <thead className="bg-[#FAFAFA] border-b border-[#F0F0F0] text-[#8C8C8C] font-semibold uppercase tracking-wider text-[11px]">
                             <tr>
+                              {currentUser.role === 'Super Admin' && authToken && (
+                                <th className="p-3.5 w-10 text-center">
+                                  <input
+                                    type="checkbox"
+                                    aria-label="Pilih semua Booking List di halaman ini"
+                                    checked={
+                                      pagedBl.pagedItems.length > 0 &&
+                                      pagedBl.pagedItems.every((item) =>
+                                        selectedBlIds.includes(item.id)
+                                      )
+                                    }
+                                    onChange={(e) => {
+                                      const pageIds = pagedBl.pagedItems.map((item) => item.id);
+                                      if (e.target.checked) {
+                                        setSelectedBlIds((prev) =>
+                                          Array.from(new Set([...prev, ...pageIds]))
+                                        );
+                                      } else {
+                                        setSelectedBlIds((prev) =>
+                                          prev.filter((id) => !pageIds.includes(id))
+                                        );
+                                      }
+                                    }}
+                                    className="w-4 h-4 rounded border-slate-300 text-[#CF1322] focus:ring-[#CF1322] cursor-pointer"
+                                  />
+                                </th>
+                              )}
                               <th className="p-3.5 w-12">No</th>
                               <th className="p-3.5">Kode Client</th>
                               <th className="p-3.5">Kode BL</th>
@@ -6173,8 +6348,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               const isPendingCancel =
                                 b.cancellationRequest?.status === 'pending' &&
                                 b.status !== 'cancelled';
+                              const isRowSelected = selectedBlIds.includes(b.id);
                               return (
-                                <tr key={b.id} className="hover:bg-[#FAFAFA] transition-colors">
+                                <tr
+                                  key={b.id}
+                                  className={
+                                    isRowSelected
+                                      ? 'bg-[#FFF1F0]/45 hover:bg-[#FFF1F0]/70 transition-colors'
+                                      : 'hover:bg-[#FAFAFA] transition-colors'
+                                  }
+                                >
+                                  {currentUser.role === 'Super Admin' && authToken && (
+                                    <td className="p-3.5 w-10 text-center">
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`Pilih ${b.blCode || b.bookingCode}`}
+                                        checked={isRowSelected}
+                                        onChange={(e) => {
+                                          if (e.target.checked) {
+                                            setSelectedBlIds((prev) =>
+                                              prev.includes(b.id) ? prev : [...prev, b.id]
+                                            );
+                                          } else {
+                                            setSelectedBlIds((prev) =>
+                                              prev.filter((id) => id !== b.id)
+                                            );
+                                          }
+                                        }}
+                                        className="w-4 h-4 rounded border-slate-300 text-[#CF1322] focus:ring-[#CF1322] cursor-pointer"
+                                      />
+                                    </td>
+                                  )}
                                   <td className="p-3.5 tabular-nums text-[#8C8C8C]">{(pagedBl.startIdx || 1) + idx}</td>
                                   <td className="p-3.5 font-mono font-medium text-slate-800 tabular-nums whitespace-nowrap">
                                     {b.clientCode || '-'}
@@ -6249,7 +6453,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             })}
                             {bookingListRows.length === 0 && (
                               <tr>
-                                <td colSpan={7} className="p-8 text-center text-[#8C8C8C]">
+                                <td
+                                  colSpan={currentUser.role === 'Super Admin' && authToken ? 8 : 7}
+                                  className="p-8 text-center text-[#8C8C8C]"
+                                >
                                   Belum ada Booking List terkonfirmasi untuk filter ini.
                                 </td>
                               </tr>
@@ -9707,6 +9914,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {currentUser.role === 'Super Admin' && authToken && rowResetTarget && (
+        <SuperAdminResetModal
+          isOpen={Boolean(rowResetTarget)}
+          onClose={() => setRowResetTarget(null)}
+          authToken={authToken}
+          tenantId={activeTenantIdState}
+          tenantName={profile.atelierName || activeTenantIdState}
+          mode="selected"
+          selection={{
+            bookingIds: rowResetTarget.bookingIds,
+            contextLabel: rowResetTarget.contextLabel,
+            previewCodes: rowResetTarget.previewCodes,
+          }}
+          onSuccess={async () => {
+            setSelectedSoIds([]);
+            setSelectedBlIds([]);
+            await store.hydrateFromServer(authToken, true);
+          }}
+        />
       )}
     </div>
   );

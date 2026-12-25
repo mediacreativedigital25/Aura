@@ -898,4 +898,46 @@ export interface ExpenseItem {
   createdAt: string;
 }
 
+export interface TransactionResetAuditEntry {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  resetType: 'bulk' | 'selected';
+  scopeLabel: string;
+  reason: string;
+  performedBy: string;
+  performedByRole: string;
+  label: string; // 'Reset by Super Admin'
+  createdAt: string;
+  counts: {
+    bookings: number;
+    paymentTransactions: number;
+    expenses: number;
+    reviews: number;
+    scheduleBlocks: number;
+    promoUsageReset: number;
+    cashAccountsResetToZero: number;
+  };
+  removedCodes: {
+    bookings: string[];
+    payments: string[];
+    expenses: string[];
+  };
+  balanceBefore: number;
+  balanceAfter: number;
+  resetOpeningBalances: boolean;
+}
+
+export interface TenantResetSummary {
+  bookings: number;
+  paymentTransactions: number;
+  expenses: number;
+  reviews: number;
+  scheduleBlocks: number;
+  promotionsWithUsage: number;
+  cashAccounts: number;
+  totalBalance: number;
+  openingBalanceTotal: number;
+}
+
 

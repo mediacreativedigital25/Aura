@@ -70,6 +70,8 @@ import {
   rejectSuperAdminContract,
   DEFAULT_TENANT_RECORD,
   clearTenantRuntimeOverlay,
+  getTenantResetAuditAndSummary,
+  executeSuperAdminTransactionReset,
   type TenantServerRecord,
   type AtelierDbPayload,
 } from './serverIntegrations.ts';
@@ -3984,6 +3986,89 @@ async function startServer() {
             req.authUser?.role === 'Super Admin' && err instanceof Error
               ? err.message
               : 'Gagal mengosongkan database.',
+        });
+      }
+    }
+  );
+
+  app.get(
+    '/api/super-admin/tenants/:tenantId/reset-audit',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const creds = getSupabaseCreds();
+      if (!creds) {
+        res.status(503).json({ error: 'Database Supabase belum terhubung di server.' });
+        return;
+      }
+      const targetTenantId = String(req.params.tenantId || 'default').trim() || 'default';
+      try {
+        const result = await getTenantResetAuditAndSummary(
+          creds.url,
+          creds.serviceKey,
+          targetTenantId
+        );
+        res.json({ ok: true, ...result });
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal memuat riwayat reset transaksi.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/super-admin/tenants/:tenantId/reset-transactions',
+    requireAuth,
+    requireRole(['Super Admin']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const creds = getSupabaseCreds();
+      if (!creds) {
+        res.status(503).json({ error: 'Database Supabase belum terhubung di server.' });
+        return;
+      }
+      const targetTenantId = String(req.params.tenantId || 'default').trim() || 'default';
+      const body = (req.body || {}) as Record<string, unknown>;
+      const mode = body.mode === 'selected' ? 'selected' : 'bulk';
+      const reason = String(body.reason || '').trim();
+      if (!reason) {
+        res.status(400).json({ error: 'Alasan reset wajib diisi untuk jejak audit.' });
+        return;
+      }
+      try {
+        const tenants = await listTenantsFromDb().catch(() => []);
+        const matchedTenant = tenants.find((t) => t.id === targetTenantId);
+        const result = await executeSuperAdminTransactionReset(
+          creds.url,
+          creds.serviceKey,
+          targetTenantId,
+          {
+            mode,
+            reason,
+            performedBy: req.authUser?.name || req.authUser?.email || 'Super Admin',
+            tenantName: matchedTenant?.name || targetTenantId,
+            resetBookings: Boolean(body.resetBookings),
+            resetPayments: Boolean(body.resetPayments),
+            resetExpenses: Boolean(body.resetExpenses),
+            resetOpeningBalances: Boolean(body.resetOpeningBalances),
+            resetPromoUsage: Boolean(body.resetPromoUsage),
+            resetReviews: Boolean(body.resetReviews),
+            resetSchedule: Boolean(body.resetSchedule),
+            bookingIds: Array.isArray(body.bookingIds)
+              ? body.bookingIds.map((v) => String(v))
+              : undefined,
+            paymentTransactionIds: Array.isArray(body.paymentTransactionIds)
+              ? body.paymentTransactionIds.map((v) => String(v))
+              : undefined,
+            expenseIds: Array.isArray(body.expenseIds)
+              ? body.expenseIds.map((v) => String(v))
+              : undefined,
+          }
+        );
+        res.json(result);
+      } catch (err: unknown) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal menjalankan reset transaksi.',
         });
       }
     }

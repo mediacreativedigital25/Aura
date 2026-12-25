@@ -30,7 +30,9 @@ import {
   UserCheck,
   Eye,
   FileText,
+  RotateCcw,
 } from 'lucide-react';
+import { SuperAdminResetModal } from './SuperAdminResetModal';
 
 interface ExpensesPanelProps {
   expenses: ExpenseItem[];
@@ -41,6 +43,10 @@ interface ExpensesPanelProps {
   onDeleteExpense: (id: string) => void;
   authToken?: string;
   r2PublicDomain?: string;
+  isSuperAdmin?: boolean;
+  tenantId?: string;
+  tenantName?: string;
+  onAfterReset?: () => void | Promise<void>;
 }
 
 const EXPENSE_TYPES = [
@@ -80,6 +86,10 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
   onAddExpense,
   onUpdateExpense,
   authToken,
+  isSuperAdmin = false,
+  tenantId = '',
+  tenantName = '',
+  onAfterReset,
 }) => {
   const confirm = useConfirm();
   const [searchQuery, setSearchQuery] = useState('');
@@ -93,7 +103,10 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
   const [detailExpense, setDetailExpense] = useState<ExpenseItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ExpenseItem | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
 
+  const canSuperAdminReset = Boolean(isSuperAdmin && authToken && tenantId);
   const isOwnerOrSuperAdmin =
     currentUser?.role === 'Owner' || currentUser?.role === 'Super Admin';
   const isAdminRole = currentUser?.role === 'Admin';
@@ -619,12 +632,59 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
         </div>
       )}
 
+      {canSuperAdminReset && selectedIds.length > 0 && (
+        <div className="p-3 rounded-xl bg-[#FFF1F0] border border-[#FFA39E] text-xs flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[#CF1322] font-medium">
+            <strong>{selectedIds.length}</strong> pengeluaran dipilih untuk reset terhubung (ikut
+            membersihkan mutasi kas &amp; reversal terkait).
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="h-8 px-3 rounded-lg border border-[#FFA39E] bg-white hover:bg-[#FFF1F0] text-[#CF1322] font-medium transition-colors"
+            >
+              Batal Pilih
+            </button>
+            <button
+              type="button"
+              onClick={() => setResetModalOpen(true)}
+              className="h-8 px-3 rounded-lg bg-[#CF1322] hover:bg-[#A8071A] text-white font-semibold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Pilihan ({selectedIds.length}) · Super Admin</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Expenses Data Table */}
       <div className="bg-white rounded-xl border border-[#E6EBF1] shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[13px] text-slate-800">
             <thead className="bg-[#FAFAFA] border-b border-[#E6EBF1] text-[#595959] font-bold uppercase tracking-wider text-[11px]">
               <tr>
+                {canSuperAdminReset && (
+                  <th className="p-3.5 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua pengeluaran di halaman ini"
+                      checked={
+                        pagedExpenses.length > 0 &&
+                        pagedExpenses.every((item) => selectedIds.includes(item.id))
+                      }
+                      onChange={(e) => {
+                        const pageIds = pagedExpenses.map((item) => item.id);
+                        if (e.target.checked) {
+                          setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+                        } else {
+                          setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+                        }
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-[#CF1322] focus:ring-[#CF1322] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="p-3.5">Kode / Tanggal</th>
                 <th className="p-3.5">Jenis Pengeluaran</th>
                 <th className="p-3.5">Keperluan &amp; Keterangan</th>
@@ -644,16 +704,38 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                 const isCr = isCrRefundExpense(exp);
                 const isAwaitingCrTransfer = isCr && exp.status === 'approved';
                 const isCrPaid = isCr && exp.status === 'paid';
+                const isRowSelected = selectedIds.includes(exp.id);
 
                 return (
                   <tr
                     key={exp.id}
                     className={
-                      isDeleted
+                      isRowSelected
+                        ? 'bg-[#FFF1F0]/45 hover:bg-[#FFF1F0]/70 transition-colors'
+                        : isDeleted
                         ? 'bg-slate-50/70 opacity-80 hover:bg-slate-100/70 transition-colors'
                         : 'hover:bg-[#FAFAFA] transition-colors'
                     }
                   >
+                    {canSuperAdminReset && (
+                      <td className="p-3.5 w-10 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih ${exp.expenseCode}`}
+                          checked={isRowSelected}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedIds((prev) =>
+                                prev.includes(exp.id) ? prev : [...prev, exp.id]
+                              );
+                            } else {
+                              setSelectedIds((prev) => prev.filter((id) => id !== exp.id));
+                            }
+                          }}
+                          className="w-4 h-4 rounded border-slate-300 text-[#CF1322] focus:ring-[#CF1322] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     <td className="p-3.5">
                       <div
                         className={`font-mono font-semibold text-xs ${
@@ -859,7 +941,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
               })}
               {filteredExpenses.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="p-8 text-center text-[#8C8C8C]">
+                  <td colSpan={canSuperAdminReset ? 10 : 9} className="p-8 text-center text-[#8C8C8C]">
                     {hasFilters
                       ? 'Tidak ada data pengeluaran yang cocok dengan filter.'
                       : 'Belum ada data pengeluaran (klaim expense).'}
@@ -1727,6 +1809,28 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
           </div>
         );
       })()}
+
+      {canSuperAdminReset && (
+        <SuperAdminResetModal
+          isOpen={resetModalOpen}
+          onClose={() => setResetModalOpen(false)}
+          authToken={authToken || ''}
+          tenantId={tenantId}
+          tenantName={tenantName || tenantId}
+          mode="selected"
+          selection={{
+            expenseIds: selectedIds,
+            contextLabel: 'Pengeluaran (CE / CR)',
+            previewCodes: expenses
+              .filter((e) => selectedIds.includes(e.id))
+              .map((e) => e.expenseCode),
+          }}
+          onSuccess={async () => {
+            setSelectedIds([]);
+            await onAfterReset?.();
+          }}
+        />
+      )}
     </div>
   );
 };

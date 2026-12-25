@@ -7819,6 +7819,401 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       return jsonResponse({ ok: true, message: 'Seluruh data tabel Supabase berhasil dikosongkan.' });
     }
 
+    const resetAuditMatch = subPath.match(/^super-admin\/tenants\/([^/]+)\/reset-audit$/);
+    if (resetAuditMatch && method === 'GET') {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (auth.user.role !== 'Super Admin') {
+        return jsonResponse({ error: 'Hanya Super Admin yang dapat mengakses fitur ini.' }, 403);
+      }
+      const sb = getSupabaseServerCreds(env);
+      if (!sb) return jsonResponse({ error: 'Database Supabase belum terhubung.' }, 503);
+      const targetTid = sanitizeTenantId(decodeURIComponent(resetAuditMatch[1] || 'default'));
+      const [snapshot, configRows] = await Promise.all([
+        pullAllFromSupabase(sb.url, sb.serviceKey, targetTid),
+        sbSelect(
+          sb.url,
+          sb.serviceKey,
+          'mua_atelier_config',
+          `id=eq.${encodeURIComponent(targetTid)}&select=integration_config`
+        ).catch(() => []),
+      ]);
+      const cashAccounts = (snapshot.cashAccounts || []) as Array<Record<string, unknown>>;
+      const paymentTransactions = (snapshot.paymentTransactions || []) as Array<Record<string, unknown>>;
+      const openingBalanceTotal = cashAccounts.reduce(
+        (sum, a) => sum + (Number.isFinite(Number(a.openingBalance)) ? Number(a.openingBalance) : 0),
+        0
+      );
+      const netTx = paymentTransactions.reduce((sum, tx) => {
+        if (tx.verificationStatus === 'rejected') return sum;
+        const amt = Number.isFinite(Number(tx.amount)) ? Number(tx.amount) : 0;
+        return sum + (tx.direction === 'out' ? -amt : amt);
+      }, 0);
+      const cfg =
+        configRows[0]?.integration_config && typeof configRows[0].integration_config === 'object'
+          ? (configRows[0].integration_config as Record<string, unknown>)
+          : {};
+      const meta =
+        cfg.catalogMeta && typeof cfg.catalogMeta === 'object'
+          ? (cfg.catalogMeta as Record<string, unknown>)
+          : {};
+      const promotions = (snapshot.promotions || []) as Array<Record<string, unknown>>;
+      return jsonResponse({
+        ok: true,
+        summary: {
+          bookings: (snapshot.bookings || []).length,
+          paymentTransactions: paymentTransactions.length,
+          expenses: (snapshot.expenses || []).length,
+          reviews: (snapshot.reviews || []).length,
+          scheduleBlocks: (snapshot.schedule || []).length,
+          promotionsWithUsage: promotions.filter((p) => (Number(p.usageCount) || 0) > 0).length,
+          cashAccounts: cashAccounts.length,
+          totalBalance: Math.round(openingBalanceTotal + netTx),
+          openingBalanceTotal: Math.round(openingBalanceTotal),
+        },
+        logs: Array.isArray(meta.resetAuditLogs) ? meta.resetAuditLogs : [],
+      });
+    }
+
+    const resetTxMatch = subPath.match(/^super-admin\/tenants\/([^/]+)\/reset-transactions$/);
+    if (resetTxMatch && method === 'POST') {
+      const auth = await resolveAuthUser(request, env, url);
+      if (!auth.user) return jsonResponse({ error: auth.errorMessage }, auth.errorStatus || 401);
+      if (auth.user.role !== 'Super Admin') {
+        return jsonResponse({ error: 'Hanya Super Admin yang dapat melakukan reset transaksi.' }, 403);
+      }
+      const sb = getSupabaseServerCreds(env);
+      if (!sb) return jsonResponse({ error: 'Database Supabase belum terhubung.' }, 503);
+      const targetTid = sanitizeTenantId(decodeURIComponent(resetTxMatch[1] || 'default'));
+      const body = await parseJsonBody(request);
+      const mode = body.mode === 'selected' ? 'selected' : 'bulk';
+      const reason = String(body.reason || '').trim().slice(0, 500);
+      if (!reason) {
+        return jsonResponse({ error: 'Alasan reset wajib diisi untuk jejak audit.' }, 400);
+      }
+
+      const [snapshot, configRows, tenantRows] = await Promise.all([
+        pullAllFromSupabase(sb.url, sb.serviceKey, targetTid),
+        sbSelect(
+          sb.url,
+          sb.serviceKey,
+          'mua_atelier_config',
+          `id=eq.${encodeURIComponent(targetTid)}&select=*`
+        ).catch(() => []),
+        sbSelect(
+          sb.url,
+          sb.serviceKey,
+          'mua_tenants',
+          `id=eq.${encodeURIComponent(targetTid)}&select=id,name`
+        ).catch(() => []),
+      ]);
+
+      const calcBal = (
+        accs: Array<Record<string, unknown>>,
+        txs: Array<Record<string, unknown>>
+      ) => {
+        const opening = accs.reduce(
+          (sum, a) => sum + (Number.isFinite(Number(a.openingBalance)) ? Number(a.openingBalance) : 0),
+          0
+        );
+        const net = txs.reduce((sum, tx) => {
+          if (tx.verificationStatus === 'rejected') return sum;
+          const amt = Number.isFinite(Number(tx.amount)) ? Number(tx.amount) : 0;
+          return sum + (tx.direction === 'out' ? -amt : amt);
+        }, 0);
+        return Math.round(opening + net);
+      };
+
+      const bookings = (snapshot.bookings || []) as Array<Record<string, unknown>>;
+      const paymentTransactions = (snapshot.paymentTransactions || []) as Array<Record<string, unknown>>;
+      const expenses = (snapshot.expenses || []) as Array<Record<string, unknown>>;
+      const reviews = (snapshot.reviews || []) as Array<Record<string, unknown>>;
+      const schedule = (snapshot.schedule || []) as Array<Record<string, unknown>>;
+      const promotions = (snapshot.promotions || []) as Array<Record<string, unknown>>;
+      const cashAccounts = (snapshot.cashAccounts || []) as Array<Record<string, unknown>>;
+
+      const balanceBefore = calcBal(cashAccounts, paymentTransactions);
+
+      const removedBookingIds = new Set<string>();
+      const removedExpenseIds = new Set<string>();
+      const removedTxIds = new Set<string>();
+
+      if (mode === 'bulk') {
+        if (body.resetBookings) for (const b of bookings) if (b.id) removedBookingIds.add(String(b.id));
+        if (body.resetExpenses) for (const e of expenses) if (e.id) removedExpenseIds.add(String(e.id));
+        if (body.resetPayments) {
+          for (const tx of paymentTransactions) if (tx.id) removedTxIds.add(String(tx.id));
+        }
+      } else {
+        for (const id of Array.isArray(body.bookingIds) ? body.bookingIds : []) {
+          const clean = String(id || '').trim();
+          if (clean && bookings.some((b) => String(b.id) === clean)) removedBookingIds.add(clean);
+        }
+        for (const id of Array.isArray(body.expenseIds) ? body.expenseIds : []) {
+          const clean = String(id || '').trim();
+          if (clean && expenses.some((e) => String(e.id) === clean)) removedExpenseIds.add(clean);
+        }
+        for (const id of Array.isArray(body.paymentTransactionIds) ? body.paymentTransactionIds : []) {
+          const clean = String(id || '').trim();
+          if (clean && paymentTransactions.some((t) => String(t.id) === clean)) removedTxIds.add(clean);
+        }
+      }
+
+      if (removedBookingIds.size > 0) {
+        for (const tx of paymentTransactions) {
+          if (tx.id && tx.bookingId && removedBookingIds.has(String(tx.bookingId))) {
+            removedTxIds.add(String(tx.id));
+          }
+        }
+        for (const e of expenses) {
+          if (e.id && e.linkedBookingId && removedBookingIds.has(String(e.linkedBookingId))) {
+            removedExpenseIds.add(String(e.id));
+          }
+        }
+      }
+      if (removedExpenseIds.size > 0) {
+        for (const e of expenses) {
+          if (!e.id || !removedExpenseIds.has(String(e.id))) continue;
+          const eid = String(e.id);
+          if (e.cashTransactionId) removedTxIds.add(String(e.cashTransactionId));
+          if (e.reversalTransactionId) removedTxIds.add(String(e.reversalTransactionId));
+          if (e.refundTransactionId) removedTxIds.add(String(e.refundTransactionId));
+          removedTxIds.add(`tx_exp_${eid}`);
+          removedTxIds.add(`tx_exp_rev_${eid}`);
+        }
+      }
+
+      const affectedBookingIdsByRemovedTx = new Set<string>();
+      for (const tx of paymentTransactions) {
+        if (tx.id && removedTxIds.has(String(tx.id)) && tx.bookingId) {
+          const bid = String(tx.bookingId);
+          if (!removedBookingIds.has(bid)) affectedBookingIdsByRemovedTx.add(bid);
+        }
+      }
+
+      const nextPayments = paymentTransactions.filter((t) => !(t.id && removedTxIds.has(String(t.id))));
+      const nextExpenses = expenses.filter((e) => !(e.id && removedExpenseIds.has(String(e.id))));
+      const nextBookings = bookings
+        .filter((b) => !(b.id && removedBookingIds.has(String(b.id))))
+        .map((b) => {
+          const bid = String(b.id || '');
+          if (!affectedBookingIdsByRemovedTx.has(bid)) return b;
+          const remainingVerifiedIn = nextPayments
+            .filter(
+              (tx) =>
+                String(tx.bookingId || '') === bid &&
+                tx.direction === 'in' &&
+                tx.verificationStatus !== 'rejected' &&
+                tx.verificationStatus !== 'pending'
+            )
+            .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+          return { ...b, dpPaid: Math.max(0, Math.round(remainingVerifiedIn)) };
+        });
+
+      let promoUsageReset = 0;
+      let nextPromotions = promotions;
+      if (mode === 'bulk' && body.resetPromoUsage) {
+        nextPromotions = promotions.map((p) => {
+          if ((Number(p.usageCount) || 0) > 0) promoUsageReset += 1;
+          return { ...p, usageCount: 0 };
+        });
+      } else if (removedBookingIds.size > 0 && promotions.length > 0) {
+        const removedBookingsArr = bookings.filter((b) => b.id && removedBookingIds.has(String(b.id)));
+        nextPromotions = promotions.map((p) => {
+          const pid = String(p.id || '').trim();
+          const pcode = String(p.code || '').trim().toUpperCase();
+          let dec = 0;
+          for (const b of removedBookingsArr) {
+            const bpId = String(b.promoId || b.appliedPromoId || '').trim();
+            const bpCode = String(b.promoCode || '').trim().toUpperCase();
+            if ((pid && bpId === pid) || (pcode && bpCode === pcode)) dec += 1;
+          }
+          if (dec > 0) {
+            const cur = Number(p.usageCount) || 0;
+            const nv = Math.max(0, cur - dec);
+            if (nv !== cur) promoUsageReset += 1;
+            return { ...p, usageCount: nv };
+          }
+          return p;
+        });
+      }
+
+      const nextReviews = mode === 'bulk' && body.resetReviews ? [] : reviews;
+      const nextSchedule = mode === 'bulk' && body.resetSchedule ? [] : schedule;
+      let cashAccountsResetToZero = 0;
+      const nextCashAccounts = body.resetOpeningBalances
+        ? cashAccounts.map((a) => {
+            if ((Number(a.openingBalance) || 0) !== 0) cashAccountsResetToZero += 1;
+            return { ...a, openingBalance: 0 };
+          })
+        : cashAccounts;
+
+      const balanceAfter = calcBal(nextCashAccounts, nextPayments);
+
+      const removedBookingsCount = bookings.length - nextBookings.length;
+      const removedPaymentsCount = paymentTransactions.length - nextPayments.length;
+      const removedExpensesCount = expenses.length - nextExpenses.length;
+      const removedReviewsCount = reviews.length - nextReviews.length;
+      const removedScheduleCount = schedule.length - nextSchedule.length;
+
+      const scopeParts: string[] = [];
+      if (mode === 'bulk') {
+        if (body.resetBookings) scopeParts.push('Pesanan/Booking');
+        if (body.resetPayments) scopeParts.push('Pembayaran & Kas');
+        if (body.resetExpenses) scopeParts.push('Pengeluaran');
+        if (body.resetPromoUsage) scopeParts.push('Kuota Promo');
+        if (body.resetReviews) scopeParts.push('Ulasan');
+        if (body.resetSchedule) scopeParts.push('Jadwal Blokir');
+        if (body.resetOpeningBalances) scopeParts.push('Saldo Awal → Rp 0');
+      } else {
+        if (Array.isArray(body.bookingIds) && body.bookingIds.length > 0) scopeParts.push('Pilihan Pesanan/Booking');
+        if (Array.isArray(body.paymentTransactionIds) && body.paymentTransactionIds.length > 0) scopeParts.push('Pilihan Pembayaran/Kas');
+        if (Array.isArray(body.expenseIds) && body.expenseIds.length > 0) scopeParts.push('Pilihan Pengeluaran');
+        if (body.resetOpeningBalances) scopeParts.push('Saldo Awal → Rp 0');
+      }
+
+      const auditEntry = {
+        id: `rst_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        tenantId: targetTid,
+        tenantName: String(tenantRows[0]?.name || targetTid),
+        resetType: mode,
+        scopeLabel: scopeParts.length > 0 ? scopeParts.join(', ') : 'Reset Data Transaksi',
+        reason,
+        performedBy: String(auth.user.name || auth.user.email || 'Super Admin').slice(0, 120),
+        performedByRole: 'Super Admin',
+        label: 'Reset by Super Admin',
+        createdAt: new Date().toISOString(),
+        counts: {
+          bookings: removedBookingsCount,
+          paymentTransactions: removedPaymentsCount,
+          expenses: removedExpensesCount,
+          reviews: removedReviewsCount,
+          scheduleBlocks: removedScheduleCount,
+          promoUsageReset,
+          cashAccountsResetToZero,
+        },
+        removedCodes: {
+          bookings: bookings
+            .filter((b) => b.id && removedBookingIds.has(String(b.id)))
+            .map((b) => String(b.soCode || b.blCode || b.inCode || b.bookingCode || b.id || '').trim())
+            .filter(Boolean)
+            .slice(0, 60),
+          payments: paymentTransactions
+            .filter((t) => t.id && removedTxIds.has(String(t.id)))
+            .map((t) => String(t.receiptCode || t.id || '').trim())
+            .filter(Boolean)
+            .slice(0, 60),
+          expenses: expenses
+            .filter((e) => e.id && removedExpenseIds.has(String(e.id)))
+            .map((e) => String(e.expenseCode || e.id || '').trim())
+            .filter(Boolean)
+            .slice(0, 60),
+        },
+        balanceBefore,
+        balanceAfter,
+        resetOpeningBalances: Boolean(body.resetOpeningBalances),
+      };
+
+      if (removedBookingsCount > 0 || affectedBookingIdsByRemovedTx.size > 0) {
+        await syncSupabaseTable(
+          sb.url,
+          sb.serviceKey,
+          'mua_bookings',
+          nextBookings.map((b) => mapBookingToRow(b, targetTid)),
+          'id',
+          targetTid
+        );
+      }
+      if (removedPaymentsCount > 0) {
+        await syncSupabaseTable(
+          sb.url,
+          sb.serviceKey,
+          'mua_payment_transactions',
+          nextPayments.map((t) => mapTxToRow(t, targetTid)),
+          'id',
+          targetTid
+        );
+      }
+      if (removedReviewsCount > 0) {
+        await syncSupabaseTable(
+          sb.url,
+          sb.serviceKey,
+          'mua_reviews',
+          nextReviews.map((r) => mapReviewToRow(r, targetTid)),
+          'id',
+          targetTid
+        );
+      }
+      if (removedScheduleCount > 0) {
+        await syncSupabaseTable(
+          sb.url,
+          sb.serviceKey,
+          'mua_schedule_blocks',
+          nextSchedule.map((s) => mapScheduleToRow(s, targetTid)),
+          'tenant_id,date',
+          targetTid,
+          'date'
+        );
+      }
+      if (body.resetOpeningBalances && cashAccountsResetToZero > 0) {
+        await syncSupabaseTable(
+          sb.url,
+          sb.serviceKey,
+          'mua_cash_accounts',
+          nextCashAccounts.map((a) => mapCashAccountToRow(a, targetTid)),
+          'id',
+          targetTid
+        );
+      }
+
+      const configRow = configRows[0] || {};
+      const existingCfg =
+        configRow.integration_config && typeof configRow.integration_config === 'object'
+          ? (configRow.integration_config as Record<string, unknown>)
+          : {};
+      const existingMeta =
+        existingCfg.catalogMeta && typeof existingCfg.catalogMeta === 'object'
+          ? (existingCfg.catalogMeta as Record<string, unknown>)
+          : {};
+      const prevLogs = Array.isArray(existingMeta.resetAuditLogs) ? existingMeta.resetAuditLogs : [];
+
+      await sbUpsert(sb.url, sb.serviceKey, 'mua_atelier_config', [
+        {
+          id: targetTid,
+          tenant_id: targetTid,
+          profile: configRow.profile && typeof configRow.profile === 'object' ? configRow.profile : {},
+          homepage_config:
+            configRow.homepage_config && typeof configRow.homepage_config === 'object'
+              ? configRow.homepage_config
+              : {},
+          integration_config: {
+            ...existingCfg,
+            catalogMeta: {
+              ...existingMeta,
+              expenses: nextExpenses,
+              promotions: nextPromotions,
+              resetAuditLogs: [auditEntry, ...prevLogs].slice(0, 200),
+            },
+          },
+          updated_at: new Date().toISOString(),
+        },
+      ]);
+
+      return jsonResponse({
+        ok: true,
+        auditEntry,
+        balanceBefore,
+        balanceAfter,
+        remainingCounts: {
+          bookings: nextBookings.length,
+          paymentTransactions: nextPayments.length,
+          expenses: nextExpenses.length,
+          reviews: nextReviews.length,
+          scheduleBlocks: nextSchedule.length,
+        },
+      });
+    }
+
     if (subPath === 'public/bookings' && method === 'POST') {
       const sb = getSupabaseServerCreds(env);
       if (!sb) return jsonResponse({ error: 'Database server belum dikonfigurasi.' }, 503);
