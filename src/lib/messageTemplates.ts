@@ -6,6 +6,7 @@ import type {
   MessageTemplateKey,
   MessageTemplatesMap,
 } from '../types/mua';
+import { applyTenantTimezoneLabel, getTenantTimezoneAbbr } from './timezone';
 
 export type MessageTemplateCategory = 'orders' | 'overdue' | 'event';
 
@@ -35,6 +36,7 @@ export const TEMPLATE_VARIABLES: TemplateVariableDef[] = [
   { token: '{serviceName}', label: 'Nama Paket', example: 'Bridal Couture + Dekorasi Akad' },
   { token: '{eventDate}', label: 'Tanggal Acara', example: 'Minggu, 20 Desember 2026' },
   { token: '{eventTime}', label: 'Jam Kedatangan', example: '05:30' },
+  { token: '{timezone}', label: 'Zona Waktu (WIB/WITA/WIT)', example: 'WITA' },
   { token: '{eventLocation}', label: 'Lokasi Acara', example: 'Jl. Kemang Raya No. 24, Jakarta Selatan' },
   { token: '{totalPrice}', label: 'Total Biaya', example: 'Rp 12.500.000' },
   { token: '{dpPaid}', label: 'Sudah Dibayar', example: 'Rp 4.000.000' },
@@ -645,6 +647,7 @@ export function renderMessageTemplate(
     '{serviceName}': booking.serviceName || 'Paket Layanan',
     '{eventDate}': formattedDate,
     '{eventTime}': booking.eventTime || '06:00',
+    '{timezone}': getTenantTimezoneAbbr(profile),
     '{eventLocation}': booking.eventLocation || 'Lokasi Acara',
     '{totalPrice}': safeFormatRupiah(total),
     '{dpPaid}': safeFormatRupiah(dpPaid),
@@ -673,7 +676,7 @@ export function renderMessageTemplate(
   for (const [token, value] of Object.entries(replacements)) {
     output = output.split(token).join(value);
   }
-  return output;
+  return applyTenantTimezoneLabel(output, profile);
 }
 
 export function getEffectiveTemplateForBooking(

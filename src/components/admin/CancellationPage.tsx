@@ -12,7 +12,9 @@ import {
   isTxVerified,
   requestBookingCancellation,
   reviewBookingCancellation,
+  store,
 } from '../../lib/store';
+import { formatDateTimeInTz, getTodayDateStringInTz } from '../../lib/timezone';
 import { useConfirm } from '../common/ConfirmDialog';
 import {
   AlertTriangle,
@@ -68,10 +70,7 @@ export function getRefundPolicyLabel(policy?: CancellationRefundPolicy, percent?
 }
 
 function getTodayDateString(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-    now.getDate()
-  ).padStart(2, '0')}`;
+  return getTodayDateStringInTz(store.getProfile());
 }
 
 interface BookingCancelPageProps {
@@ -885,7 +884,7 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
                       </h4>
                       <p className="text-[11px] text-[#8C8C8C] mt-0.5">
                         Diajukan oleh <strong className="text-[#595959]">{req.requestedBy}</strong> ·{' '}
-                        {new Date(req.requestedAt).toLocaleString('id-ID')}
+                        {formatDateTimeInTz(req.requestedAt, store.getProfile())}
                       </p>
                     </div>
 

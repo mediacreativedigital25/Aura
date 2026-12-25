@@ -79,6 +79,7 @@ import {
   DEFAULT_MESSAGE_TEMPLATES,
   renderMessageTemplate,
 } from './src/lib/messageTemplates.ts';
+import { getTodayDateStringInTz } from './src/lib/timezone.ts';
 import {
   resolveTenantSeoMeta,
   buildTenantJsonLd,
@@ -4422,7 +4423,11 @@ async function startServer() {
       let validatedDiscount = 0;
       const requestedPromoId = String(sanitizedBooking.promoId || '').trim();
       const requestedPromoCode = String(sanitizedBooking.promoCode || '').trim().toUpperCase();
-      const todayIso = new Date().toISOString().slice(0, 10);
+      const tenantProfileForTz =
+        configRow.profile && typeof configRow.profile === 'object'
+          ? (configRow.profile as { timezone?: string; province?: string; city?: string })
+          : null;
+      const todayIso = getTodayDateStringInTz(tenantProfileForTz);
 
       if ((requestedPromoId || requestedPromoCode) && Array.isArray(catalogMeta.promotions)) {
         const matchedPromo = (catalogMeta.promotions as Array<Record<string, unknown>>).find((p) => {

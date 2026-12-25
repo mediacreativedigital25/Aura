@@ -103,6 +103,7 @@ import {
   resolveDynamicBookingCategoryLabel,
 } from '../../lib/bookingCategories';
 import { generateNextDocumentCode, sortBookingsNewestFirst } from '../../lib/documentCodes';
+import { getTenantTimezoneAbbr } from '../../lib/timezone';
 import { SUPABASE_SQL_MIGRATION, testSupabaseConnection, type SupabaseTableStatus } from '../../lib/supabase';
 import {
   LayoutDashboard,
@@ -4319,7 +4320,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <div className="flex justify-between gap-2">
                               <span className="text-[#8C8C8C]">Waktu Akad &amp; Kedatangan</span>
                               <span className="text-slate-800 text-right">
-                                Akad {so.akadTime || '-'} WIB · Tim {so.eventTime} WIB
+                                Akad {so.akadTime || '-'} {getTenantTimezoneAbbr(profile)} · Tim {so.eventTime} {getTenantTimezoneAbbr(profile)}
                               </span>
                             </div>
                             <div className="flex justify-between gap-2">
@@ -5662,7 +5663,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                             {formatIndonesianDate(b.eventDate)}
                                           </span>
                                           <span className="text-[11px] text-[#8C8C8C]">
-                                            {b.akadTime ? `Akad ${b.akadTime} WIB` : `${b.eventTime} WIB`}
+                                            {b.akadTime ? `Akad ${b.akadTime} ${getTenantTimezoneAbbr(profile)}` : `${b.eventTime} ${getTenantTimezoneAbbr(profile)}`}
                                           </span>
                                         </td>
                                         <td className="py-3 px-3.5 text-right font-semibold text-[#262626] tabular-nums text-xs whitespace-nowrap">
@@ -5866,7 +5867,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   </p>
                                   <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#F0F0F0]">
                                     <span className="text-[11px] font-medium text-slate-600 tabular-nums">
-                                      {formatIndonesianDate(b.eventDate)} ({b.eventTime} WIB)
+                                      {formatIndonesianDate(b.eventDate)} ({b.eventTime} {getTenantTimezoneAbbr(profile)})
                                     </span>
                                     <button
                                       type="button"
@@ -6068,7 +6069,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <span className="text-[10px] text-[#8C8C8C] uppercase block">Jadwal &amp; Lokasi Acara</span>
                               <span className="font-semibold text-[#262626] block">{formatIndonesianDate(bl.eventDate)}</span>
                               <span className="text-[#595959] block">
-                                {bl.akadTime ? `Akad Nikah: ${bl.akadTime} WIB · ` : ''}Tim: {bl.eventTime} WIB
+                                {bl.akadTime ? `Akad Nikah: ${bl.akadTime} ${getTenantTimezoneAbbr(profile)} · ` : ''}Tim: {bl.eventTime} {getTenantTimezoneAbbr(profile)}
                               </span>
                               <span className="text-slate-600 block">{bl.eventLocation}</span>
                               {bl.estimatedDistanceKm !== undefined && (
@@ -6692,7 +6693,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       <div
                                         key={b.id}
                                         className="text-[10px] leading-tight px-1.5 py-0.5 rounded bg-[#F6FFED] text-[#237804] truncate"
-                                        title={`${b.eventTime} WIB · ${b.clientName} (${b.blCode || b.bookingCode})`}
+                                        title={`${b.eventTime} ${getTenantTimezoneAbbr(profile)} · ${b.clientName} (${b.blCode || b.bookingCode})`}
                                       >
                                         <span className="font-mono font-semibold">{b.eventTime}</span>{' '}
                                         <span className="hidden sm:inline">{b.clientName}</span>
@@ -6801,7 +6802,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   <div className="text-[11px] text-[#8C8C8C] space-y-0.5">
                                     <div className="flex items-center gap-1.5">
                                       <Clock className="w-3 h-3 text-[#8C8C8C] shrink-0" />
-                                      <span>Mulai Rias {b.eventTime} WIB</span>
+                                      <span>Mulai Rias {b.eventTime} {getTenantTimezoneAbbr(profile)}</span>
                                     </div>
                                     <div className="flex items-start gap-1.5">
                                       <MapPin className="w-3 h-3 text-[#8C8C8C] shrink-0 mt-0.5" />
@@ -6975,7 +6976,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         {formatIndonesianDate(b.eventDate)}
                                       </span>
                                       <span className="text-[11px] text-[#8C8C8C]">
-                                        {b.eventTime} WIB
+                                        {b.eventTime} {getTenantTimezoneAbbr(profile)}
                                       </span>
                                     </button>
                                   </td>
@@ -8405,7 +8406,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </span>
                             </div>
                             <p className="text-slate-600 mt-1">
-                              {formatIndonesianDate(b.eventDate)} · Pukul {b.eventTime} WIB · {b.eventLocation}
+                              {formatIndonesianDate(b.eventDate)} · Pukul {b.eventTime} {getTenantTimezoneAbbr(profile)} · {b.eventLocation}
                             </p>
                           </div>
                           <div className="flex items-center gap-2 flex-wrap">
@@ -9923,6 +9924,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           authToken={authToken}
           tenantId={activeTenantIdState}
           tenantName={profile.atelierName || activeTenantIdState}
+          tenantTimezone={profile}
           mode="selected"
           selection={{
             bookingIds: rowResetTarget.bookingIds,

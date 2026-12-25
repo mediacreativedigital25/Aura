@@ -2,6 +2,7 @@ import React from 'react';
 import { Booking, MUAProfile, ServiceCategoryItem } from '../types/mua';
 import { store } from '../lib/store';
 import { formatRupiah, formatIndonesianDate } from '../lib/fonnte';
+import { getTenantTimezoneAbbr } from '../lib/timezone';
 import {
   EXTRA_MAKEUP_FEE_PER_PERSON,
   getBookingCategoryBreakdown,
@@ -209,7 +210,7 @@ Nomor Faktur: ${invoiceNumber}
 ${categoryLabel ? `Kategori    : ${categoryLabel}\n` : ''}${booking.clientCode ? `Nomor Identitas Klien : ${booking.clientCode}\n` : ''}${booking.soCode ? `Nomor Pesanan (SO)    : ${booking.soCode}\n` : ''}${booking.blCode ? `Nomor Booking List    : ${booking.blCode}\n` : ''}Kode Reservasi        : ${booking.bookingCode}
 Nama Pemesan: ${booking.clientName}
 ${booking.partnerName ? `Pasangan    : ${booking.partnerName}\n` : ''}${booking.parentsName ? `Orang Tua / Wali: ${booking.parentsName}\n` : ''}No. Telepon / WhatsApp: +${booking.clientPhone}
-${booking.socialMediaHandle ? `Media Sosial: ${booking.socialMediaHandle}\n` : ''}Jadwal Acara: ${formatIndonesianDate(booking.eventDate)} · Akad ${booking.akadTime || '-'} WIB · Kedatangan Tim ${booking.eventTime} WIB
+${booking.socialMediaHandle ? `Media Sosial: ${booking.socialMediaHandle}\n` : ''}Jadwal Acara: ${formatIndonesianDate(booking.eventDate)} · Akad ${booking.akadTime || '-'} ${getTenantTimezoneAbbr(profile)} · Kedatangan Tim ${booking.eventTime} ${getTenantTimezoneAbbr(profile)}
 ${booking.decorEventType ? `Dekorasi    : ${booking.decorEventType}${booking.decorWidthMeters ? ` (Lebar ${booking.decorWidthMeters} meter)` : ''}\n` : ''}Alamat Lokasi: ${booking.eventLocation}
 ----------------------------------------
 *RINCIAN LAYANAN:*

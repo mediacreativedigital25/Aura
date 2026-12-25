@@ -58,6 +58,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { SuperAdminResetModal } from './SuperAdminResetModal';
+import { formatDateTimeInTz, getTodayDateStringInTz } from '../../lib/timezone';
 
 interface PaymentPanelProps {
   mode: 'bills' | 'receive' | 'cashbank' | 'reports';
@@ -83,14 +84,13 @@ interface PaymentPanelProps {
   onSwitchToReceive?: () => void;
 }
 
-function getTodayDateString(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+function getTodayDateString(profile?: MUAProfile | null): string {
+  return getTodayDateStringInTz(profile || store.getProfile());
 }
 
-function getMonthStartDateString(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+function getMonthStartDateString(profile?: MUAProfile | null): string {
+  const today = getTodayDateString(profile);
+  return `${today.slice(0, 7)}-01`;
 }
 
 function generateNextReceiptCode(
@@ -193,7 +193,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   const [reviewAccountId, setReviewAccountId] = useState('');
   const [reviewMethod, setReviewMethod] = useState<'Transfer Bank' | 'QRIS' | 'Tunai'>('Transfer Bank');
   const [reviewCategory, setReviewCategory] = useState<'dp' | 'pelunasan'>('dp');
-  const [reviewDate, setReviewDate] = useState(getTodayDateString);
+  const [reviewDate, setReviewDate] = useState(() => getTodayDateString(profile));
   const [reviewNotes, setReviewNotes] = useState('');
   const [reviewRejectMode, setReviewRejectMode] = useState(false);
   const [reviewRejectReason, setReviewRejectReason] = useState('');
@@ -205,7 +205,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
     setReviewAccountId(tx.accountId || cashAccounts[0]?.id || '');
     setReviewMethod(tx.method || 'Transfer Bank');
     setReviewCategory(tx.category === 'pelunasan' ? 'pelunasan' : 'dp');
-    setReviewDate(tx.date || getTodayDateString());
+    setReviewDate(tx.date || getTodayDateString(profile));
     setReviewNotes(tx.notes || '');
     setReviewRejectMode(false);
     setReviewRejectReason('');
@@ -214,7 +214,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   // Modal Terima Pembayaran State (shared across List Tagihan & Terima Pembayaran)
   const [receiveModalOpen, setReceiveModalOpen] = useState(false);
   const [selectedBookingId, setSelectedBookingId] = useState('');
-  const [payDate, setPayDate] = useState(getTodayDateString);
+  const [payDate, setPayDate] = useState(() => getTodayDateString(profile));
   const [payCategory, setPayCategory] = useState<'dp' | 'pelunasan'>('dp');
   const [payAmount, setPayAmount] = useState<number>(0);
   const [payAccountId, setPayAccountId] = useState<string>(cashAccounts[1]?.id || cashAccounts[0]?.id || '');
@@ -245,15 +245,15 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
   const [mutationModalOpen, setMutationModalOpen] = useState(false);
   const [mutDirection, setMutDirection] = useState<'in' | 'out'>('out');
   const [mutAccountId, setMutAccountId] = useState<string>(cashAccounts[0]?.id || '');
-  const [mutDate, setMutDate] = useState(getTodayDateString);
+  const [mutDate, setMutDate] = useState(() => getTodayDateString(profile));
   const [mutCategory, setMutCategory] = useState<'operasional' | 'lainnya' | 'transfer'>('operasional');
   const [mutMethod, setMutMethod] = useState<'Transfer Bank' | 'Tunai' | 'QRIS'>('Tunai');
   const [mutAmount, setMutAmount] = useState<number>(0);
   const [mutNotes, setMutNotes] = useState('');
 
   // Laporan State
-  const [reportDateFrom, setReportDateFrom] = useState(getMonthStartDateString);
-  const [reportDateTo, setReportDateTo] = useState(getTodayDateString);
+  const [reportDateFrom, setReportDateFrom] = useState(() => getMonthStartDateString(profile));
+  const [reportDateTo, setReportDateTo] = useState(() => getTodayDateString(profile));
   const [reportView, setReportView] = useState<'cashflow' | 'receivables' | 'accounts' | 'services'>('cashflow');
 
   const activeBookings = bookings.filter((b) => b.status !== 'cancelled');
@@ -303,7 +303,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       setPayAmount(0);
       setPayNotes('');
     }
-    setPayDate(getTodayDateString());
+    setPayDate(getTodayDateString(profile));
     if (!payAccountId && cashAccounts[0]) {
       setPayAccountId(cashAccounts[0].id);
     }
@@ -711,6 +711,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
       authToken={authToken || ''}
       tenantId={tenantId}
       tenantName={tenantName || tenantId}
+      tenantTimezone={profile}
       mode="selected"
       selection={{
         paymentTransactionIds: selectedTxIds,
@@ -1210,7 +1211,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                         <span className="text-[#8C8C8C]">Dikirim Pada</span>
                         <span className="text-[#595959] tabular-nums text-right">
                           {reviewTargetTx.createdAt
-                            ? new Date(reviewTargetTx.createdAt).toLocaleString('id-ID')
+                            ? formatDateTimeInTz(reviewTargetTx.createdAt, profile)
                             : formatIndonesianDate(reviewTargetTx.date)}
                         </span>
                       </div>
@@ -2059,7 +2060,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
                 type="button"
                 onClick={() => {
                   setMutAccountId(cashAccounts[0]?.id || '');
-                  setMutDate(getTodayDateString());
+                  setMutDate(getTodayDateString(profile));
                   setMutationModalOpen(true);
                 }}
                 className="h-9 px-4 bg-[#1677FF] hover:bg-[#0958D9] text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs"

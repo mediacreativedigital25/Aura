@@ -23,6 +23,14 @@ import { WilayahSelector } from '../common/WilayahSelector';
 import { generateGoogleMapsUrl } from '../../lib/wilayah';
 import { getSafeHref } from '../../lib/safeUrl';
 import { useConfirm } from '../common/ConfirmDialog';
+import {
+  INDONESIA_TIMEZONE_OPTIONS,
+  IndonesiaTimezone,
+  detectIndonesiaTimezoneFromLocation,
+  getTimezoneAbbr,
+  isValidIndonesiaTimezone,
+  resolveTenantTimezone,
+} from '../../lib/timezone';
 
 interface StudioProfileEditorProps {
   profile: MUAProfile;
@@ -57,6 +65,7 @@ interface AddressDraft {
   latitude: string;
   longitude: string;
   mapsUrl: string;
+  timezone: IndonesiaTimezone | '';
 }
 
 const pickProfileDraft = (p: MUAProfile): ProfileDraft => ({
@@ -86,6 +95,7 @@ const pickAddressDraft = (p: MUAProfile): AddressDraft => ({
   latitude: p.latitude || '',
   longitude: p.longitude || '',
   mapsUrl: p.mapsUrl || '',
+  timezone: isValidIndonesiaTimezone(p.timezone) ? p.timezone : '',
 });
 
 export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
@@ -137,6 +147,7 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
     profile.latitude,
     profile.longitude,
     profile.mapsUrl,
+    profile.timezone,
   ]);
 
   const isProfileDirty = useMemo(() => {
@@ -203,6 +214,10 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
       return;
     }
 
+    const resolvedTz = isValidIndonesiaTimezone(addressDraft.timezone)
+      ? addressDraft.timezone
+      : detectIndonesiaTimezoneFromLocation(addressDraft.province, addressDraft.city);
+
     onSaveProfile({
       ...profile,
       province: addressDraft.province.trim() || undefined,
@@ -213,8 +228,11 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
       latitude: addressDraft.latitude.trim() || undefined,
       longitude: addressDraft.longitude.trim() || undefined,
       mapsUrl: addressDraft.mapsUrl.trim() || undefined,
+      timezone: resolvedTz,
     });
-    setAddressNotice('Perubahan Alamat & Lokasi Bisnis berhasil disimpan.');
+    setAddressNotice(
+      `Perubahan Alamat & Zona Waktu (${getTimezoneAbbr(resolvedTz)}) berhasil disimpan.`
+    );
     setTimeout(() => setAddressNotice(''), 4000);
   };
 
@@ -710,7 +728,9 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                 <label className={labelClass}>Jam Operasional</label>
                 <input
                   type="text"
-                  placeholder="Selasa - Minggu: 05:00 - 19:00 WIB"
+                  placeholder={`Selasa - Minggu: 05:00 - 19:00 ${getTimezoneAbbr(
+                    resolveTenantTimezone(profile)
+                  )}`}
                   value={profileDraft.operationalHours}
                   onChange={(e) => setProfileDraft({ ...profileDraft, operationalHours: e.target.value })}
                   className={inputClass}
@@ -1036,16 +1056,21 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
               district={addressDraft.district}
               village={addressDraft.village}
               onSelect={(result) => {
-                setAddressDraft((prev) => ({
-                  ...prev,
-                  province: result.province || prev.province,
-                  city: result.city || prev.city,
-                  district: result.district || prev.district,
-                  village: result.village || prev.village,
-                  ...(result.latitude ? { latitude: result.latitude } : {}),
-                  ...(result.longitude ? { longitude: result.longitude } : {}),
-                  ...(result.mapsUrl ? { mapsUrl: result.mapsUrl } : {}),
-                }));
+                setAddressDraft((prev) => {
+                  const nextProv = result.province || prev.province;
+                  const nextCity = result.city || prev.city;
+                  return {
+                    ...prev,
+                    province: nextProv,
+                    city: nextCity,
+                    district: result.district || prev.district,
+                    village: result.village || prev.village,
+                    timezone: detectIndonesiaTimezoneFromLocation(nextProv, nextCity),
+                    ...(result.latitude ? { latitude: result.latitude } : {}),
+                    ...(result.longitude ? { longitude: result.longitude } : {}),
+                    ...(result.mapsUrl ? { mapsUrl: result.mapsUrl } : {}),
+                  };
+                });
               }}
             />
 
@@ -1169,6 +1194,77 @@ export const StudioProfileEditor: React.FC<StudioProfileEditorProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Zona Waktu Tenant (otomatis dari wilayah, dapat diubah manual) */}
+              {(() => {
+                const detectedTz = detectIndonesiaTimezoneFromLocation(
+                  addressDraft.province,
+                  addressDraft.city
+                );
+                const activeTz = resolveTenantTimezone({
+                  timezone: addressDraft.timezone || undefined,
+                  province: addressDraft.province,
+                  city: addressDraft.city,
+                });
+                const liveNow = new Intl.DateTimeFormat('id-ID', {
+                  timeZone: activeTz,
+                  weekday: 'short',
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }).format(new Date());
+                return (
+                  <div className="p-3.5 rounded-xl bg-[#FAFAFA] border border-[#E6EBF1] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <label className="text-xs font-semibold text-[#262626] block">
+                          Zona Waktu Bisnis (Time Zone)
+                        </label>
+                        <p className="text-[11px] text-[#8C8C8C]">
+                          Otomatis mengikuti provinsi/kota alamat tenant. Berlaku untuk tanggal
+                          transaksi, invoice, pesan WhatsApp, dan audit log.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setAddressDraft({ ...addressDraft, timezone: detectedTz })}
+                        className="text-[11px] text-[#1677FF] hover:underline font-medium whitespace-nowrap"
+                      >
+                        Ikuti Alamat ({getTimezoneAbbr(detectedTz)})
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                      <select
+                        value={addressDraft.timezone || activeTz}
+                        onChange={(e) =>
+                          setAddressDraft({
+                            ...addressDraft,
+                            timezone: e.target.value as IndonesiaTimezone,
+                          })
+                        }
+                        className={inputClass}
+                      >
+                        {INDONESIA_TIMEZONE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="text-[11px] text-[#595959]">
+                        Waktu aktif saat ini:{' '}
+                        <strong className="text-[#262626] tabular-nums">
+                          {liveNow} {getTimezoneAbbr(activeTz)}
+                        </strong>
+                        {addressDraft.timezone && addressDraft.timezone !== detectedTz && (
+                          <span className="ml-1.5 text-[#AD6800]">(Manual)</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {formattedFullAddress && (

@@ -22,6 +22,7 @@ import {
   sendFonnteMessage,
 } from '../lib/fonnte';
 import { getEffectiveTemplateForBooking } from '../lib/messageTemplates';
+import { getTenantTimezoneAbbr } from '../lib/timezone';
 import {
   EXTRA_MAKEUP_FEE_PER_PERSON,
   getCartItemUnitPrice,
@@ -258,7 +259,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   // Step 2 - Bagian 2 (Detail Teknis Dinamis - Dekorasi)
   const [decorWidthMeters, setDecorWidthMeters] = useState<string>('6');
   const [decorColorTheme, setDecorColorTheme] = useState<string>('');
-  const [decorLoadingTime, setDecorLoadingTime] = useState<string>('H-1 Malam (21:00 WIB)');
+  const tzLabel = getTenantTimezoneAbbr(profile);
+  const [decorLoadingTime, setDecorLoadingTime] = useState<string>(`H-1 Malam (21:00 ${tzLabel})`);
   const [decorMoodboardUrl, setDecorMoodboardUrl] = useState<string>('');
   const [isUploadingMoodboard, setIsUploadingMoodboard] = useState<boolean>(false);
 
@@ -801,7 +803,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           {eventDate && (
             <p>
               {formatIndonesianDate(eventDate)}
-              {hasMakeupItems && eventTime ? ` · Mulai ${eventTime} WIB` : ''}
+              {hasMakeupItems && eventTime ? ` · Mulai ${eventTime} ${tzLabel}` : ''}
             </p>
           )}
           <p className="text-stone-500">
@@ -1511,7 +1513,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label className="block text-[11px] font-semibold text-stone-700 mb-1">
-                              Jam Mulai Rias (WIB) *
+                              Jam Mulai Rias ({tzLabel}) *
                             </label>
                             <input
                               type="time"
@@ -1524,7 +1526,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
 
                           <div>
                             <label className="block text-[11px] font-semibold text-stone-700 mb-1">
-                              Target Jam Ready / Selesai (WIB)
+                              Target Jam Ready / Selesai ({tzLabel})
                             </label>
                             <input
                               type="time"
@@ -1685,7 +1687,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                             </label>
                             <input
                               type="text"
-                              placeholder="H-1 Malam (21:00 WIB)"
+                              placeholder={`H-1 Malam (21:00 ${tzLabel})`}
                               value={decorLoadingTime}
                               onChange={(e) => setDecorLoadingTime(e.target.value)}
                               className="w-full h-9 px-3 text-xs border border-stone-200 rounded-lg bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-400"
@@ -1696,7 +1698,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                         {!hasMakeupItems && (
                           <div>
                             <label className="block text-[11px] font-semibold text-stone-700 mb-1">
-                              Jam Mulai Acara / Siap Digunakan (WIB) *
+                              Jam Mulai Acara / Siap Digunakan ({tzLabel}) *
                             </label>
                             <input
                               type="time"

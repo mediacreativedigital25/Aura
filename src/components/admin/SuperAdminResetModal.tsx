@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { TenantResetSummary, TransactionResetAuditEntry } from '../../types/mua';
 import { buildAuthHeaders } from '../../lib/authSession';
 import { formatRupiah } from '../../lib/fonnte';
+import { store } from '../../lib/store';
+import { formatDateTimeInTz, TenantTimezoneSource } from '../../lib/timezone';
 import {
   RotateCcw,
   ShieldAlert,
@@ -27,22 +29,15 @@ interface SuperAdminResetModalProps {
   authToken: string;
   tenantId: string;
   tenantName: string;
+  tenantTimezone?: TenantTimezoneSource | null;
   mode: 'bulk' | 'selected';
   initialTab?: 'reset' | 'audit';
   selection?: SuperAdminResetSelection;
   onSuccess?: (auditEntry: TransactionResetAuditEntry) => void | Promise<void>;
 }
 
-function formatDateTimeId(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso || '-';
-  return d.toLocaleString('id-ID', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+function formatDateTimeId(iso: string, tzSource?: TenantTimezoneSource | null): string {
+  return formatDateTimeInTz(iso, tzSource || store.getProfile());
 }
 
 export const SuperAdminResetModal: React.FC<SuperAdminResetModalProps> = ({
@@ -51,6 +46,7 @@ export const SuperAdminResetModal: React.FC<SuperAdminResetModalProps> = ({
   authToken,
   tenantId,
   tenantName,
+  tenantTimezone,
   mode,
   initialTab = 'reset',
   selection,
@@ -546,7 +542,7 @@ export const SuperAdminResetModal: React.FC<SuperAdminResetModalProps> = ({
                         <span className="font-semibold text-[#262626]">{entry.scopeLabel}</span>
                       </div>
                       <span className="text-[11px] text-[#8C8C8C] tabular-nums">
-                        {formatDateTimeId(entry.createdAt)}
+                        {formatDateTimeId(entry.createdAt, tenantTimezone)}
                       </span>
                     </div>
 

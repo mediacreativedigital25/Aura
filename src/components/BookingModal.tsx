@@ -21,6 +21,7 @@ import {
   sendFonnteMessage,
 } from '../lib/fonnte';
 import { getEffectiveTemplateForBooking } from '../lib/messageTemplates';
+import { getTenantTimezoneAbbr } from '../lib/timezone';
 import {
   EXTRA_MAKEUP_FEE_PER_PERSON,
   getPackageDivision,
@@ -1534,7 +1535,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
             />
           </div>
           <div>
-            <label className={labelCls}>Jam Akad / Mulai (WIB) *</label>
+            <label className={labelCls}>Jam Akad / Mulai ({getTenantTimezoneAbbr(profile)}) *</label>
             <input
               type="time"
               required
@@ -1544,7 +1545,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
             />
           </div>
           <div>
-            <label className={labelCls}>Jam Tim Tiba (WIB) *</label>
+            <label className={labelCls}>Jam Tim Tiba ({getTenantTimezoneAbbr(profile)}) *</label>
             <input
               type="time"
               required
@@ -1580,7 +1581,8 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
         )}
         {!isDateBlocked && confirmedBookingsOnDate.length === 1 && (
           <p className="text-[11px] px-3 py-2 rounded-lg bg-[#FFFBE6] border border-[#FFE58F] text-[#AD6800] font-medium">
-            Sudah ada 1 jadwal terkonfirmasi ({confirmedBookingsOnDate[0].eventTime} WIB) · Tersisa 1 slot.
+            Sudah ada 1 jadwal terkonfirmasi ({confirmedBookingsOnDate[0].eventTime}{' '}
+            {getTenantTimezoneAbbr(profile)}) · Tersisa 1 slot.
           </p>
         )}
       </section>
@@ -1710,7 +1712,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
             </span>
             <span className="inline-flex items-center gap-1">
               <Clock className="w-3 h-3 shrink-0" />
-              Mulai {akadTime} · Tiba {eventTime} WIB
+              Mulai {akadTime} · Tiba {eventTime} {getTenantTimezoneAbbr(profile)}
             </span>
             {Number(estimatedGuests) > 0 && (
               <span className="inline-flex items-center gap-1 tabular-nums">
@@ -2172,7 +2174,8 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
           <span className="text-right">
             {formatIndonesianDate(createdBooking.eventDate)}
             <span className={`block text-[11px] ${isAdmin ? 'text-[#8C8C8C]' : 'text-stone-500'}`}>
-              Mulai {createdBooking.akadTime || '-'} WIB · Tim tiba {createdBooking.eventTime} WIB
+              Mulai {createdBooking.akadTime || '-'} {getTenantTimezoneAbbr(profile)} · Tim tiba{' '}
+              {createdBooking.eventTime} {getTenantTimezoneAbbr(profile)}
             </span>
           </span>
         </div>
@@ -2424,7 +2427,7 @@ export const ReservationFlow: React.FC<ReservationFlowProps> = ({
                   <div className="flex justify-between gap-2">
                     <span className="text-[#8C8C8C]">Jam</span>
                     <span className="font-medium text-[#262626] tabular-nums">
-                      {akadTime} / {eventTime} WIB
+                      {akadTime} / {eventTime} {getTenantTimezoneAbbr(profile)}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">

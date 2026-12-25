@@ -1,4 +1,5 @@
 import { Booking, ExpenseItem } from '../types/mua';
+import { getYearMonthInTz } from './timezone';
 
 export type DocumentPrefix = 'CL' | 'SO' | 'BL' | 'IN' | 'CE';
 
@@ -63,6 +64,20 @@ export function normalizeTenantCode(raw?: string): string {
   return cleaned.slice(0, 6);
 }
 
+let activeDocumentTimezone: string = 'Asia/Jakarta';
+
+export function setActiveDocumentTimezone(tz?: string): void {
+  if (tz === 'Asia/Jakarta' || tz === 'Asia/Makassar' || tz === 'Asia/Jayapura') {
+    activeDocumentTimezone = tz;
+  } else {
+    activeDocumentTimezone = 'Asia/Jakarta';
+  }
+}
+
+export function getActiveDocumentTimezone(): string {
+  return activeDocumentTimezone;
+}
+
 export function setActiveDocumentTenantCode(code?: string): void {
   activeDocumentTenantCode = normalizeTenantCode(code);
 }
@@ -74,9 +89,7 @@ export function getActiveDocumentTenantCode(): string {
 function getYearMonthSegment(dateInput?: string): string {
   const date = dateInput ? new Date(dateInput) : new Date();
   const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
-  const year = safeDate.getFullYear();
-  const month = String(safeDate.getMonth() + 1).padStart(2, '0');
-  return `${year}${month}`;
+  return getYearMonthInTz(activeDocumentTimezone, safeDate);
 }
 
 function getFieldForPrefix(booking: Booking, prefix: DocumentPrefix): string | undefined {

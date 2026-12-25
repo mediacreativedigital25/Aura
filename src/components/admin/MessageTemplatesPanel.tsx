@@ -19,6 +19,7 @@ import {
   renderMessageTemplate,
 } from '../../lib/messageTemplates';
 import { createDirectWhatsAppUrl, formatIndonesianDate, formatRupiah, sendFonnteMessage } from '../../lib/fonnte';
+import { getTenantTimezoneAbbr } from '../../lib/timezone';
 import { buildAuthHeaders } from '../../lib/authSession';
 import { useConfirm } from '../common/ConfirmDialog';
 import {
@@ -283,7 +284,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
           booking: b,
           templateKey: 'reminder_h1',
           templateLabel: 'Pengingat H-1',
-          reason: `Acara besok pukul ${b.eventTime} WIB`,
+          reason: `Acara besok pukul ${b.eventTime} ${getTenantTimezoneAbbr(profile)}`,
           alreadySent: hasLog('reminder_h1', 'H-1') || Boolean(b.reminderStatus?.h1Sent),
         });
       } else if (daysUntil === 0) {
@@ -291,7 +292,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
           booking: b,
           templateKey: 'reminder_h0',
           templateLabel: 'Pengingat Hari-H (H-0)',
-          reason: `Hari-H hari ini pukul ${b.eventTime} WIB`,
+          reason: `Hari-H hari ini pukul ${b.eventTime} ${getTenantTimezoneAbbr(profile)}`,
           alreadySent: hasLog('reminder_h0', 'H-0') || Boolean(b.reminderStatus?.h0Sent),
         });
       } else if (b.status === 'completed' || (daysUntil !== null && daysUntil < 0 && daysUntil >= -7)) {

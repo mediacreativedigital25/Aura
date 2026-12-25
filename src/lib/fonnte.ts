@@ -9,6 +9,7 @@ import {
   renderMessageTemplate,
 } from './messageTemplates';
 import { buildAuthHeaders } from './authSession';
+import { getTenantTimezoneAbbr } from './timezone';
 
 /**
  * Standardize Indonesian phone numbers to 628xxx format
@@ -54,6 +55,7 @@ export function generateBookingConfirmationMessage(
   const categoryLabel = getBookingCategoryLabel(category);
   const breakdown = getBookingCategoryBreakdown(booking);
   const extraMakeupCount = breakdown.extraMakeupCount;
+  const tzLabel = getTenantTimezoneAbbr(profile);
 
   const decorLines =
     category === 'decor' || category === 'both'
@@ -81,7 +83,7 @@ export function generateBookingConfirmationMessage(
   const muaTechLines =
     category === 'makeup' || category === 'both'
       ? [
-          booking.readyTime ? `🪞 *Target Jam Ready MUA*: ${booking.readyTime} WIB` : null,
+          booking.readyTime ? `🪞 *Target Jam Ready MUA*: ${booking.readyTime} ${tzLabel}` : null,
           booking.hairOrHijabStyle
             ? `🧕 *Gaya Rambut / Hijab*: ${booking.hairOrHijabStyle}`
             : null,
@@ -115,7 +117,7 @@ Berikut adalah rincian lengkap pesanan reservasi Anda:
 ${decorLines ? `${decorLines}\n` : ''}${muaTechLines ? `${muaTechLines}\n` : ''}👤 *Nama Pemesan*: ${booking.clientName}
 ${booking.partnerName ? `💑 *Nama Pasangan / PJ*: ${booking.partnerName}\n` : ''}${booking.parentsName ? `👨‍👩‍👧 *Nama Orang Tua / Wali*: ${booking.parentsName}\n` : ''}📍 *Alamat Lengkap Lokasi Acara*: ${booking.eventLocation}
 ${booking.eventLocationMapsUrl ? `🗺️ *Link Google Maps*: ${booking.eventLocationMapsUrl}\n` : ''}📅 *Hari dan Tanggal Acara*: ${formattedDate}
-${booking.akadTime ? `🕌 *Waktu Akad Nikah / Pemberkatan*: ${booking.akadTime} WIB\n` : ''}⏰ *Waktu Mulai Persiapan / Setup*: ${booking.eventTime} WIB
+${booking.akadTime ? `🕌 *Waktu Akad Nikah / Pemberkatan*: ${booking.akadTime} ${tzLabel}\n` : ''}⏰ *Waktu Mulai Persiapan / Setup*: ${booking.eventTime} ${tzLabel}
 👥 *Layanan Rias Tambahan*: ${extraMakeupCount} orang
 📱 *Nomor Telepon / WhatsApp*: +${booking.clientPhone}
 ${booking.socialMediaHandle ? `📲 *Akun Media Sosial*: ${booking.socialMediaHandle}\n` : ''}

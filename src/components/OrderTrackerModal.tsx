@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Booking, MUAProfile } from '../types/mua';
 import { formatRupiah, formatIndonesianDate } from '../lib/fonnte';
+import { getTenantTimezoneAbbr } from '../lib/timezone';
 import { getBookingCategoryLabel, resolveBookingCategory } from '../lib/bookingCategories';
 import { uploadMediaAsset } from '../lib/imageUpload';
 import {
@@ -319,8 +320,10 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
                   <div className="flex items-center gap-2 text-stone-800">
                     <Clock className="w-4 h-4 text-stone-500 shrink-0" />
                     <span>
-                      {selectedBooking.akadTime ? `Akad: ${selectedBooking.akadTime} WIB · ` : ''}
-                      Mulai Tim: {selectedBooking.eventTime} WIB
+                      {selectedBooking.akadTime
+                        ? `Akad: ${selectedBooking.akadTime} ${getTenantTimezoneAbbr(profile)} · `
+                        : ''}
+                      Mulai Tim: {selectedBooking.eventTime} {getTenantTimezoneAbbr(profile)}
                     </span>
                   </div>
                   <div className="flex items-start gap-2 text-stone-800">

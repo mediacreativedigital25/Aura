@@ -4,7 +4,8 @@ import { formatRupiah } from '../../lib/fonnte';
 import { generateNextExpenseCode, sortByNewestCodeOrDate } from '../../lib/documentCodes';
 import { uploadMediaAsset } from '../../lib/imageUpload';
 import { isSafeDisplayUrl } from '../../lib/safeUrl';
-import { disburseRefundExpense } from '../../lib/store';
+import { disburseRefundExpense, store } from '../../lib/store';
+import { formatDateTimeInTz, getTodayDateStringInTz } from '../../lib/timezone';
 import {
   AdminFilterToolbar,
   ADMIN_SELECT_CLS,
@@ -111,8 +112,8 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     currentUser?.role === 'Owner' || currentUser?.role === 'Super Admin';
   const isAdminRole = currentUser?.role === 'Admin';
 
-  const [formDate, setFormDate] = useState<string>(
-    new Date().toISOString().split('T')[0]
+  const [formDate, setFormDate] = useState<string>(() =>
+    getTodayDateStringInTz(store.getProfile())
   );
   const [formType, setFormType] = useState<string>(EXPENSE_TYPES[0]);
   const [formTitle, setFormTitle] = useState('');
@@ -173,7 +174,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
 
   const openAddModal = () => {
     setEditingExpense(null);
-    setFormDate(new Date().toISOString().split('T')[0]);
+    setFormDate(getTodayDateStringInTz(store.getProfile()));
     setFormType(EXPENSE_TYPES[0]);
     setFormTitle('');
     setFormAmount(0);
@@ -1432,10 +1433,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
                         <span className="text-[10.5px] text-slate-500 block">Waktu Hapus</span>
                         <span className="font-semibold text-slate-800">
                           {exp.deletedAt
-                            ? new Date(exp.deletedAt).toLocaleString('id-ID', {
-                                dateStyle: 'medium',
-                                timeStyle: 'short',
-                              })
+                            ? formatDateTimeInTz(exp.deletedAt, store.getProfile())
                             : '-'}
                         </span>
                       </div>

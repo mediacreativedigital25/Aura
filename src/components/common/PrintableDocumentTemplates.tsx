@@ -17,6 +17,7 @@ import {
 } from '../../lib/bookingCategories';
 import { formatIndonesianDate, formatRupiah } from '../../lib/fonnte';
 import { getDocumentFontCss } from '../../lib/documentTemplates';
+import { getTenantTimezoneAbbr } from '../../lib/timezone';
 import { RupiahInput } from './RupiahInput';
 
 export const DocumentPrintPortal: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -565,7 +566,8 @@ export const InvoiceDocumentPaper: React.FC<InvoiceDocumentPaperProps> = ({
           </p>
           <p className="text-stone-600">HP: +{booking.clientPhone}</p>
           <p className="text-stone-600">
-            Acara: {formatIndonesianDate(booking.eventDate)} · {booking.eventTime} WIB
+            Acara: {formatIndonesianDate(booking.eventDate)} · {booking.eventTime}{' '}
+            {getTenantTimezoneAbbr(profile)}
           </p>
           <p className="text-stone-600">{booking.eventLocation}</p>
         </div>
@@ -606,9 +608,13 @@ export const InvoiceDocumentPaper: React.FC<InvoiceDocumentPaperProps> = ({
               {formatIndonesianDate(booking.eventDate)}
             </p>
             <p className="text-stone-600 mt-0.5">
-              {booking.akadTime ? `Akad Nikah: ${booking.akadTime} WIB · ` : ''}
-              Mulai: {booking.eventTime} WIB
-              {booking.readyTime ? ` · Target Ready: ${booking.readyTime} WIB` : ''}
+              {booking.akadTime
+                ? `Akad Nikah: ${booking.akadTime} ${getTenantTimezoneAbbr(profile)} · `
+                : ''}
+              Mulai: {booking.eventTime} {getTenantTimezoneAbbr(profile)}
+              {booking.readyTime
+                ? ` · Target Ready: ${booking.readyTime} ${getTenantTimezoneAbbr(profile)}`
+                : ''}
             </p>
             {booking.hairOrHijabStyle && (
               <p className="text-stone-600 mt-0.5">Gaya: {booking.hairOrHijabStyle}</p>

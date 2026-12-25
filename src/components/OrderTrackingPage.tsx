@@ -14,6 +14,7 @@ import {
   createDirectWhatsAppUrl,
 } from '../lib/fonnte';
 import { EXTRA_MAKEUP_FEE_PER_PERSON } from '../lib/bookingCategories';
+import { getTenantTimezoneAbbr } from '../lib/timezone';
 import { formatDistanceKm } from '../lib/wilayah';
 import { readAndCompressImage } from '../lib/imageUpload';
 import { sortByNewestCodeOrDate } from '../lib/documentCodes';
@@ -486,11 +487,11 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
         label: 'Pelaksanaan Acara',
         detail: isCompleted
           ? 'Selesai dilaksanakan'
-          : `${formatIndonesianDate(activeBooking.eventDate)} · ${activeBooking.eventTime} WIB`,
+          : `${formatIndonesianDate(activeBooking.eventDate)} · ${activeBooking.eventTime} ${getTenantTimezoneAbbr(profile)}`,
         done: isCompleted,
       },
     ];
-  }, [activeBooking, paymentSummary]);
+  }, [activeBooking, paymentSummary, profile]);
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] pb-20 text-stone-900">
@@ -1515,11 +1516,13 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
                     <div>
                       <span className="text-stone-500 block">Tanggal &amp; Waktu</span>
                       <span className="font-semibold text-stone-900 block">
-                        {formatIndonesianDate(activeBooking.eventDate)} · Mulai {activeBooking.eventTime} WIB
+                        {formatIndonesianDate(activeBooking.eventDate)} · Mulai{' '}
+                        {activeBooking.eventTime} {getTenantTimezoneAbbr(profile)}
                       </span>
                       {activeBooking.readyTime && (
                         <span className="text-stone-600 block">
-                          Target Ready MUA: {activeBooking.readyTime} WIB
+                          Target Ready MUA: {activeBooking.readyTime}{' '}
+                          {getTenantTimezoneAbbr(profile)}
                         </span>
                       )}
                     </div>

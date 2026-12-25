@@ -39,7 +39,9 @@ import {
   isShortClientCode,
   normalizeTenantCode,
   setActiveDocumentTenantCode,
+  setActiveDocumentTimezone,
 } from './documentCodes';
+import { resolveTenantTimezone } from './timezone';
 import { mergeMessageTemplates } from './messageTemplates';
 import {
   DEFAULT_GLOBAL_DOCUMENT_TEMPLATES,
@@ -604,6 +606,7 @@ export const store = {
     }
     if (data.profile && typeof data.profile === 'object') {
       currentProfile = data.profile;
+      setActiveDocumentTimezone(resolveTenantTimezone(currentProfile));
       notifyStoreUpdated('profile');
     }
     if (data.homepageConfig && typeof data.homepageConfig === 'object') {
@@ -729,6 +732,7 @@ export const store = {
 
           if (currentTenant.id === 'default' && !currentTenantSuspended) {
             currentProfile = INITIAL_PROFILE;
+            setActiveDocumentTimezone(resolveTenantTimezone(currentProfile));
             currentHomepageConfig = INITIAL_HOMEPAGE_CONFIG;
           } else {
             currentProfile = {
@@ -1118,6 +1122,7 @@ export const store = {
   getProfile: () => currentProfile,
   saveProfile: (prof: MUAProfile) => {
     currentProfile = prof;
+    setActiveDocumentTimezone(resolveTenantTimezone(prof));
     notifyStoreUpdated('profile');
     void syncToServerDirect({ profile: prof });
   },

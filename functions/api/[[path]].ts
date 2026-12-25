@@ -4360,6 +4360,64 @@ async function sendFonntePlatformEdgeMessage(
   }
 }
 
+function resolveEdgeTenantTimezone(profile?: Record<string, unknown> | null): string {
+  const raw = String(profile?.timezone || '').trim();
+  if (raw === 'Asia/Jakarta' || raw === 'Asia/Makassar' || raw === 'Asia/Jayapura') {
+    return raw;
+  }
+  const norm = (v: unknown) =>
+    String(v || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const p = norm(profile?.province);
+  const c = norm(profile?.city);
+  if (p.includes('MALUKU') || p.includes('PAPUA')) return 'Asia/Jayapura';
+  if (
+    p.includes('BALI') ||
+    p.includes('NUSA TENGGARA') ||
+    p.includes('NTB') ||
+    p.includes('NTT') ||
+    p.includes('KALIMANTAN SELATAN') ||
+    p.includes('KALIMANTAN TIMUR') ||
+    p.includes('KALIMANTAN UTARA') ||
+    p.includes('SULAWESI') ||
+    p.includes('GORONTALO')
+  ) {
+    return 'Asia/Makassar';
+  }
+  if (p) return 'Asia/Jakarta';
+  if (/(AMBON|TUAL|TERNATE|TIDORE|JAYAPURA|SORONG|MANOKWARI|MERAUKE|TIMIKA|MIMIKA|BIAK|NABIRE|WAMENA|FAKFAK|KAIMANA)/.test(c)) {
+    return 'Asia/Jayapura';
+  }
+  if (/(DENPASAR|BADUNG|GIANYAR|UBUD|TABANAN|BULELENG|SINGARAJA|KLUNGKUNG|KARANGASEM|JEMBRANA|BANGLI|MATARAM|LOMBOK|BIMA|SUMBAWA|DOMPU|KUPANG|LABUAN BAJO|MANGGARAI|ENDE|SIKKA|FLORES|SUMBA|BANJARMASIN|BANJARBARU|MARTAPURA|BALIKPAPAN|SAMARINDA|BONTANG|KUTAI|BERAU|TARAKAN|NUNUKAN|BULUNGAN|MAKASSAR|GOWA|MAROS|PAREPARE|PALOPO|BONE|BULUKUMBA|TORAJA|PALU|POSO|BANGGAI|DONGGALA|KENDARI|BAUBAU|KONAWE|KOLAKA|MAMUJU|POLEWALI|MANADO|BITUNG|TOMOHON|MINAHASA|KOTAMOBAGU|GORONTALO)/.test(c)) {
+    return 'Asia/Makassar';
+  }
+  return 'Asia/Jakarta';
+}
+
+function getEdgeTimezoneAbbr(profile?: Record<string, unknown> | null): 'WIB' | 'WITA' | 'WIT' {
+  const tz = resolveEdgeTenantTimezone(profile);
+  if (tz === 'Asia/Makassar') return 'WITA';
+  if (tz === 'Asia/Jayapura') return 'WIT';
+  return 'WIB';
+}
+
+function getEdgeTodayIso(profile?: Record<string, unknown> | null): string {
+  const tz = resolveEdgeTenantTimezone(profile);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const y = parts.find((part) => part.type === 'year')?.value || '2026';
+  const m = parts.find((part) => part.type === 'month')?.value || '01';
+  const d = parts.find((part) => part.type === 'day')?.value || '01';
+  return `${y}-${m}-${d}`;
+}
+
 function renderOrderCreatedEdgeMessage(
   templateContent: string,
   booking: Record<string, unknown>,
@@ -4370,6 +4428,7 @@ function renderOrderCreatedEdgeMessage(
   const dpPaid = Number(booking.dpPaid || 0);
   const remaining = Math.max(0, total - dpPaid);
   const soCode = String(booking.soCode || booking.bookingCode || 'SO-001');
+  const tzAbbr = getEdgeTimezoneAbbr(profile);
   const formatRp = (n: number) =>
     new Intl.NumberFormat('id-ID', {
       style: 'currency',
@@ -4388,6 +4447,7 @@ function renderOrderCreatedEdgeMessage(
     '{serviceName}': String(booking.serviceName || 'Paket Layanan'),
     '{eventDate}': String(booking.eventDate || '-'),
     '{eventTime}': String(booking.eventTime || '06:00'),
+    '{timezone}': tzAbbr,
     '{eventLocation}': String(booking.eventLocation || 'Lokasi Acara'),
     '{totalPrice}': formatRp(total),
     '{dpPaid}': formatRp(dpPaid),
@@ -4404,7 +4464,7 @@ function renderOrderCreatedEdgeMessage(
   for (const [token, val] of Object.entries(replacements)) {
     out = out.split(token).join(val);
   }
-  return out;
+  return out.replace(/\bWIB\b/g, tzAbbr);
 }
 
 // --- AUTH HELPERS ---
@@ -8550,7 +8610,11 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       let validatedDiscount = 0;
       const requestedPromoId = String(sanitizedBooking.promoId || '').trim();
       const requestedPromoCode = String(sanitizedBooking.promoCode || '').trim().toUpperCase();
-      const todayIso = new Date().toISOString().slice(0, 10);
+      const tenantProfileForTz =
+        configRow.profile && typeof configRow.profile === 'object'
+          ? (configRow.profile as Record<string, unknown>)
+          : null;
+      const todayIso = getEdgeTodayIso(tenantProfileForTz);
 
       if ((requestedPromoId || requestedPromoCode) && Array.isArray(catalogMeta.promotions)) {
         const matchedPromo = (catalogMeta.promotions as Array<Record<string, unknown>>).find((p) => {

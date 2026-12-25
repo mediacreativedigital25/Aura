@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Booking, RundownItem, MUAProfile } from '../types/mua';
 import { formatIndonesianDate } from '../lib/fonnte';
+import { getTenantTimezoneAbbr } from '../lib/timezone';
 import { useConfirm } from './common/ConfirmDialog';
 import {
   Clock,
@@ -294,7 +295,10 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
                   {formatIndonesianDate(booking.eventDate)}
                 </span>
                 <span className="text-[#8C8C8C] block">
-                  Mulai Rias: <strong className="text-[#262626]">{booking.eventTime} WIB</strong>
+                  Mulai Rias:{' '}
+                  <strong className="text-[#262626]">
+                    {booking.eventTime} {getTenantTimezoneAbbr(profile)}
+                  </strong>
                 </span>
               </div>
             </div>
@@ -334,7 +338,8 @@ Mohon panduan ini dapat dikoordinasikan juga dengan tim Wedding Organizer (WO) a
                   Belum Ada Rundown Jadwal Rias
                 </h5>
                 <p className="text-[#595959] text-xs mt-1 max-w-md mx-auto">
-                  Buat alur waktu otomatis yang dihitung 2 jam sebelum waktu acara ({booking.eventTime} WIB),
+                  Buat alur waktu otomatis yang dihitung 2 jam sebelum waktu acara (
+                  {booking.eventTime} {getTenantTimezoneAbbr(profile)}),
                   lengkap dengan skin prep, complexion, hijab/hairdo, dan touch-up keluarga.
                 </p>
               </div>

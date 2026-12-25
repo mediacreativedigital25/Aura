@@ -292,6 +292,7 @@ export interface MUAProfile {
   latitude?: string;
   longitude?: string;
   mapsUrl?: string;
+  timezone?: 'Asia/Jakarta' | 'Asia/Makassar' | 'Asia/Jayapura';
   operationalHours: string;
   dpPercentage: number;
   portraitImage: string;
