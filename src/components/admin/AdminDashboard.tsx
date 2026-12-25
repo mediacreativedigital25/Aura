@@ -969,6 +969,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [envDiagnostics, setEnvDiagnostics] = useState<{
     hasFonnteToken?: boolean;
     hasProviderFonnteToken?: boolean;
+    providerFonnteTokenMasked?: string;
     fonnteTokenSource?: 'tenant' | 'provider' | 'none';
     hasSupabaseUrl?: boolean;
     hasSupabaseAnonKey?: boolean;
@@ -1506,6 +1507,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setAutoSendConfirmation(Boolean(data.config.autoSendConfirmation));
         setAutoSendReminderH3(Boolean(data.config.autoSendReminderH3));
         setAutoSendReminderH1(Boolean(data.config.autoSendReminderH1));
+        const nextHasTenant = Boolean(data.config.hasTenantFonnteToken);
+        const nextMasked = String(data.config.tenantFonnteTokenMasked || '');
+        const nextHasProvider = Boolean(data.config.hasProviderFonnteToken);
+        const nextSource: 'tenant' | 'provider' | 'none' =
+          data.config.fonnteTokenSource === 'tenant' ||
+          data.config.fonnteTokenSource === 'provider'
+            ? data.config.fonnteTokenSource
+            : 'none';
+        if (
+          Boolean(settings.hasTenantFonnteToken) !== nextHasTenant ||
+          String(settings.tenantFonnteTokenMasked || '') !== nextMasked ||
+          Boolean(settings.hasProviderFonnteToken) !== nextHasProvider ||
+          (settings.fonnteTokenSource || 'none') !== nextSource
+        ) {
+          onUpdateSettings({
+            ...settings,
+            hasTenantFonnteToken: nextHasTenant,
+            tenantFonnteTokenMasked: nextMasked,
+            hasProviderFonnteToken: nextHasProvider,
+            fonnteTokenSource: nextSource,
+          });
+        }
       }
     } catch {
       // ignore network error
@@ -7773,6 +7796,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onUpdateSettings={onUpdateSettings}
                   onAddReminderLog={onAddReminderLog}
                   onFonnteGatewayUpdated={refreshIntegrationStatus}
+                  isSuperAdmin={currentUser.role === 'Super Admin'}
+                  providerFonnteTokenMasked={
+                    currentUser.role === 'Super Admin'
+                      ? envDiagnostics?.providerFonnteTokenMasked
+                      : undefined
+                  }
                 />
               )}
 

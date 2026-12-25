@@ -523,10 +523,14 @@ const ALLOWED_MEDIA_FOLDERS = new Set([
 
 const ALLOWED_PUBLIC_MIME_EXT: Record<string, string> = {
   'image/webp': 'webp',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
 };
 
 const ALLOWED_MIME_EXT: Record<string, string> = {
   'image/webp': 'webp',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
 };
 
 const SUPABASE_CORE_TABLES = [
@@ -764,6 +768,35 @@ function isValidWebpBinary(bytes: Uint8Array): boolean {
     bytes[10] === 0x42 &&
     bytes[11] === 0x50
   );
+}
+
+function isValidImageBinary(bytes: Uint8Array, contentType: string): boolean {
+  const clean = contentType.split(';')[0].trim().toLowerCase();
+  if (clean === 'image/webp') return isValidWebpBinary(bytes);
+  if (clean === 'image/jpeg') {
+    return (
+      Boolean(bytes) &&
+      bytes.length >= 3 &&
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff
+    );
+  }
+  if (clean === 'image/png') {
+    return (
+      Boolean(bytes) &&
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  return false;
 }
 
 function isValidEmail(email: string): boolean {
@@ -2271,16 +2304,40 @@ async function readRawIntegrationState(
   return saved;
 }
 
+function normalizeFonnteToken(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let token = raw.trim();
+  if (
+    (token.startsWith('"') && token.endsWith('"')) ||
+    (token.startsWith("'") && token.endsWith("'"))
+  ) {
+    token = token.slice(1, -1).trim();
+  }
+  token = token.replace(/^bearer\s+/i, '').replace(/\s+/g, '');
+  return token.slice(0, 256);
+}
+
+async function parseFonnteEdgeResponse(res: Response): Promise<Record<string, unknown>> {
+  const rawText = await res.text().catch(() => '');
+  if (!rawText) return {};
+  try {
+    const parsed = JSON.parse(rawText);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return { reason: `Respons server Fonnte tidak valid (HTTP ${res.status}).` };
+  }
+}
+
 async function resolveEffectiveFonnteToken(
   env: PagesEnv,
   tenantId = 'default'
 ): Promise<{ token: string; source: 'tenant' | 'provider' | 'none' }> {
   const saved = await readRawIntegrationState(env, tenantId);
-  const tenantToken = typeof saved.fonnteToken === 'string' ? saved.fonnteToken.trim() : '';
+  const tenantToken = normalizeFonnteToken(saved.fonnteToken);
   if (tenantToken) {
     return { token: tenantToken, source: 'tenant' };
   }
-  const providerToken = String(env.FONNTE_API_TOKEN || '').trim();
+  const providerToken = normalizeFonnteToken(env.FONNTE_API_TOKEN);
   if (providerToken) {
     return { token: providerToken, source: 'provider' };
   }
@@ -2289,9 +2346,11 @@ async function resolveEffectiveFonnteToken(
 
 async function getEnvDiagnostics(env: PagesEnv, tenantId = 'default') {
   const { token, source } = await resolveEffectiveFonnteToken(env, tenantId);
+  const providerToken = normalizeFonnteToken(env.FONNTE_API_TOKEN);
   return {
     hasFonnteToken: Boolean(token),
-    hasProviderFonnteToken: Boolean(env.FONNTE_API_TOKEN?.trim()),
+    hasProviderFonnteToken: Boolean(providerToken),
+    providerFonnteTokenMasked: maskSecretToken(providerToken),
     fonnteTokenSource: source,
     hasSupabaseUrl: Boolean(env.SUPABASE_URL?.trim()),
     hasSupabaseAnonKey: Boolean(env.SUPABASE_ANON_KEY?.trim()),
@@ -3836,12 +3895,11 @@ async function writeIntegrationConfig(
       ? mergedTemplates.reminder_h1.enabled
       : nextAutoH1;
 
-  let nextFonnteToken =
-    typeof currentRaw.fonnteToken === 'string' ? currentRaw.fonnteToken.trim() : '';
+  let nextFonnteToken = normalizeFonnteToken(currentRaw.fonnteToken);
   if (patch.clearFonnteToken) {
     nextFonnteToken = '';
   } else if (patch.fonnteToken !== undefined) {
-    nextFonnteToken = patch.fonnteToken.trim().slice(0, 256);
+    nextFonnteToken = normalizeFonnteToken(patch.fonnteToken);
   }
 
   const nextPersisted: Record<string, unknown> = {
@@ -4240,23 +4298,32 @@ async function testFonnteEdgeDevice(env: PagesEnv, tenantId = 'default') {
       method: 'POST',
       headers: { Authorization: token },
     });
-    const data = (await res.json()) as Record<string, unknown>;
+    const data = await parseFonnteEdgeResponse(res);
     if (data?.status) {
+      const device = String(data.device || '').trim();
+      const deviceStatus = String(data.device_status || '').trim().toLowerCase();
+      const pkg = String(data.package || 'Aktif').trim();
+      if (deviceStatus && deviceStatus !== 'connect') {
+        return {
+          status: false,
+          source,
+          device: device || undefined,
+          message: `Token ${sourceLabel} valid untuk nomor ${device || '-'}, tetapi perangkat WhatsApp sedang berstatus "${deviceStatus}". Silakan scan ulang QR di dashboard Fonnte.`,
+        };
+      }
       return {
         status: true,
         source,
-        message: `Terhubung (${sourceLabel}): ${String(data.device || 'WhatsApp Device Aktif')} (Paket: ${String(data.package || 'Aktif')})`,
-        device: String(data.device || ''),
+        message: `Terhubung (${sourceLabel}): ${device || 'WhatsApp Device Aktif'} (Paket: ${pkg})`,
+        device: device || undefined,
       };
     }
     return {
       status: false,
       source,
-      message: String(
-        data?.reason ||
-          data?.message ||
-          `Token Fonnte (${sourceLabel}) tidak valid atau perangkat WhatsApp belum scan QR.`
-      ),
+      message:
+        String(data?.reason || data?.message || '').trim() ||
+        `Token Fonnte (${sourceLabel}) tidak valid atau perangkat WhatsApp belum scan QR (HTTP ${res.status}).`,
     };
   } catch {
     return { status: false, source, message: 'Gagal terhubung ke layanan WhatsApp otomatis.' };
@@ -4292,16 +4359,17 @@ async function sendFonnteEdgeMessage(
       headers: { Authorization: token },
       body: formData,
     });
-    const data = (await res.json()) as Record<string, unknown>;
+    const data = await parseFonnteEdgeResponse(res);
+    const isOk = Boolean(data?.status);
+    const apiMsg = String(data?.reason || data?.message || '').trim();
     return {
-      status: Boolean(data?.status),
+      status: isOk,
       source,
-      message: String(
-        data?.message ||
-          (data?.status
-            ? `Pesan berhasil dikirim otomatis ke WhatsApp (${source === 'tenant' ? 'Nomor Bisnis' : 'Default Platform'}).`
-            : 'Gagal mengirim pesan WhatsApp otomatis.')
-      ),
+      message:
+        apiMsg ||
+        (isOk
+          ? `Pesan berhasil dikirim otomatis ke WhatsApp (${source === 'tenant' ? 'Nomor Bisnis' : 'Default Platform'}).`
+          : `Gagal mengirim pesan WhatsApp otomatis (HTTP ${res.status}).`),
       id: Array.isArray(data?.id) ? (data.id as string[]) : undefined,
     };
   } catch (err: unknown) {
@@ -4318,7 +4386,7 @@ async function sendFonntePlatformEdgeMessage(
   targetPhone: string,
   message: string
 ): Promise<{ status: boolean; message?: string; configured: boolean }> {
-  const token = String(env.FONNTE_API_TOKEN || '').trim();
+  const token = normalizeFonnteToken(env.FONNTE_API_TOKEN);
   if (!token) {
     return {
       status: false,
@@ -4340,16 +4408,17 @@ async function sendFonntePlatformEdgeMessage(
       headers: { Authorization: token },
       body: formData,
     });
-    const data = (await res.json()) as Record<string, unknown>;
+    const data = await parseFonnteEdgeResponse(res);
+    const isOk = Boolean(data?.status);
+    const apiMsg = String(data?.reason || data?.message || '').trim();
     return {
-      status: Boolean(data?.status),
+      status: isOk,
       configured: true,
-      message: String(
-        data?.message ||
-          (data?.status
-            ? 'Kode OTP berhasil dikirim ke WhatsApp melalui Fonnte Platform.'
-            : 'Gagal mengirim kode OTP via WhatsApp Platform.')
-      ),
+      message:
+        apiMsg ||
+        (isOk
+          ? 'Kode OTP berhasil dikirim ke WhatsApp melalui Fonnte Platform.'
+          : `Gagal mengirim kode OTP via WhatsApp Platform (HTTP ${res.status}).`),
     };
   } catch (err: unknown) {
     return {
@@ -8849,9 +8918,9 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         return jsonResponse({ error: 'Kode pesanan dan nomor WhatsApp wajib diisi.' }, 400);
       }
 
-      const contentType = String(body.contentType || '').trim().toLowerCase();
+      const contentType = String(body.contentType || '').split(';')[0].trim().toLowerCase();
       const ext = getAllowedPublicMimeExtension(contentType);
-      if (!ext || contentType !== 'image/webp') {
+      if (!ext) {
         return jsonResponse(
           { error: 'Format gambar tidak didukung atau gagal diproses.' },
           400
@@ -8863,13 +8932,13 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (!cleanBase64) return jsonResponse({ error: 'File gambar bukti transfer kosong.' }, 400);
 
       const bytes = base64ToUint8Array(cleanBase64);
-      if (bytes.length === 0 || bytes.length > 8 * 1024 * 1024) {
+      if (bytes.length === 0 || bytes.length > 2 * 1024 * 1024) {
         return jsonResponse(
-          { error: 'Ukuran file bukti transfer melebihi batas maksimum 8 MB.' },
+          { error: 'Ukuran file bukti transfer melebihi batas maksimum 2 MB.' },
           400
         );
       }
-      if (!isValidWebpBinary(bytes)) {
+      if (!isValidImageBinary(bytes, contentType)) {
         return jsonResponse(
           { error: 'File yang dikirim bukan gambar yang valid.' },
           400
@@ -8912,7 +8981,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
 
       if (env.R2_BUCKET) {
         await env.R2_BUCKET.put(objectKey, toArrayBuffer(bytes), {
-          httpMetadata: { contentType: 'image/webp' },
+          httpMetadata: { contentType },
         });
       } else {
         const accountId = validateR2AccountId(cfg.r2AccountId);
@@ -8935,7 +9004,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           objectKey,
           accessKeyId,
           secretAccessKey,
-          contentType: 'image/webp',
+          contentType,
           bodyBytes: bytes,
         });
         if (!uploadRes.ok) {
@@ -8966,8 +9035,8 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         {
           ok: true,
           url: uploadedUrl,
-          format: 'webp',
-          contentType: 'image/webp',
+          format: ext === 'jpg' ? 'jpeg' : ext,
+          contentType,
           booking: updatedRecord,
           storage: 'cloudflare_r2',
         },
@@ -9262,9 +9331,9 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       const requestedFolder = sanitizeFolder(body.folder);
       const folder = requestedFolder === 'receipts' ? 'receipts' : 'checkout';
 
-      const contentType = String(body.contentType || '').trim().toLowerCase();
+      const contentType = String(body.contentType || '').split(';')[0].trim().toLowerCase();
       const ext = getAllowedPublicMimeExtension(contentType);
-      if (!ext || contentType !== 'image/webp') {
+      if (!ext) {
         return jsonResponse(
           { error: 'Format gambar tidak didukung atau gagal diproses.' },
           400
@@ -9276,13 +9345,13 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (!cleanBase64) return jsonResponse({ error: 'Konten gambar kosong.' }, 400);
 
       const bytes = base64ToUint8Array(cleanBase64);
-      if (bytes.length === 0 || bytes.length > 6 * 1024 * 1024) {
+      if (bytes.length === 0 || bytes.length > 2 * 1024 * 1024) {
         return jsonResponse(
-          { error: 'Ukuran file gambar tidak valid atau melebihi batas maksimum 6 MB.' },
+          { error: 'Ukuran file gambar tidak valid atau melebihi batas maksimum 2 MB.' },
           400
         );
       }
-      if (!isValidWebpBinary(bytes)) {
+      if (!isValidImageBinary(bytes, contentType)) {
         return jsonResponse(
           { error: 'File yang dikirim bukan gambar yang valid.' },
           400
@@ -9298,15 +9367,15 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
 
       if (env.R2_BUCKET) {
         await env.R2_BUCKET.put(objectKey, toArrayBuffer(bytes), {
-          httpMetadata: { contentType: 'image/webp' },
+          httpMetadata: { contentType },
         });
         return jsonResponse(
           {
             ok: true,
             url: publicUrl,
             key: objectKey,
-            format: 'webp',
-            contentType: 'image/webp',
+            format: ext === 'jpg' ? 'jpeg' : ext,
+            contentType,
             storage: 'cloudflare_r2',
           },
           201
@@ -9334,7 +9403,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         objectKey,
         accessKeyId,
         secretAccessKey,
-        contentType: 'image/webp',
+        contentType,
         bodyBytes: bytes,
       });
 
@@ -9350,8 +9419,8 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           ok: true,
           url: publicUrl,
           key: objectKey,
-          format: 'webp',
-          contentType: 'image/webp',
+          format: ext === 'jpg' ? 'jpeg' : ext,
+          contentType,
           storage: 'cloudflare_r2',
         },
         201
@@ -10725,9 +10794,9 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         );
       }
 
-      const contentType = String(body.contentType || '').trim().toLowerCase();
+      const contentType = String(body.contentType || '').split(';')[0].trim().toLowerCase();
       const ext = getAllowedMimeExtension(contentType);
-      if (!ext || contentType !== 'image/webp') {
+      if (!ext) {
         return jsonResponse(
           { error: 'Format gambar tidak didukung atau gagal diproses.' },
           400
@@ -10739,13 +10808,13 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
       if (!cleanBase64) return jsonResponse({ error: 'Konten gambar kosong.' }, 400);
 
       const bytes = base64ToUint8Array(cleanBase64);
-      if (bytes.length === 0 || bytes.length > 8 * 1024 * 1024) {
+      if (bytes.length === 0 || bytes.length > 2 * 1024 * 1024) {
         return jsonResponse(
-          { error: 'Ukuran file gambar tidak valid atau melebihi batas 8 MB.' },
+          { error: 'Ukuran file gambar tidak valid atau melebihi batas maksimum 2 MB.' },
           400
         );
       }
-      if (!isValidWebpBinary(bytes)) {
+      if (!isValidImageBinary(bytes, contentType)) {
         return jsonResponse(
           { error: 'File yang dikirim bukan gambar yang valid.' },
           400
@@ -10762,15 +10831,15 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
 
       if (env.R2_BUCKET) {
         await env.R2_BUCKET.put(objectKey, toArrayBuffer(bytes), {
-          httpMetadata: { contentType: 'image/webp' },
+          httpMetadata: { contentType },
         });
         return jsonResponse(
           {
             ok: true,
             url: publicUrl,
             key: objectKey,
-            format: 'webp',
-            contentType: 'image/webp',
+            format: ext === 'jpg' ? 'jpeg' : ext,
+            contentType,
             storage: 'cloudflare_r2',
           },
           201
@@ -10798,7 +10867,7 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
         objectKey,
         accessKeyId,
         secretAccessKey,
-        contentType: 'image/webp',
+        contentType,
         bodyBytes: bytes,
       });
 
@@ -10811,8 +10880,8 @@ export async function onRequest(context: EventContextLike): Promise<Response> {
           ok: true,
           url: publicUrl,
           key: objectKey,
-          format: 'webp',
-          contentType: 'image/webp',
+          format: ext === 'jpg' ? 'jpeg' : ext,
+          contentType,
           storage: 'cloudflare_r2',
         },
         201

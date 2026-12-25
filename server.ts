@@ -16,6 +16,7 @@ import {
   getAllowedMimeExtension,
   getAllowedPublicMimeExtension,
   isValidWebpBinary,
+  isValidImageBinary,
   executeR2Request,
   buildPublicMediaUrl,
   testSupabaseTables,
@@ -4694,9 +4695,9 @@ async function startServer() {
       return;
     }
 
-    const contentType = String(req.body?.contentType || '').trim().toLowerCase();
+    const contentType = String(req.body?.contentType || '').split(';')[0].trim().toLowerCase();
     const ext = getAllowedPublicMimeExtension(contentType);
-    if (!ext || contentType !== 'image/webp') {
+    if (!ext) {
       res.status(400).json({
         error: 'Format gambar tidak didukung atau gagal diproses.',
       });
@@ -4711,13 +4712,13 @@ async function startServer() {
     }
 
     const buffer = Buffer.from(cleanBase64, 'base64');
-    if (buffer.length === 0 || buffer.length > 8 * 1024 * 1024) {
+    if (buffer.length === 0 || buffer.length > 2 * 1024 * 1024) {
       res.status(400).json({
-        error: 'Ukuran file bukti transfer melebihi batas maksimum 8 MB.',
+        error: 'Ukuran file bukti transfer melebihi batas maksimum 2 MB.',
       });
       return;
     }
-    if (!isValidWebpBinary(buffer)) {
+    if (!isValidImageBinary(buffer, contentType)) {
       res.status(400).json({
         error: 'File yang dikirim bukan gambar yang valid.',
       });
@@ -4777,7 +4778,7 @@ async function startServer() {
         objectKey,
         accessKeyId,
         secretAccessKey,
-        contentType: 'image/webp',
+        contentType,
         bodyBuffer: buffer,
       });
       if (!uploadRes.ok) {
@@ -4811,8 +4812,8 @@ async function startServer() {
       res.status(201).json({
         ok: true,
         url: uploadedUrl,
-        format: 'webp',
-        contentType: 'image/webp',
+        format: ext === 'jpg' ? 'jpeg' : ext,
+        contentType,
         booking: updatedRecord,
         storage: 'cloudflare_r2',
       });
@@ -5134,9 +5135,9 @@ async function startServer() {
     const requestedFolder = sanitizeFolder(req.body?.folder);
     const folder = requestedFolder === 'receipts' ? 'receipts' : 'checkout';
 
-    const contentType = String(req.body?.contentType || '').trim().toLowerCase();
+    const contentType = String(req.body?.contentType || '').split(';')[0].trim().toLowerCase();
     const ext = getAllowedPublicMimeExtension(contentType);
-    if (!ext || contentType !== 'image/webp') {
+    if (!ext) {
       res.status(400).json({
         error: 'Format gambar tidak didukung atau gagal diproses.',
       });
@@ -5151,13 +5152,13 @@ async function startServer() {
     }
 
     const buffer = Buffer.from(cleanBase64, 'base64');
-    if (buffer.length === 0 || buffer.length > 6 * 1024 * 1024) {
+    if (buffer.length === 0 || buffer.length > 2 * 1024 * 1024) {
       res.status(400).json({
-        error: 'Ukuran file gambar tidak valid atau melebihi batas maksimum 6 MB.',
+        error: 'Ukuran file gambar tidak valid atau melebihi batas maksimum 2 MB.',
       });
       return;
     }
-    if (!isValidWebpBinary(buffer)) {
+    if (!isValidImageBinary(buffer, contentType)) {
       res.status(400).json({
         error: 'File yang dikirim bukan gambar yang valid.',
       });
@@ -5195,7 +5196,7 @@ async function startServer() {
         objectKey,
         accessKeyId,
         secretAccessKey,
-        contentType: 'image/webp',
+        contentType,
         bodyBuffer: buffer,
       });
 
@@ -5211,8 +5212,8 @@ async function startServer() {
         ok: true,
         url,
         key: objectKey,
-        format: 'webp',
-        contentType: 'image/webp',
+        format: ext === 'jpg' ? 'jpeg' : ext,
+        contentType,
         storage: 'cloudflare_r2',
       });
     } catch (err: unknown) {
@@ -6999,9 +7000,9 @@ async function startServer() {
         return;
       }
 
-      const contentType = String(req.body?.contentType || '').trim().toLowerCase();
+      const contentType = String(req.body?.contentType || '').split(';')[0].trim().toLowerCase();
       const ext = getAllowedMimeExtension(contentType);
-      if (!ext || contentType !== 'image/webp') {
+      if (!ext) {
         res.status(400).json({
           error: 'Format gambar tidak didukung atau gagal diproses.',
         });
@@ -7016,13 +7017,13 @@ async function startServer() {
       }
 
       const buffer = Buffer.from(cleanBase64, 'base64');
-      if (buffer.length === 0 || buffer.length > 8 * 1024 * 1024) {
+      if (buffer.length === 0 || buffer.length > 2 * 1024 * 1024) {
         res.status(400).json({
-          error: 'Ukuran file gambar tidak valid atau melebihi batas 8 MB.',
+          error: 'Ukuran file gambar tidak valid atau melebihi batas maksimum 2 MB.',
         });
         return;
       }
-      if (!isValidWebpBinary(buffer)) {
+      if (!isValidImageBinary(buffer, contentType)) {
         res.status(400).json({
           error: 'File yang dikirim bukan gambar yang valid.',
         });
@@ -7055,7 +7056,7 @@ async function startServer() {
           objectKey,
           accessKeyId,
           secretAccessKey,
-          contentType: 'image/webp',
+          contentType,
           bodyBuffer: buffer,
         });
 
@@ -7071,8 +7072,8 @@ async function startServer() {
           ok: true,
           url,
           key: objectKey,
-          format: 'webp',
-          contentType: 'image/webp',
+          format: ext === 'jpg' ? 'jpeg' : ext,
+          contentType,
           storage: 'cloudflare_r2',
         });
       } catch (err: unknown) {

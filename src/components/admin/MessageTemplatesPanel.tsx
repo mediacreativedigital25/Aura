@@ -18,7 +18,13 @@ import {
   mergeMessageTemplates,
   renderMessageTemplate,
 } from '../../lib/messageTemplates';
-import { createDirectWhatsAppUrl, formatIndonesianDate, formatRupiah, sendFonnteMessage } from '../../lib/fonnte';
+import {
+  createDirectWhatsAppUrl,
+  formatIndonesianDate,
+  formatRupiah,
+  sendFonnteMessage,
+  testFonnteConnection,
+} from '../../lib/fonnte';
 import { getTenantTimezoneAbbr } from '../../lib/timezone';
 import { buildAuthHeaders } from '../../lib/authSession';
 import { useConfirm } from '../common/ConfirmDialog';
@@ -59,6 +65,8 @@ interface MessageTemplatesPanelProps {
   onUpdateSettings: (nextSettings: IntegrationSettings) => void;
   onAddReminderLog: (bookingId: string, log: ReminderLog) => void;
   onFonnteGatewayUpdated?: () => void | Promise<void>;
+  isSuperAdmin?: boolean;
+  providerFonnteTokenMasked?: string;
 }
 
 const CATEGORY_GROUPS: Array<{ id: MessageTemplateCategory; label: string }> = [
@@ -132,6 +140,8 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
   onUpdateSettings,
   onAddReminderLog,
   onFonnteGatewayUpdated,
+  isSuperAdmin = false,
+  providerFonnteTokenMasked,
 }) => {
   const confirm = useConfirm();
   const initialMap = useMemo(() => mergeMessageTemplates(settings), [settings]);
@@ -558,13 +568,16 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
         fonnteTokenSource: data?.config?.fonnteTokenSource || 'none',
       });
       setTenantFonnteInput('');
-      setTenantTokenFeedback({
-        type: 'ok',
-        text: clearToken
-          ? 'Token khusus bisnis dihapus. Pengiriman WhatsApp kini otomatis menggunakan layanan default platform.'
-          : 'Token WhatsApp khusus bisnis berhasil disimpan.',
-      });
       await onFonnteGatewayUpdated?.();
+      const testRes = await testFonnteConnection(authToken);
+      setTenantTokenFeedback({
+        type: testRes.status ? 'ok' : 'err',
+        text: clearToken
+          ? `Token khusus bisnis dihapus. ${testRes.message}`
+          : testRes.status
+          ? `Token tersimpan & ${testRes.message}`
+          : `Token tersimpan, tetapi pengujian gagal: ${testRes.message}`,
+      });
     } catch {
       setTenantTokenFeedback({
         type: 'err',
@@ -1066,7 +1079,7 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                 </div>
 
                 <p className="text-[11px] text-slate-600 leading-relaxed">
-                  Setiap bisnis dapat memakai <strong className="text-slate-800">Token WhatsApp</strong> sendiri agar pesan dikirim dari nomor bisnis masing-masing. Jika dikosongkan, sistem otomatis memakai layanan bawaan Platform.
+                  Setiap bisnis dapat memakai <strong className="text-slate-800">Token WhatsApp</strong> sendiri agar pesan dikirim dari nomor bisnis masing-masing (memprioritaskan token ini di atas default platform). Jika dikosongkan, sistem otomatis memakai layanan bawaan Platform (<code className="font-mono text-[10px]">FONNTE_API_TOKEN</code>). Klik <strong className="text-slate-800">Simpan Token Bisnis</strong> agar token baru langsung tersimpan dan diuji.
                 </p>
 
                 <div className="flex flex-col sm:flex-row gap-2">
@@ -1127,24 +1140,42 @@ export const MessageTemplatesPanel: React.FC<MessageTemplatesPanelProps> = ({
                   </p>
                 )}
 
-                <div className="text-[11px] text-[#8C8C8C] pt-1 border-t border-[#F0F0F0] flex flex-wrap items-center gap-3">
-                  <span>
-                    Layanan Penyedia:{' '}
-                    <strong className={hasFonnteToken || settings.hasProviderFonnteToken ? 'text-[#389E0D]' : 'text-[#D48806]'}>
-                      {settings.hasProviderFonnteToken || hasFonnteToken ? 'Tersedia' : 'Belum Aktif'}
-                    </strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    Sumber Aktif Saat Ini:{' '}
-                    <strong className="text-slate-700">
-                      {effectiveSource === 'tenant'
-                        ? 'Token Bisnis Sendiri'
-                        : effectiveSource === 'provider'
-                        ? 'Default Penyedia'
-                        : 'Mode WA Manual'}
-                    </strong>
-                  </span>
+                <div className="text-[11px] text-[#8C8C8C] pt-1.5 border-t border-[#F0F0F0] space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span>
+                      Layanan Penyedia:{' '}
+                      <strong className={hasFonnteToken || settings.hasProviderFonnteToken ? 'text-[#389E0D]' : 'text-[#D48806]'}>
+                        {settings.hasProviderFonnteToken || hasFonnteToken ? 'Tersedia' : 'Belum Aktif'}
+                      </strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Sumber Aktif Saat Ini:{' '}
+                      <strong className="text-slate-700">
+                        {effectiveSource === 'tenant'
+                          ? 'Token Bisnis Sendiri'
+                          : effectiveSource === 'provider'
+                          ? 'Default Penyedia'
+                          : 'Mode WA Manual'}
+                      </strong>
+                    </span>
+                    {isSuperAdmin && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Secret Server (<code className="font-mono text-[10px]">FONNTE_API_TOKEN</code>):{' '}
+                          <strong className={`font-mono ${providerFonnteTokenMasked ? 'text-[#1677FF]' : 'text-[#D48806]'}`}>
+                            {providerFonnteTokenMasked || 'Belum terbaca'}
+                          </strong>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  {isSuperAdmin && effectiveSource === 'tenant' && providerFonnteTokenMasked && (
+                    <p className="text-[11px] text-[#D48806]">
+                      Catatan: Tenant ini sedang memakai <strong>Token Bisnis</strong> ({settings.tenantFonnteTokenMasked || '••••••'}), sehingga mengganti <code className="font-mono text-[10px]">FONNTE_API_TOKEN</code> di Cloudflare tidak mengubah pengirim notifikasi tenant ini sampai tombol <strong>Gunakan Default Platform</strong> diklik.
+                    </p>
+                  )}
                 </div>
               </div>
             );

@@ -74,7 +74,7 @@ const ALLOWED_RECEIPT_MIME_TYPES = new Set([
   'image/gif',
   'application/pdf',
 ]);
-const MAX_RECEIPT_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_RECEIPT_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 
 function isSafeReceiptUrl(rawUrl?: string): boolean {
   return isSafeDisplayUrl(rawUrl, { allowPdfDataUrl: true });
@@ -224,7 +224,7 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
       return;
     }
     if (file.size > MAX_RECEIPT_FILE_BYTES) {
-      setErrorBanner('Ukuran file nota maksimal 5 MB.');
+      setErrorBanner('Ukuran file nota maksimal 2 MB.');
       e.target.value = '';
       return;
     }

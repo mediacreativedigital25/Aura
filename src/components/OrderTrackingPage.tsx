@@ -16,7 +16,12 @@ import {
 import { EXTRA_MAKEUP_FEE_PER_PERSON } from '../lib/bookingCategories';
 import { getTenantTimezoneAbbr } from '../lib/timezone';
 import { formatDistanceKm } from '../lib/wilayah';
-import { readAndCompressImage } from '../lib/imageUpload';
+import {
+  MAX_IMAGE_UPLOAD_BYTES,
+  detectImageMimeFromDataUrl,
+  estimateDataUrlByteLength,
+  readAndCompressImage,
+} from '../lib/imageUpload';
 import { sortByNewestCodeOrDate } from '../lib/documentCodes';
 import { getSafeHref } from '../lib/safeUrl';
 import {
@@ -254,9 +259,15 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
     setUploadStatus({ type: null, message: '' });
 
     try {
-      const webpDataUrl = await readAndCompressImage(file, 1400, 0.85, true);
-      if (!webpDataUrl.startsWith('data:image/webp;base64,')) {
+      const imageDataUrl = await readAndCompressImage(file, 1400, 0.85, true);
+      const detectedMime = detectImageMimeFromDataUrl(imageDataUrl);
+      if (!detectedMime) {
         throw new Error('Format gambar bukti transfer tidak valid atau gagal diproses.');
+      }
+      if (estimateDataUrlByteLength(imageDataUrl) > MAX_IMAGE_UPLOAD_BYTES) {
+        throw new Error(
+          'Ukuran file bukti transfer melebihi batas maksimum 2 MB. Silakan gunakan gambar yang lebih kecil.'
+        );
       }
 
       const targetCode = activeBooking.soCode || activeBooking.bookingCode;
@@ -265,8 +276,8 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({
       const res = await uploadPublicOrderReceipt({
         orderCode: targetCode,
         phone: targetPhone,
-        contentType: 'image/webp',
-        base64Data: webpDataUrl,
+        contentType: detectedMime,
+        base64Data: imageDataUrl,
         paymentSenderName: senderName.trim() || undefined,
         selectedBankName: selectedBankLabel || activeBooking.selectedBankName || undefined,
       });

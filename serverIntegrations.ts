@@ -162,10 +162,14 @@ const ALLOWED_MEDIA_FOLDERS = new Set([
 
 const ALLOWED_PUBLIC_MIME_EXT: Record<string, string> = {
   'image/webp': 'webp',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
 };
 
 const ALLOWED_MIME_EXT: Record<string, string> = {
   'image/webp': 'webp',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
 };
 
 export function sanitizeTenantId(raw: unknown): string {
@@ -349,16 +353,40 @@ async function readRawIntegrationState(tenantId = 'default'): Promise<{
   return { saved };
 }
 
+export function normalizeFonnteToken(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let token = raw.trim();
+  if (
+    (token.startsWith('"') && token.endsWith('"')) ||
+    (token.startsWith("'") && token.endsWith("'"))
+  ) {
+    token = token.slice(1, -1).trim();
+  }
+  token = token.replace(/^bearer\s+/i, '').replace(/\s+/g, '');
+  return token.slice(0, 256);
+}
+
+async function parseFonnteResponse(res: Response): Promise<Record<string, unknown>> {
+  const rawText = await res.text().catch(() => '');
+  if (!rawText) return {};
+  try {
+    const parsed = JSON.parse(rawText);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return { reason: `Respons server Fonnte tidak valid (HTTP ${res.status}).` };
+  }
+}
+
 export async function resolveEffectiveFonnteToken(tenantId = 'default'): Promise<{
   token: string;
   source: 'tenant' | 'provider' | 'none';
 }> {
   const { saved } = await readRawIntegrationState(tenantId);
-  const tenantToken = typeof saved.fonnteToken === 'string' ? saved.fonnteToken.trim() : '';
+  const tenantToken = normalizeFonnteToken(saved.fonnteToken);
   if (tenantToken) {
     return { token: tenantToken, source: 'tenant' };
   }
-  const providerToken = process.env.FONNTE_API_TOKEN?.trim() || '';
+  const providerToken = normalizeFonnteToken(process.env.FONNTE_API_TOKEN);
   if (providerToken) {
     return { token: providerToken, source: 'provider' };
   }
@@ -458,12 +486,11 @@ export async function writeIntegrationConfig(
       ? mergedTemplates.reminder_h1.enabled
       : nextAutoH1;
 
-  let nextFonnteToken =
-    typeof currentRaw.fonnteToken === 'string' ? currentRaw.fonnteToken.trim() : '';
+  let nextFonnteToken = normalizeFonnteToken(currentRaw.fonnteToken);
   if (patch.clearFonnteToken) {
     nextFonnteToken = '';
   } else if (patch.fonnteToken !== undefined) {
-    nextFonnteToken = patch.fonnteToken.trim().slice(0, 256);
+    nextFonnteToken = normalizeFonnteToken(patch.fonnteToken);
   }
 
   const nextPersisted: Record<string, unknown> = {
@@ -536,9 +563,11 @@ export async function writeIntegrationConfig(
 
 export async function getEnvDiagnostics(tenantId = 'default') {
   const { token, source } = await resolveEffectiveFonnteToken(tenantId);
+  const providerToken = normalizeFonnteToken(process.env.FONNTE_API_TOKEN);
   return {
     hasFonnteToken: Boolean(token),
-    hasProviderFonnteToken: Boolean(process.env.FONNTE_API_TOKEN?.trim()),
+    hasProviderFonnteToken: Boolean(providerToken),
+    providerFonnteTokenMasked: maskSecretToken(providerToken),
     fonnteTokenSource: source,
     hasSupabaseUrl: Boolean(process.env.SUPABASE_URL?.trim()),
     hasSupabaseAnonKey: Boolean(process.env.SUPABASE_ANON_KEY?.trim()),
@@ -671,6 +700,35 @@ export function isValidWebpBinary(bytes: Uint8Array): boolean {
     bytes[10] === 0x42 &&
     bytes[11] === 0x50
   );
+}
+
+export function isValidImageBinary(bytes: Uint8Array, contentType: string): boolean {
+  const clean = contentType.split(';')[0].trim().toLowerCase();
+  if (clean === 'image/webp') return isValidWebpBinary(bytes);
+  if (clean === 'image/jpeg') {
+    return (
+      Boolean(bytes) &&
+      bytes.length >= 3 &&
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff
+    );
+  }
+  if (clean === 'image/png') {
+    return (
+      Boolean(bytes) &&
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  return false;
 }
 
 // --- CLOUDFLARE R2 AWS SIGV4 CLIENT ---
@@ -2016,22 +2074,32 @@ export async function testFonnteServerDevice(tenantId = 'default'): Promise<{
       method: 'POST',
       headers: { Authorization: token },
     });
-    const data = await res.json();
+    const data = await parseFonnteResponse(res);
     if (data?.status) {
+      const device = String(data.device || '').trim();
+      const deviceStatus = String(data.device_status || '').trim().toLowerCase();
+      const pkg = String(data.package || 'Aktif').trim();
+      if (deviceStatus && deviceStatus !== 'connect') {
+        return {
+          status: false,
+          source,
+          device: device || undefined,
+          message: `Token ${sourceLabel} valid untuk nomor ${device || '-'}, tetapi perangkat WhatsApp sedang berstatus "${deviceStatus}". Silakan scan ulang QR di dashboard Fonnte.`,
+        };
+      }
       return {
         status: true,
         source,
-        message: `Terhubung (${sourceLabel}): ${data.device || 'WhatsApp Device Aktif'} (Paket: ${data.package || 'Aktif'})`,
-        device: data.device,
+        message: `Terhubung (${sourceLabel}): ${device || 'WhatsApp Device Aktif'} (Paket: ${pkg})`,
+        device: device || undefined,
       };
     }
     return {
       status: false,
       source,
       message:
-        data?.reason ||
-        data?.message ||
-        `Token Fonnte (${sourceLabel}) tidak valid atau perangkat WhatsApp belum scan QR.`,
+        String(data?.reason || data?.message || '').trim() ||
+        `Token Fonnte (${sourceLabel}) tidak valid atau perangkat WhatsApp belum scan QR (HTTP ${res.status}).`,
     };
   } catch {
     return {
@@ -2073,16 +2141,18 @@ export async function sendFonnteServerMessage(
       headers: { Authorization: token },
       body: formData,
     });
-    const data = await res.json();
+    const data = await parseFonnteResponse(res);
+    const isOk = Boolean(data?.status);
+    const apiMsg = String(data?.reason || data?.message || '').trim();
     return {
-      status: Boolean(data?.status),
+      status: isOk,
       source,
       message:
-        data?.message ||
-        (data?.status
+        apiMsg ||
+        (isOk
           ? `Pesan berhasil dikirim otomatis ke WhatsApp (${source === 'tenant' ? 'Nomor Bisnis' : 'Default Platform'}).`
-          : 'Gagal mengirim pesan WhatsApp otomatis.'),
-      id: data?.id,
+          : `Gagal mengirim pesan WhatsApp otomatis (HTTP ${res.status}).`),
+      id: Array.isArray(data?.id) ? (data.id as string[]) : undefined,
     };
   } catch (err: unknown) {
     return {
@@ -2097,7 +2167,7 @@ export async function sendFonntePlatformMessage(
   targetPhone: string,
   message: string
 ): Promise<{ status: boolean; message?: string; id?: string[]; configured: boolean }> {
-  const token = process.env.FONNTE_API_TOKEN?.trim() || '';
+  const token = normalizeFonnteToken(process.env.FONNTE_API_TOKEN);
   if (!token) {
     return {
       status: false,
@@ -2126,16 +2196,18 @@ export async function sendFonntePlatformMessage(
       headers: { Authorization: token },
       body: formData,
     });
-    const data = await res.json();
+    const data = await parseFonnteResponse(res);
+    const isOk = Boolean(data?.status);
+    const apiMsg = String(data?.reason || data?.message || '').trim();
     return {
-      status: Boolean(data?.status),
+      status: isOk,
       configured: true,
       message:
-        data?.message ||
-        (data?.status
+        apiMsg ||
+        (isOk
           ? 'Kode OTP berhasil dikirim ke WhatsApp melalui Fonnte Platform.'
-          : 'Gagal mengirim kode OTP via WhatsApp Platform.'),
-      id: data?.id,
+          : `Gagal mengirim kode OTP via WhatsApp Platform (HTTP ${res.status}).`),
+      id: Array.isArray(data?.id) ? (data.id as string[]) : undefined,
     };
   } catch (err: unknown) {
     return {

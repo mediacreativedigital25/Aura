@@ -623,7 +623,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
             <div className="flex-1 space-y-2 text-center sm:text-left">
               <h4 className="font-semibold text-[#262626] text-sm">Foto Profil Atelier</h4>
               <p className="text-xs text-[#8C8C8C] leading-relaxed">
-                Unggah foto terbaik Anda (format PNG atau JPG maks 5MB). Foto ini akan tampil pada header dashboard dan log aktivitas sistem.
+                Unggah foto terbaik Anda (format PNG atau JPG maks 2 MB). Foto ini akan tampil pada header dashboard dan log aktivitas sistem.
               </p>
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
                 <label
